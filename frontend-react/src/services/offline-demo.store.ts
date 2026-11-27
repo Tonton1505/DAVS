@@ -419,7 +419,7 @@ export const offlineDemoStore = {
         favorite: true,
       },
       ...state.workbooks.map((wb) => ({
-        id: DEFAULT_DASHBOARD_ID,
+        id: wb.id,
         name: wb.name,
         project: wb.projectName,
         owner: wb.ownerName,
