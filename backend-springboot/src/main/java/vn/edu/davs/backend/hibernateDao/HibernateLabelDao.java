@@ -1,13 +1,11 @@
 package vn.edu.davs.backend.hibernateDao;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import org.hibernate.Session;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,14 +22,14 @@ import vn.edu.davs.backend.util.HibernateSessionUtil;
  */
 @Repository
 @Transactional
-@RequiredArgsConstructor
-public class HibernateLabelDao implements LabelDao {
+public class HibernateLabelDao extends HibernateGenericDao<UUID, LabelEntity> implements LabelDao {
 
-    @PersistenceContext
-    private EntityManager entityManager;
+    public HibernateLabelDao(final EntityManager entityManager) {
+        super(LabelEntity.class, entityManager);
+    }
 
     private Session session() {
-        return HibernateSessionUtil.currentSession(entityManager);
+        return getSession();
     }
 
     @Override

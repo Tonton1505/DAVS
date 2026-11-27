@@ -3,7 +3,6 @@ package vn.edu.davs.backend.hibernateDao;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -11,7 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.Session;
 import org.springframework.stereotype.Repository;
@@ -28,16 +26,17 @@ import vn.edu.davs.backend.util.HibernateSessionUtil;
 @Slf4j
 @Repository
 @Transactional
-@RequiredArgsConstructor
-public class HibernateCustomViewDao implements CustomViewDao {
-
-    @PersistenceContext
-    private EntityManager entityManager;
+public class HibernateCustomViewDao extends HibernateGenericDao<UUID, CustomViewEntity> implements CustomViewDao {
 
     private final ObjectMapper objectMapper;
 
+    public HibernateCustomViewDao(final EntityManager entityManager, final ObjectMapper objectMapper) {
+        super(CustomViewEntity.class, entityManager);
+        this.objectMapper = objectMapper;
+    }
+
     private Session session() {
-        return HibernateSessionUtil.currentSession(entityManager);
+        return getSession();
     }
 
     @Override

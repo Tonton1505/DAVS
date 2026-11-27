@@ -1,7 +1,6 @@
 package vn.edu.davs.backend.hibernateDao;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -9,7 +8,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import org.hibernate.Session;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,14 +25,14 @@ import vn.edu.davs.backend.util.HibernateSessionUtil;
  */
 @Repository
 @Transactional
-@RequiredArgsConstructor
-public class HibernateProjectDao implements ProjectDao {
+public class HibernateProjectDao extends HibernateGenericDao<UUID, ProjectEntity> implements ProjectDao {
 
-    @PersistenceContext
-    private EntityManager entityManager;
+    public HibernateProjectDao(final EntityManager entityManager) {
+        super(ProjectEntity.class, entityManager);
+    }
 
     private Session session() {
-        return HibernateSessionUtil.currentSession(entityManager);
+        return getSession();
     }
 
     @Override

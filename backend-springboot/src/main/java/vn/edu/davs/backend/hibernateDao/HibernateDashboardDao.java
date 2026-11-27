@@ -1,12 +1,10 @@
 package vn.edu.davs.backend.hibernateDao;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import org.hibernate.Session;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -14,21 +12,20 @@ import vn.edu.davs.backend.common.Member2Constants;
 import vn.edu.davs.backend.dao.DashboardDao;
 import vn.edu.davs.backend.dto.DashboardDto;
 import vn.edu.davs.backend.entity.DashboardEntity;
-import vn.edu.davs.backend.util.HibernateSessionUtil;
 
 /**
  * Hibernate Session implementation of {@link DashboardDao} for UC17 &amp; UC19.
  */
 @Repository
 @Transactional
-@RequiredArgsConstructor
-public class HibernateDashboardDao implements DashboardDao {
+public class HibernateDashboardDao extends HibernateGenericDao<UUID, DashboardEntity> implements DashboardDao {
 
-    @PersistenceContext
-    private EntityManager entityManager;
+    public HibernateDashboardDao(final EntityManager entityManager) {
+        super(DashboardEntity.class, entityManager);
+    }
 
     private Session session() {
-        return HibernateSessionUtil.currentSession(entityManager);
+        return getSession();
     }
 
     @Override

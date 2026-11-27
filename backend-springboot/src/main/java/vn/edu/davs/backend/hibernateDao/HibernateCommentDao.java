@@ -3,7 +3,6 @@ package vn.edu.davs.backend.hibernateDao;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -12,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.hibernate.Session;
 import org.springframework.stereotype.Repository;
@@ -29,16 +27,17 @@ import vn.edu.davs.backend.util.HibernateSessionUtil;
 @Slf4j
 @Repository
 @Transactional
-@RequiredArgsConstructor
-public class HibernateCommentDao implements CommentDao {
-
-    @PersistenceContext
-    private EntityManager entityManager;
+public class HibernateCommentDao extends HibernateGenericDao<UUID, CommentEntity> implements CommentDao {
 
     private final ObjectMapper objectMapper;
 
+    public HibernateCommentDao(final EntityManager entityManager, final ObjectMapper objectMapper) {
+        super(CommentEntity.class, entityManager);
+        this.objectMapper = objectMapper;
+    }
+
     private Session session() {
-        return HibernateSessionUtil.currentSession(entityManager);
+        return getSession();
     }
 
     @Override

@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.io.FilenameUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -74,10 +75,8 @@ public class WorkbookService {
             throw new DavsException(ErrorCode.ERR_PRJ_04);
         }
         String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "";
-        String lowerFilename = originalFilename.toLowerCase(Locale.ROOT);
-        if (!lowerFilename.endsWith(".xlsx")
-                && !lowerFilename.endsWith(".xls")
-                && !lowerFilename.endsWith(".csv")) {
+        String ext = FilenameUtils.getExtension(originalFilename).toLowerCase(Locale.ROOT);
+        if (!ext.equals("xlsx") && !ext.equals("xls") && !ext.equals("csv")) {
             throw new DavsException(ErrorCode.ERR_PRJ_04);
         }
 

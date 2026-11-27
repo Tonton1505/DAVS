@@ -19,8 +19,15 @@ spring:
     properties:
       hibernate:
         format_sql: false
+        enable_lazy_load_no_trans: true
         jdbc:
           time_zone: UTC
+
+  jackson:
+    serialization:
+      write-dates-as-timestamps: false
+    date-format: "yyyy-MM-dd HH:mm:ss"
+    time-zone: Asia/Ho_Chi_Minh
 
   flyway:
     enabled: true
