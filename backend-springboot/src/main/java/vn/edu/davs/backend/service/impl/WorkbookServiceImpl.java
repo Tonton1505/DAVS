@@ -361,8 +361,9 @@ public class WorkbookServiceImpl implements WorkbookService {
         requireWritePermission(actor, workbook);
 
         if (versionNumber == workbook.currentVersion()) {
-            throw new DavsException(
+            throw DavsException.withMessage(
                     ErrorCode.ERR_PRJ_02,
+                    "Không thể xóa phiên bản hiện hành của workbook.",
                     List.of(new FieldErrorItem("version", "Không thể xóa phiên bản hiện hành của workbook"))
             );
         }

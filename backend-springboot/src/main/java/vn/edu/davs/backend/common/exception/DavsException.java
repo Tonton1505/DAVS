@@ -27,6 +27,23 @@ public class DavsException extends RuntimeException {
         this.fieldErrors = fieldErrors == null ? List.of() : List.copyOf(fieldErrors);
     }
 
+    private DavsException(ErrorCode errorCode, String customMessage, List<FieldErrorItem> fieldErrors) {
+        super(customMessage != null && !customMessage.isBlank()
+                ? customMessage
+                : Objects.requireNonNull(errorCode, "errorCode must not be null").formatMessage());
+        this.errorCode = Objects.requireNonNull(errorCode, "errorCode must not be null");
+        this.args = new Object[0];
+        this.fieldErrors = fieldErrors == null ? List.of() : List.copyOf(fieldErrors);
+    }
+
+    public static DavsException withMessage(
+            ErrorCode errorCode,
+            String customMessage,
+            List<FieldErrorItem> fieldErrors
+    ) {
+        return new DavsException(errorCode, customMessage, fieldErrors);
+    }
+
     public DavsException(ErrorCode errorCode, Throwable cause, Object... args) {
         super(Objects.requireNonNull(errorCode, "errorCode must not be null").formatMessage(args), cause);
         this.errorCode = errorCode;

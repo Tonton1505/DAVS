@@ -91,6 +91,7 @@ public interface IDatasourceDao {
             String incrementalColumn,
             String alertEmails,
             boolean enabled,
+            java.time.Instant nextRunAt,
             UUID updatedBy
     );
 

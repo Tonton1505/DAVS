@@ -68,7 +68,48 @@ export default function DashboardViewPage() {
   const [region, setRegion] = useState("Tất cả vùng");
   const [top, setTop] = useState(10);
   const [selected, setSelected] = useState<number | null>(null);
+  const [tabularCategory, setTabularCategory] = useState("ALL");
+  const [tabularSearch, setTabularSearch] = useState("");
+  const [filterHistory, setFilterHistory] = useState<
+    Array<{
+      region: string;
+      top: number;
+      selected: number | null;
+      tabularCategory: string;
+      tabularSearch: string;
+    }>
+  >([]);
   const [loading, setLoading] = useState(false);
+
+  const pushFilterSnapshot = useCallback(() => {
+    setFilterHistory((prev) => [
+      ...prev.slice(-19),
+      { region, top, selected, tabularCategory, tabularSearch },
+    ]);
+  }, [region, top, selected, tabularCategory, tabularSearch]);
+
+  const handleResetFilters = useCallback(() => {
+    pushFilterSnapshot();
+    setSelected(null);
+    setRegion("Tất cả vùng");
+    setTop(10);
+    setTabularCategory("ALL");
+    setTabularSearch("");
+    setActiveCustomView(null);
+  }, [pushFilterSnapshot]);
+
+  const handleUndoFilters = useCallback(() => {
+    setFilterHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setRegion(last.region);
+      setTop(last.top);
+      setSelected(last.selected);
+      setTabularCategory(last.tabularCategory);
+      setTabularSearch(last.tabularSearch);
+      return prev.slice(0, -1);
+    });
+  }, []);
 
   // Modals & Panels
   const [share, setShare] = useState(false);
@@ -277,19 +318,19 @@ export default function DashboardViewPage() {
           <div className="text-xs text-white/60">{bannerSubtitle}</div>
         </div>
         <div className="flex gap-1">
-          <Button variant="ghost" className="text-white hover:bg-white/10">
+          <Button
+            variant="ghost"
+            className="text-white hover:bg-white/10"
+            disabled={filterHistory.length === 0}
+            onClick={handleUndoFilters}
+          >
             <Undo2 className="size-4" />
             Hoàn tác
           </Button>
           <Button
             variant="ghost"
             className="text-white hover:bg-white/10"
-            onClick={() => {
-              setSelected(null);
-              setRegion("Tất cả vùng");
-              setTop(10);
-              setActiveCustomView(null);
-            }}
+            onClick={handleResetFilters}
           >
             <RotateCcw className="size-4" />
             Đặt lại
@@ -297,102 +338,211 @@ export default function DashboardViewPage() {
         </div>
       </div>
       {isCustomWorkbook && parsedDef?.previewType === "TABULAR" ? (
-        <div className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <ChartCard
-              title={`${parsedDef.metricColumn || "Giá trị"} theo ${parsedDef.labelColumn || "Danh mục"}`}
-              subtitle={`Top ${(parsedDef.primarySeries || []).slice(0, top).length} mục từ ${parsedDef.fileName || "tệp"}`}
-              loading={loading}
-            >
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={(parsedDef.primarySeries || []).slice(0, top)}>
-                  <CartesianGrid stroke="#E5E7EB" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fill: "#6B7280", fontSize: 10 }} />
-                  <YAxis tick={{ fill: "#6B7280", fontSize: 11 }} />
-                  <Tooltip
-                    contentStyle={{
-                      background: "#111827",
-                      border: 0,
-                      borderRadius: 8,
-                      color: "white",
-                    }}
-                  />
-                  <Bar dataKey="value" fill="#C62828" radius={[3, 3, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </ChartCard>
-            <ChartCard
-              title={
-                parsedDef.secondarySeries && parsedDef.secondarySeries.length > 0
-                  ? `${parsedDef.metricColumn || "Giá trị"} theo ${parsedDef.secondaryLabelColumn || "Nhóm"}`
-                  : `Tỷ trọng theo ${parsedDef.labelColumn || "Danh mục"}`
-              }
-              subtitle={`Dữ liệu trích xuất từ ${parsedDef.fileName || "tệp"}`}
-              loading={loading}
-            >
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={(parsedDef.secondarySeries && parsedDef.secondarySeries.length > 0
-                      ? parsedDef.secondarySeries
-                      : parsedDef.primarySeries || []
-                    ).slice(0, 6)}
-                    dataKey="value"
-                    nameKey="name"
-                    innerRadius={45}
-                    outerRadius={72}
-                    label={({ name }) => String(name).slice(0, 14)}
-                  >
-                    {["#111827", "#C62828", "#4B5563", "#9CA3AF", "#6B7280", "#D1D5DB"].map((c) => (
-                      <Cell key={c} fill={c} />
-                    ))}
-                  </Pie>
-                  <Tooltip
-                    contentStyle={{
-                      background: "#111827",
-                      border: 0,
-                      borderRadius: 8,
-                      color: "white",
-                    }}
-                  />
-                </PieChart>
-              </ResponsiveContainer>
-            </ChartCard>
-          </div>
-          {parsedDef.columns && parsedDef.sampleRows && parsedDef.sampleRows.length > 0 && (
-            <Card>
-              <div className="mb-3 flex items-center justify-between">
-                <div className="font-semibold text-ink">
-                  Xem trước dữ liệu ({parsedDef.sampleRows.length} / {parsedDef.totalRows ?? parsedDef.sampleRows.length} dòng)
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-border text-muted-foreground">
-                      {parsedDef.columns.slice(0, 10).map((col) => (
-                        <th key={col} className="px-2 py-2 font-medium whitespace-nowrap">
-                          {col}
-                        </th>
+        (() => {
+          const canFilter = dashboardView?.canFilter ?? true;
+          const allSeries = parsedDef.primarySeries || [];
+          const queryLower = tabularSearch.trim().toLowerCase();
+          const filteredSeries = allSeries.filter((item) => {
+            const matchCat = tabularCategory === "ALL" || item.name === tabularCategory;
+            const matchQuery = !queryLower || item.name.toLowerCase().includes(queryLower);
+            return matchCat && matchQuery;
+          });
+          const slicedSeries = filteredSeries.slice(0, top);
+          const filteredRows = (parsedDef.sampleRows || []).filter((row) => {
+            const labelVal = parsedDef.labelColumn ? String(row[parsedDef.labelColumn] ?? "") : "";
+            const matchCat = tabularCategory === "ALL" || labelVal === tabularCategory;
+            const matchQuery =
+              !queryLower ||
+              Object.values(row).some((v) => String(v ?? "").toLowerCase().includes(queryLower));
+            return matchCat && matchQuery;
+          });
+
+          return (
+            <div className="space-y-4">
+              <Card>
+                <div className="flex flex-wrap items-end gap-3">
+                  <div className="min-w-[180px] flex-1">
+                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                      Lọc theo {parsedDef.labelColumn || "Danh mục"}
+                    </label>
+                    <select
+                      aria-label="Lọc danh mục"
+                      disabled={!canFilter}
+                      value={tabularCategory}
+                      onChange={(e) => {
+                        pushFilterSnapshot();
+                        setTabularCategory(e.target.value);
+                      }}
+                      className="h-9 w-full rounded-lg border bg-white px-2.5 text-sm disabled:opacity-50"
+                    >
+                      <option value="ALL">Tất cả ({allSeries.length})</option>
+                      {allSeries.map((s) => (
+                        <option key={s.name} value={s.name}>
+                          {s.name}
+                        </option>
                       ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {parsedDef.sampleRows.map((row, idx) => (
-                      <tr key={idx} className="border-b border-border/50 hover:bg-muted/40">
-                        {parsedDef.columns!.slice(0, 10).map((col) => (
-                          <td key={col} className="px-2 py-1.5 whitespace-nowrap">
-                            {String(row[col] ?? "")}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
-          )}
-        </div>
+                    </select>
+                  </div>
+                  <div className="min-w-[180px] flex-1">
+                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                      Tìm kiếm trong dữ liệu
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="Tìm kiếm dữ liệu workbook"
+                      disabled={!canFilter}
+                      value={tabularSearch}
+                      onChange={(e) => {
+                        pushFilterSnapshot();
+                        setTabularSearch(e.target.value);
+                      }}
+                      placeholder="Nhập từ khóa lọc..."
+                      className="h-9 w-full rounded-lg border bg-white px-3 text-sm disabled:opacity-50"
+                    />
+                  </div>
+                  <div className="w-40">
+                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                      Top N: {top}
+                    </label>
+                    <input
+                      type="range"
+                      min={1}
+                      max={Math.max(10, allSeries.length)}
+                      value={top}
+                      disabled={!canFilter}
+                      onChange={(e) => {
+                        pushFilterSnapshot();
+                        setTop(Number(e.target.value));
+                      }}
+                      className="w-full accent-primary"
+                    />
+                  </div>
+                  <Button variant="secondary" disabled={!canFilter} onClick={handleResetFilters}>
+                    <RotateCcw className="size-4" />
+                    Đặt lại
+                  </Button>
+                </div>
+              </Card>
+
+              {slicedSeries.length === 0 ? (
+                <Card>
+                  <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
+                    <div className="text-sm font-medium text-ink">
+                      Không có dữ liệu cho bộ lọc đã chọn
+                    </div>
+                    <Button variant="secondary" onClick={handleResetFilters}>
+                      <RotateCcw className="size-4" />
+                      Đặt lại
+                    </Button>
+                  </div>
+                </Card>
+              ) : (
+                <>
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <ChartCard
+                      title={`${parsedDef.metricColumn || "Giá trị"} theo ${parsedDef.labelColumn || "Danh mục"}`}
+                      subtitle={`Top ${slicedSeries.length} mục từ ${parsedDef.fileName || "tệp"}`}
+                      loading={loading}
+                    >
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={slicedSeries}>
+                          <CartesianGrid stroke="#E5E7EB" vertical={false} />
+                          <XAxis dataKey="name" tick={{ fill: "#6B7280", fontSize: 10 }} />
+                          <YAxis tick={{ fill: "#6B7280", fontSize: 11 }} />
+                          <Tooltip
+                            contentStyle={{
+                              background: "#111827",
+                              border: 0,
+                              borderRadius: 8,
+                              color: "white",
+                            }}
+                          />
+                          <Bar dataKey="value" fill="#C62828" radius={[3, 3, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </ChartCard>
+                    <ChartCard
+                      title={
+                        parsedDef.secondarySeries && parsedDef.secondarySeries.length > 0
+                          ? `${parsedDef.metricColumn || "Giá trị"} theo ${parsedDef.secondaryLabelColumn || "Nhóm"}`
+                          : `Tỷ trọng theo ${parsedDef.labelColumn || "Danh mục"}`
+                      }
+                      subtitle={`Dữ liệu trích xuất từ ${parsedDef.fileName || "tệp"}`}
+                      loading={loading}
+                    >
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={(parsedDef.secondarySeries &&
+                            parsedDef.secondarySeries.length > 0 &&
+                            tabularCategory === "ALL" &&
+                            !queryLower
+                              ? parsedDef.secondarySeries
+                              : slicedSeries
+                            ).slice(0, 6)}
+                            dataKey="value"
+                            nameKey="name"
+                            innerRadius={45}
+                            outerRadius={72}
+                            label={({ name }) => String(name).slice(0, 14)}
+                          >
+                            {["#111827", "#C62828", "#4B5563", "#9CA3AF", "#6B7280", "#D1D5DB"].map(
+                              (c) => (
+                                <Cell key={c} fill={c} />
+                              ),
+                            )}
+                          </Pie>
+                          <Tooltip
+                            contentStyle={{
+                              background: "#111827",
+                              border: 0,
+                              borderRadius: 8,
+                              color: "white",
+                            }}
+                          />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </ChartCard>
+                  </div>
+                  {parsedDef.columns && filteredRows.length > 0 && (
+                    <Card>
+                      <div className="mb-3 flex items-center justify-between">
+                        <div className="font-semibold text-ink">
+                          Xem trước dữ liệu ({filteredRows.length} /{" "}
+                          {parsedDef.totalRows ?? parsedDef.sampleRows?.length ?? 0} dòng)
+                        </div>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-border text-muted-foreground">
+                              {parsedDef.columns.slice(0, 10).map((col) => (
+                                <th key={col} className="px-2 py-2 font-medium whitespace-nowrap">
+                                  {col}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredRows.map((row, idx) => (
+                              <tr key={idx} className="border-b border-border/50 hover:bg-muted/40">
+                                {parsedDef.columns!.slice(0, 10).map((col) => (
+                                  <td key={col} className="px-2 py-1.5 whitespace-nowrap">
+                                    {String(row[col] ?? "")}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </Card>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()
       ) : isCustomWorkbook && parsedDef?.previewType === "TABLEAU" ? (
         <div className="grid gap-4 md:grid-cols-3">
           <Card>
