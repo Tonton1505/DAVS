@@ -7,12 +7,14 @@ import vn.edu.davs.backend.dto.ChangeProjectOwnerRequest;
 import vn.edu.davs.backend.dto.CollectionDto;
 import vn.edu.davs.backend.dto.ContentListResponse;
 import vn.edu.davs.backend.dto.CreateCollectionRequest;
+import vn.edu.davs.backend.dto.CreateProjectRequest;
 import vn.edu.davs.backend.dto.DeleteProjectRequest;
 import vn.edu.davs.backend.dto.MoveProjectRequest;
 import vn.edu.davs.backend.dto.ProjectDto;
 import vn.edu.davs.backend.dto.ProjectTreeNodeDto;
 import vn.edu.davs.backend.dto.UpdateProjectRequest;
 import vn.edu.davs.backend.enu.ErrorCode;
+import vn.edu.davs.backend.enu.PermissionMode;
 import vn.edu.davs.backend.enu.SettingKey;
 import vn.edu.davs.backend.enu.SiteRole;
 import vn.edu.davs.backend.exception.DavsException;
@@ -391,5 +393,61 @@ class ProjectManagementTests {
                 creator
         );
         verify(projectRepository).addCollectionItem(colId, "PROJECT", rootId);
+    }
+
+    @Test
+    void uc05CreateProjectPersistsAllPermissionModes() {
+        UUID parentId = UUID.randomUUID();
+        when(projectRepository.computeDepth(parentId)).thenReturn(1);
+
+        record ModeCase(String name, PermissionMode requested, String expectedDbMode) {
+        }
+        List<ModeCase> cases = List.of(
+                new ModeCase("Child Inherit", PermissionMode.INHERIT, "INHERIT"),
+                new ModeCase("Child Locked", PermissionMode.LOCKED, "LOCKED"),
+                new ModeCase("Child Custom", PermissionMode.CUSTOM, "CUSTOMIZABLE"),
+                new ModeCase("Child Default", null, "CUSTOMIZABLE")
+        );
+
+        for (ModeCase modeCase : cases) {
+            UUID childId = UUID.randomUUID();
+            when(projectRepository.existsSiblingName(parentId, modeCase.name())).thenReturn(false);
+            when(projectRepository.insertProject(
+                    modeCase.name(),
+                    null,
+                    parentId,
+                    creatorId,
+                    modeCase.expectedDbMode()
+            )).thenReturn(childId);
+            when(projectRepository.findById(childId)).thenReturn(Optional.of(new ProjectDto(
+                    childId,
+                    modeCase.name(),
+                    null,
+                    parentId,
+                    creatorId,
+                    modeCase.expectedDbMode(),
+                    false,
+                    2,
+                    Instant.now(),
+                    Instant.now()
+            )));
+
+            ProjectDto created = projectService.createProject(
+                    new CreateProjectRequest(modeCase.name(), null, parentId, modeCase.requested()),
+                    creator
+            );
+
+            assertThat(created.permissionMode()).isEqualTo(modeCase.expectedDbMode());
+            verify(projectRepository).insertProject(
+                    modeCase.name(),
+                    null,
+                    parentId,
+                    creatorId,
+                    modeCase.expectedDbMode()
+            );
+            if (modeCase.requested() == PermissionMode.INHERIT) {
+                verify(projectRepository).copyParentPermissionRules(parentId, childId);
+            }
+        }
     }
 }

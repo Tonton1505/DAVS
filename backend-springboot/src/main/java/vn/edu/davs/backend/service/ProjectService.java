@@ -244,7 +244,11 @@ public class ProjectService {
         PermissionMode requestedMode = request.permissionMode() != null
                 ? request.permissionMode()
                 : PermissionMode.CUSTOM;
-        String dbPermissionMode = requestedMode == PermissionMode.LOCKED ? "LOCKED" : "CUSTOMIZABLE";
+        String dbPermissionMode = switch (requestedMode) {
+            case LOCKED -> "LOCKED";
+            case INHERIT -> "INHERIT";
+            case CUSTOM -> "CUSTOMIZABLE";
+        };
 
         UUID projectId = projectRepository.insertProject(
                 trimmedName,
