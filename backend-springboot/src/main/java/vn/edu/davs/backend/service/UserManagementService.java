@@ -161,6 +161,7 @@ public class UserManagementService {
         }
 
         repository.updateUserStatus(userId, "ACTIVE");
+        repository.clearLoginAttempts(target.email());
         UserManagementDto updated = getUser(userId);
         auditService.log(AuditEvent.of("USER_ACTIVATE", actor.getId(), actor.getEmail(), "USER", userId.toString())
                 .withStates(

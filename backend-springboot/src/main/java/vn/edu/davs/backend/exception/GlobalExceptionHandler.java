@@ -21,8 +21,11 @@ import org.springframework.validation.BindingResult;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * Centralized exception translator converting domain, validation, security, and unexpected
@@ -193,6 +196,36 @@ public class GlobalExceptionHandler {
         String message = ex.getReason() != null ? ex.getReason() : ex.getMessage();
         ApiErrorResponse body = new ApiErrorResponse(code, message, List.of(), traceId);
         return ResponseEntity.status(ex.getStatusCode()).body(body);
+    }
+
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public ResponseEntity<ApiErrorResponse> handleNotFound(
+            Exception ex,
+            HttpServletRequest request
+    ) {
+        String traceId = resolveTraceId(request);
+        ApiErrorResponse body = new ApiErrorResponse(
+                "ERR-HTTP-404",
+                "Không tìm thấy tài nguyên hoặc đường dẫn yêu cầu.",
+                List.of(),
+                traceId
+        );
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(body);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiErrorResponse> handleTypeMismatch(
+            MethodArgumentTypeMismatchException ex,
+            HttpServletRequest request
+    ) {
+        String traceId = resolveTraceId(request);
+        ApiErrorResponse body = new ApiErrorResponse(
+                "ERR-HTTP-400",
+                "Tham số yêu cầu không hợp lệ.",
+                List.of(),
+                traceId
+        );
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
     }
 
     @ExceptionHandler(Exception.class)

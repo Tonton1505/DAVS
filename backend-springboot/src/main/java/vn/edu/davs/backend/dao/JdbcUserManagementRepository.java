@@ -224,6 +224,16 @@ public class JdbcUserManagementRepository {
         );
     }
 
+    public void clearLoginAttempts(String email) {
+        if (email == null || email.isBlank()) {
+            return;
+        }
+        jdbcTemplate.update(
+                "DELETE FROM login_attempts WHERE lower(email) = lower(?)",
+                email.trim()
+        );
+    }
+
     public void transferOwnership(UUID fromUserId, UUID toUserId) {
         jdbcTemplate.update(
                 "UPDATE projects SET owner_id = ?, updated_at = now() WHERE owner_id = ? AND deleted_at IS NULL",

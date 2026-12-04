@@ -82,7 +82,7 @@ public class UserManagementController {
         return ResponseEntity.ok(userManagementService.batchChangeRole(request.userIds(), request.role(), actor));
     }
 
-    @PostMapping("/{id}/deactivate")
+    @PostMapping({"/{id}/deactivate", "/{id}/disable"})
     @PreAuthorize("hasRole('SITE_ADMIN')")
     public ResponseEntity<UserManagementDto> deactivateUser(
             @AuthenticationPrincipal DavsUser actor,
@@ -92,7 +92,7 @@ public class UserManagementController {
         return ResponseEntity.ok(userManagementService.deactivateUser(id, actor));
     }
 
-    @PostMapping("/{id}/activate")
+    @PostMapping({"/{id}/activate", "/{id}/enable"})
     @PreAuthorize("hasRole('SITE_ADMIN')")
     public ResponseEntity<UserManagementDto> activateUser(
             @AuthenticationPrincipal DavsUser actor,
