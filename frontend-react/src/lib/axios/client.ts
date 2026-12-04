@@ -119,14 +119,6 @@ client.interceptors.response.use(
 
     const originalRequest = error.config as RetryableConfig | undefined;
     const status = error.response?.status;
-    const apiError = extractApiError(error);
-    const isAuthExpiredCode = apiError?.code === "ERR-AUTH-05";
-
-    if (isAuthExpiredCode) {
-      useAuthStore.getState().logout();
-      authRedirect.toLogin();
-      return Promise.reject(error);
-    }
 
     if (
       status === 401 &&
@@ -144,6 +136,9 @@ client.interceptors.response.use(
         };
         return client(originalRequest);
       }
+      useAuthStore.getState().logout();
+      authRedirect.toLogin();
+    } else if (status === 401) {
       useAuthStore.getState().logout();
       authRedirect.toLogin();
     }

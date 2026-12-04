@@ -1,5 +1,6 @@
 package vn.edu.davs.backend.controller;
 
+import vn.edu.davs.backend.config.SecurityProperties;
 import vn.edu.davs.backend.dto.AcceptTermsRequest;
 import vn.edu.davs.backend.dto.AuthTokenResponse;
 import vn.edu.davs.backend.dto.AuthUserDto;
@@ -44,6 +45,7 @@ public class AuthController {
 
     private final AuthService authService;
     private final OidcMfaService oidcMfaService;
+    private final SecurityProperties securityProperties;
 
     @PostMapping("/login")
     public ResponseEntity<AuthTokenResponse> login(
@@ -153,6 +155,40 @@ public class AuthController {
     public record MfaCodeRequest(@NotBlank String code) {
     }
 
+    @PostMapping("/accept-invite")
+    public ResponseEntity<AuthTokenResponse> acceptInvite(
+            @Valid @RequestBody AcceptInviteRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        AuthService.AuthSessionResult result = authService.acceptInvite(request.token(), request.password());
+        if (result.rawRefreshToken() != null) {
+            addRefreshCookie(httpResponse, result.rawRefreshToken(), result.refreshTtlSeconds(), httpRequest.isSecure());
+        }
+        return ResponseEntity.ok(result.response());
+    }
+
+    @PostMapping("/change-password")
+    public ResponseEntity<AuthUserDto> changePassword(
+            @AuthenticationPrincipal DavsUser principal,
+            @Valid @RequestBody ChangePasswordRequest request
+    ) {
+        if (principal == null) {
+            throw new DavsException(ErrorCode.ERR_AUTH_05);
+        }
+        return ResponseEntity.ok(authService.changePassword(
+                principal.getId(),
+                request.currentPassword(),
+                request.newPassword()
+        ));
+    }
+
+    public record AcceptInviteRequest(@NotBlank String token, @NotBlank String password) {
+    }
+
+    public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
+    }
+
     @PostMapping("/accept-terms")
     public ResponseEntity<AuthUserDto> acceptTerms(
             @AuthenticationPrincipal DavsUser principal,
@@ -236,10 +272,12 @@ public class AuthController {
         return request != null ? request.refreshToken() : null;
     }
 
-    private static String resolveClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
+    private String resolveClientIp(HttpServletRequest request) {
+        if (securityProperties.getRateLimit().isTrustForwardedHeaders()) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                return forwarded.split(",")[0].trim();
+            }
         }
         return request.getRemoteAddr();
     }

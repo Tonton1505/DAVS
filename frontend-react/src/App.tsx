@@ -12,6 +12,7 @@ import { useAuthStore } from "./stores/auth.store";
 import { roleCan, routeAccess } from "./common/permission-config/role-permissions";
 import { MESSAGES } from "./common/constants/messages";
 import LoginPage from "./pages/auth/LoginPage";
+import AcceptInvitePage from "./pages/auth/AcceptInvitePage";
 import HomePage from "./pages/viewer/HomePage";
 import DashboardViewPage from "./pages/viewer/DashboardViewPage";
 import ExplorePage from "./pages/explorer/ExplorePage";
@@ -69,6 +70,8 @@ function ErrorPage({ code }: { code: "403" | "404" }) {
 
 const router = createBrowserRouter([
   { path: "/login", Component: LoginPage },
+  { path: "/login/oidc/callback", Component: LoginPage },
+  { path: "/accept-invite", Component: AcceptInvitePage },
   { path: "/dev/components", Component: ComponentsDemoPage },
   { path: "/dev/canvas", Component: CanvasDemoPage },
   {

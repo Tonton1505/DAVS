@@ -37,6 +37,7 @@ import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -63,6 +64,9 @@ public class UserCreationService {
     private final AuditService auditService;
     private final SettingsService settingsService;
     private final JobQueueService jobQueueService;
+
+    @Value("${davs.base-url:http://localhost:3000}")
+    private String baseUrl = "http://localhost:3000";
 
     @Transactional
     public CreateUsersResponse createUsers(CreateUsersRequest request, DavsUser actor) {
@@ -223,6 +227,8 @@ public class UserCreationService {
         Instant expiresAt = Instant.now().plus(INVITATION_TTL_DAYS, ChronoUnit.DAYS);
         repository.insertInvitation(userId, sha256Hex(rawInviteToken), expiresAt, actorId);
 
+        String inviteBaseUrl = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl.replaceAll("/+$", "") : "http://localhost:3000";
+        String inviteUrl = inviteBaseUrl + "/accept-invite?token=" + rawInviteToken;
         String status = "PENDING";
         try {
             notificationService.send(
@@ -232,6 +238,7 @@ public class UserCreationService {
                             "email", email.trim(),
                             "role", role.name(),
                             "inviteToken", rawInviteToken,
+                            "inviteUrl", inviteUrl,
                             "expiresDays", INVITATION_TTL_DAYS
                     )
             );

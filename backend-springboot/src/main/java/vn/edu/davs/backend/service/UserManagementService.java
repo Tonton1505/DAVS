@@ -25,6 +25,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,6 +45,9 @@ public class UserManagementService {
     private final JdbcUserCreationRepository creationRepository;
     private final NotificationService notificationService;
     private final AuditService auditService;
+
+    @Value("${davs.base-url:http://localhost:3000}")
+    private String baseUrl = "http://localhost:3000";
 
     @Transactional(readOnly = true)
     public PageResponse<UserManagementDto> searchUsers(
@@ -96,6 +100,7 @@ public class UserManagementService {
         }
 
         repository.updateUserRole(userId, newRole);
+        repository.revokeAllRefreshTokens(userId);
         UserManagementDto updated = getUser(userId);
 
         auditService.log(AuditEvent.of("USER_ROLE_CHANGE", actor.getId(), actor.getEmail(), "USER", userId.toString())
@@ -172,6 +177,8 @@ public class UserManagementService {
         Instant expiresAt = Instant.now().plus(INVITATION_TTL_DAYS, ChronoUnit.DAYS);
         creationRepository.insertInvitation(userId, sha256Hex(rawInviteToken), expiresAt, actor.getId());
 
+        String inviteBaseUrl = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl.replaceAll("/+$", "") : "http://localhost:3000";
+        String inviteUrl = inviteBaseUrl + "/accept-invite?token=" + rawInviteToken;
         String nextStatus = target.status();
         try {
             notificationService.send(
@@ -181,6 +188,7 @@ public class UserManagementService {
                             "email", target.email(),
                             "role", target.siteRole().name(),
                             "inviteToken", rawInviteToken,
+                            "inviteUrl", inviteUrl,
                             "expiresDays", INVITATION_TTL_DAYS
                     )
             );

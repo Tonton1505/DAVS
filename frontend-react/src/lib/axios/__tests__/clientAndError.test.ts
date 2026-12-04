@@ -28,13 +28,68 @@ describe("HTTP client and applyApiError", () => {
     expect(onToast).toHaveBeenCalledWith("Dữ liệu không hợp lệ");
   });
 
-  it("attaches Bearer token and redirects ERR-AUTH-05 to /login", async () => {
+  it("silently refreshes access token on ERR-AUTH-05 and retries original request (BUG-C1-01)", async () => {
+    useAuthStore.getState().setSession({
+      accessToken: "expired-jwt-123",
+      refreshToken: "ref-456",
+      role: "creator",
+    });
+
+    const postSpy = vi.spyOn(
+      (await import("axios")).default,
+      "post",
+    ).mockResolvedValueOnce({
+      data: { accessToken: "fresh-jwt-999", refreshToken: "ref-999" },
+    } as AxiosResponse);
+
+    const authHeadersSeen: string[] = [];
+    client.defaults.adapter = async (config) => {
+      const authHeader = String(config.headers?.Authorization ?? "");
+      authHeadersSeen.push(authHeader);
+      if (authHeader === "Bearer expired-jwt-123") {
+        const headers = new AxiosHeaders();
+        throw new AxiosError(
+          "Unauthorized",
+          "ERR_BAD_REQUEST",
+          config,
+          null,
+          {
+            status: 401,
+            statusText: "Unauthorized",
+            headers,
+            config,
+            data: { code: "ERR-AUTH-05", message: "Phiên làm việc đã hết hạn" },
+          } as AxiosResponse,
+        );
+      }
+      return {
+        status: 200,
+        statusText: "OK",
+        headers: new AxiosHeaders(),
+        config,
+        data: { ok: true },
+      } as AxiosResponse;
+    };
+
+    const res = await client.get("/v1/projects");
+    expect(res.data).toEqual({ ok: true });
+    expect(postSpy).toHaveBeenCalledWith(
+      "/api/v1/auth/refresh",
+      { refreshToken: "ref-456" },
+      expect.any(Object),
+    );
+    expect(authHeadersSeen).toEqual(["Bearer expired-jwt-123", "Bearer fresh-jwt-999"]);
+    expect(useAuthStore.getState().accessToken).toBe("fresh-jwt-999");
+  });
+
+  it("logs out and redirects ERR-AUTH-05 to /login when token refresh fails", async () => {
     useAuthStore.getState().setSession({
       accessToken: "jwt-123",
       refreshToken: "ref-456",
       role: "creator",
     });
     const toLoginSpy = vi.spyOn(authRedirect, "toLogin").mockImplementation(() => {});
+    vi.spyOn((await import("axios")).default, "post").mockRejectedValueOnce(new Error("Refresh expired"));
 
     let seenAuthHeader: string | undefined;
     client.defaults.adapter = async (config) => {

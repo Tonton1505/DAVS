@@ -99,7 +99,9 @@ public class GroupService {
         String nextDesc = request.description() != null
                 ? normalizeDescription(request.description())
                 : existing.description();
-        SiteRole nextMinRole = request.minRole() != null ? request.minRole() : existing.minRole();
+        SiteRole nextMinRole = Boolean.TRUE.equals(request.clearMinRole())
+                ? null
+                : (request.minRole() != null ? request.minRole() : existing.minRole());
 
         groupRepository.updateGroup(groupId, nextName, nextDesc, nextMinRole);
 

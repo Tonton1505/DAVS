@@ -15,6 +15,7 @@ import {
   type GroupDto,
 } from "../../services/group.service";
 import { userService, type UserManagementDto } from "../../services/user.service";
+import { extractApiError } from "../../lib/axios/client";
 import { useUIStore } from "../../stores/ui.store";
 import GroupDialog from "./GroupDialog";
 
@@ -93,8 +94,10 @@ export default function GroupsPage() {
       const usersPage = await userService.searchUsers({ page: 0, size: 50 });
       setCandidateUsers(usersPage.content ?? []);
     } catch (err) {
+      const parsed = extractApiError(err);
       setErrorMessage(
-        err instanceof Error ? err.message : "Không thể tải danh sách thành viên",
+        parsed?.message ||
+          (err instanceof Error ? err.message : "Không thể tải danh sách thành viên"),
       );
     }
   }
@@ -107,8 +110,10 @@ export default function GroupsPage() {
       setMemberModalGroup(refreshed);
       await loadGroups();
     } catch (err) {
+      const parsed = extractApiError(err);
       setErrorMessage(
-        err instanceof Error ? err.message : "Không thể thêm thành viên",
+        parsed?.message ||
+          (err instanceof Error ? err.message : "Không thể thêm thành viên"),
       );
     }
   }
@@ -130,8 +135,10 @@ export default function GroupsPage() {
       setMemberModalGroup(refreshed);
       await loadGroups();
     } catch (err) {
+      const parsed = extractApiError(err);
       setErrorMessage(
-        err instanceof Error ? err.message : "Không thể gỡ thành viên",
+        parsed?.message ||
+          (err instanceof Error ? err.message : "Không thể gỡ thành viên"),
       );
     }
   }
@@ -146,8 +153,9 @@ export default function GroupsPage() {
       toast(`Đã xóa nhóm ${group.name}`);
       await loadGroups();
     } catch (err) {
+      const parsed = extractApiError(err);
       setErrorMessage(
-        err instanceof Error ? err.message : "Không thể xóa nhóm",
+        parsed?.message || (err instanceof Error ? err.message : "Không thể xóa nhóm"),
       );
     }
   }

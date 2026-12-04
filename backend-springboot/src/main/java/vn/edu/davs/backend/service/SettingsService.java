@@ -207,7 +207,8 @@ public class SettingsService {
             throw new ConstraintViolationException("Settings map must not be empty", Set.of());
         }
 
-        Instant now = Instant.now();
+        // Phase 1: Validate all keys and values before mutating DB or cache
+        Map<SettingKey, String> validated = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : updates.entrySet()) {
             String rawKey = entry.getKey();
             String rawValue = entry.getValue() != null ? entry.getValue().trim() : "";
@@ -216,8 +217,15 @@ public class SettingsService {
                             "Unknown setting key: " + rawKey,
                             Set.of()
                     ));
-            String normalizedValue = validateAndNormalize(settingKey, rawValue);
+            validated.put(settingKey, validateAndNormalize(settingKey, rawValue));
+        }
 
+        // Phase 2: Persist all validated entries
+        Instant now = Instant.now();
+        Timestamp nowTs = Timestamp.from(now);
+        for (Map.Entry<SettingKey, String> entry : validated.entrySet()) {
+            SettingKey settingKey = entry.getKey();
+            String normalizedValue = entry.getValue();
             jdbcTemplate.update(
                     "INSERT INTO system_settings (setting_key, setting_value, value_type, description, updated_at, updated_by) "
                             + "VALUES (?, ?, ?, ?, ?, ?) "
@@ -229,10 +237,14 @@ public class SettingsService {
                     normalizedValue,
                     settingKey.getValueType().name(),
                     settingKey.getDescription(),
-                    Timestamp.from(now),
+                    nowTs,
                     updatedBy
             );
-            cache.put(settingKey.getKey(), normalizedValue);
+        }
+
+        // Phase 3: Refresh cache only after all DB updates succeed
+        for (Map.Entry<SettingKey, String> entry : validated.entrySet()) {
+            cache.put(entry.getKey().getKey(), entry.getValue());
         }
 
         return listAllSettings();

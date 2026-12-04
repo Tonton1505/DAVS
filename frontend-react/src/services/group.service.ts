@@ -36,6 +36,7 @@ export interface UpdateGroupPayload {
   name?: string;
   description?: string;
   minRole?: BackendSiteRole | null;
+  clearMinRole?: boolean;
 }
 
 export const groupService = {

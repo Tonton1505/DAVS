@@ -295,7 +295,14 @@ public class ResourcePermissionService {
         ResourceType type = parseResourceType(rawType);
         ResourceInfo info = resolveResource(type, resourceId);
         ResourceRef ref = new ResourceRef(type, resourceId);
-        requireReadable(actor, ref, info);
+        if (actor == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        if (actor.getId().equals(targetUserId)) {
+            requireReadable(actor, ref, info);
+        } else {
+            requireManageReadable(actor, ref, info);
+        }
 
         var targetUserRow = permissionRepository.findActiveUser(targetUserId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy người dùng."));
@@ -321,8 +328,20 @@ public class ResourcePermissionService {
     public List<PermissionSubjectDto> listSubjects(String rawType, UUID resourceId, DavsUser actor) {
         ResourceType type = parseResourceType(rawType);
         ResourceInfo info = resolveResource(type, resourceId);
-        requireReadable(actor, new ResourceRef(type, resourceId), info);
+        requireManageReadable(actor, new ResourceRef(type, resourceId), info);
         return permissionRepository.listActiveSubjects();
+    }
+
+    private void requireManageReadable(DavsUser actor, ResourceRef ref, ResourceInfo info) {
+        if (actor == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        if (actor.getSiteRole() == SiteRole.SITE_ADMIN
+                || actor.getId().equals(info.ownerId())
+                || permissionService.can(actor, Capability.CHANGE_PERMISSIONS, ref)) {
+            return;
+        }
+        throw new DavsException(ErrorCode.ERR_PRJ_03);
     }
 
     private void requireReadable(DavsUser actor, ResourceRef ref, ResourceInfo info) {

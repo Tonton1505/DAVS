@@ -220,4 +220,53 @@ describe("Admin Management (UC03, UC04, UC25)", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("ERR-INT-01");
   });
+
+  it("UC25: surfaces backend error instead of faking success when OAuth callback returns 500 (BUG-C1-19)", async () => {
+    vi.mocked(integrationService.list).mockResolvedValue([
+      {
+        platform: "SLACK",
+        displayName: "Slack",
+        description: "Gửi thông báo",
+        status: "DISCONNECTED",
+        scopes: "chat:write",
+        accountName: null,
+        hasToken: false,
+        tokenExpiresAt: null,
+        connectedAt: null,
+        connectedBy: null,
+        updatedAt: "2026-10-31T09:00:00Z",
+      },
+    ]);
+    vi.mocked(integrationService.initiateConnect).mockResolvedValue({
+      platform: "SLACK",
+      authorizeUrl: "https://slack.com/oauth",
+      state: "state-123",
+      scopes: "chat:write",
+    });
+    vi.mocked(integrationService.handleCallback).mockRejectedValueOnce({
+      isAxiosError: true,
+      response: {
+        status: 500,
+        data: { code: "ERR-SYS-01", message: "Hệ thống gặp sự cố." },
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <IntegrationsTab />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(integrationService.list).toHaveBeenCalled());
+    await screen.findByText("Gửi thông báo");
+
+    const connectBtn = await screen.findByRole("button", { name: "Kết nối" });
+    fireEvent.click(connectBtn);
+
+    const approveBtn = await screen.findByRole("button", { name: "Cho phép" });
+    fireEvent.click(approveBtn);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Hệ thống gặp sự cố.");
+    expect(screen.getByText("Chưa kết nối")).toBeInTheDocument();
+  });
 });

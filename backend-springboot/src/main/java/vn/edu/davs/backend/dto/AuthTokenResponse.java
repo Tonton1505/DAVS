@@ -10,7 +10,8 @@ public record AuthTokenResponse(
         boolean mustChangePassword,
         AuthUserDto user,
         boolean mfaRequired,
-        String mfaToken) {
+        String mfaToken,
+        boolean mfaSetupRequired) {
 
     public AuthTokenResponse(
             String accessToken,
@@ -18,6 +19,17 @@ public record AuthTokenResponse(
             boolean requiresTermsAcceptance,
             boolean mustChangePassword,
             AuthUserDto user) {
-        this(accessToken, expiresInSeconds, requiresTermsAcceptance, mustChangePassword, user, false, null);
+        this(accessToken, expiresInSeconds, requiresTermsAcceptance, mustChangePassword, user, false, null, false);
+    }
+
+    public AuthTokenResponse(
+            String accessToken,
+            long expiresInSeconds,
+            boolean requiresTermsAcceptance,
+            boolean mustChangePassword,
+            AuthUserDto user,
+            boolean mfaRequired,
+            String mfaToken) {
+        this(accessToken, expiresInSeconds, requiresTermsAcceptance, mustChangePassword, user, mfaRequired, mfaToken, false);
     }
 }

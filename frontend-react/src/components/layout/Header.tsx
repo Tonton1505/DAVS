@@ -5,6 +5,7 @@ import { Button, IconButton, Input } from "../ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { useNotificationStore } from "../../stores/notification.store";
 import { useUIStore } from "../../stores/ui.store";
+import { authApi } from "../../services/auth.service";
 import { ROLE_LABELS } from "../../common/constants/app-constants";
 
 export default function Header() {
@@ -115,9 +116,15 @@ export default function Header() {
                 Đổi vai trò demo
               </button>
               <button
-                onClick={() => {
-                  logout();
-                  nav("/login");
+                onClick={async () => {
+                  try {
+                    await authApi.logout();
+                  } catch {
+                    // Best-effort server token revocation; clear client session regardless
+                  } finally {
+                    logout();
+                    nav("/login");
+                  }
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-muted"
               >

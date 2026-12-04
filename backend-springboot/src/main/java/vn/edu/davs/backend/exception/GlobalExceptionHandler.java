@@ -96,10 +96,23 @@ public class GlobalExceptionHandler {
                         cv.getMessage()))
                 .toList();
 
-        ErrorCode errorCode = resolveErrorCodeFromUri(request.getRequestURI());
+        String uri = request.getRequestURI();
+        if (uri != null && uri.contains("/admin/settings")) {
+            String msg = (ex.getMessage() != null && !ex.getMessage().isBlank())
+                    ? ex.getMessage()
+                    : "Giá trị cấu hình hệ thống không hợp lệ.";
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                    .body(new ApiErrorResponse("ERR-SET-01", msg, fieldErrors, traceId));
+        }
+
+        ErrorCode errorCode = resolveErrorCodeFromUri(uri);
+        String message = errorCode.formatMessage("");
+        if (fieldErrors.isEmpty() && ex.getMessage() != null && !ex.getMessage().isBlank()) {
+            message = ex.getMessage();
+        }
         ApiErrorResponse body = new ApiErrorResponse(
                 errorCode.getCode(),
-                errorCode.formatMessage(""),
+                message,
                 fieldErrors,
                 traceId
         );

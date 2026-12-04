@@ -12,12 +12,15 @@ import {
   connectedAppService,
   type ConnectedAppDto,
 } from "../../services/connected-app.service";
+import { projectService, type ProjectDto } from "../../services/project.service";
+import { extractApiError } from "../../lib/axios/client";
 import { useUIStore } from "../../stores/ui.store";
 
 export default function ConnectedAppsTab() {
   const toast = useUIStore((s) => s.toast);
 
   const [apps, setApps] = useState<ConnectedAppDto[]>([]);
+  const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [loading, setLoading] = useState(false);
   const [openCreate, setOpenCreate] = useState(false);
   const [createdCredentials, setCreatedCredentials] = useState<{
@@ -31,7 +34,7 @@ export default function ConnectedAppsTab() {
   const [trustType, setTrustType] = useState<"Direct Trust" | "OAuth 2.0 Trust">("Direct Trust");
   const [allowedDomains, setAllowedDomains] = useState("portal.congty.vn");
   const [appUrl, setAppUrl] = useState("https://portal.congty.vn");
-  const [projectId, setProjectId] = useState("00000000-0000-0000-0000-000000000501");
+  const [projectId, setProjectId] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
   const fetchApps = useCallback(() => {
@@ -74,6 +77,18 @@ export default function ConnectedAppsTab() {
 
   useEffect(() => {
     fetchApps();
+    let mounted = true;
+    projectService
+      .list()
+      .then((list) => {
+        if (mounted && Array.isArray(list)) setProjects(list);
+      })
+      .catch(() => {
+        // Ignore in isolated component tests where projectService is not mocked
+      });
+    return () => {
+      mounted = false;
+    };
   }, [fetchApps]);
 
   const handleCreate = async () => {
@@ -102,13 +117,14 @@ export default function ConnectedAppsTab() {
     }
 
     try {
+      const selectedProjectId = isDirect && projectId ? projectId : undefined;
       const res = await connectedAppService.create({
         name: name.trim(),
         trustType: isDirect ? "DIRECT_TRUST" : "OAUTH2_TRUST",
         allowedDomains: domains,
         appUrl: !isDirect ? appUrl.trim() : undefined,
-        projectId: isDirect ? projectId : undefined,
-        permissionScope: isDirect ? "PROJECT" : "ALL",
+        projectId: selectedProjectId,
+        permissionScope: selectedProjectId ? "PROJECT" : "ALL",
       });
 
       setOpenCreate(false);
@@ -120,12 +136,9 @@ export default function ConnectedAppsTab() {
       toast("Đã tạo ứng dụng kết nối thành công");
       fetchApps();
     } catch (err: unknown) {
-      const axiosErr = err as {
-        response?: { data?: { code?: string; message?: string } };
-        message?: string;
-      };
-      const code = axiosErr.response?.data?.code;
-      const msg = axiosErr.response?.data?.message || axiosErr.message || "Tạo ứng dụng thất bại";
+      const parsed = extractApiError(err);
+      const code = parsed?.code;
+      const msg = parsed?.message || (err instanceof Error ? err.message : "Tạo ứng dụng thất bại");
 
       if (code === "ERR-INT-02") {
         setFormError("Tên miền hoặc URL không hợp lệ (không chứa protocol trong tên miền, hoặc URL sai định dạng).");
@@ -309,8 +322,12 @@ export default function ConnectedAppsTab() {
                   value={projectId}
                   onChange={(e) => setProjectId(e.target.value)}
                 >
-                  <option value="00000000-0000-0000-0000-000000000501">Báo cáo bán hàng Q4</option>
-                  <option value="00000000-0000-0000-0000-000000000502">Toàn bộ dự án</option>
+                  <option value="">Toàn bộ dự án</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
                 </Select>
               </div>
               <div>

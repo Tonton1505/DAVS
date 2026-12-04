@@ -67,6 +67,21 @@ public class JdbcAuthRepository {
         }, email, ipAddress).stream().findFirst();
     }
 
+    public Optional<LoginAttemptState> findActiveAccountLock(String email, Instant now) {
+        String sql = """
+                SELECT COALESCE(MAX(failed_count), 0) AS max_failed, MAX(locked_until) AS max_locked
+                FROM login_attempts
+                WHERE lower(email) = lower(?) AND locked_until IS NOT NULL AND locked_until > ?
+                """;
+        return jdbcTemplate.query(sql, (rs, rowNum) -> {
+            Timestamp lockedUntil = rs.getTimestamp("max_locked");
+            if (lockedUntil == null) {
+                return null;
+            }
+            return new LoginAttemptState(rs.getInt("max_failed"), lockedUntil.toInstant());
+        }, email, Timestamp.from(now)).stream().filter(java.util.Objects::nonNull).findFirst();
+    }
+
     public LoginAttemptState recordFailure(
             String email,
             String ipAddress,
@@ -76,6 +91,12 @@ public class JdbcAuthRepository {
     ) {
         Optional<LoginAttemptState> existing = findLoginAttempt(email, ipAddress);
         int previousCount = existing.map(LoginAttemptState::failedCount).orElse(0);
+        // Reset failure counter once the previous lockout window has expired
+        if (existing.isPresent()
+                && existing.get().lockedUntil() != null
+                && !existing.get().lockedUntil().isAfter(now)) {
+            previousCount = 0;
+        }
         int nextCount = previousCount + 1;
         Instant lockedUntil = null;
         if (nextCount >= maxFailures) {
@@ -274,6 +295,79 @@ public class JdbcAuthRepository {
                 Timestamp.from(now),
                 tokenHash
         );
+    }
+
+    public void revokeAllRefreshTokensForUser(UUID userId, Instant now) {
+        jdbcTemplate.update(
+                "UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+                Timestamp.from(now),
+                userId
+        );
+    }
+
+    public void clearAllLoginAttemptsForEmail(String email) {
+        jdbcTemplate.update(
+                "DELETE FROM login_attempts WHERE lower(email) = lower(?)",
+                email
+        );
+    }
+
+    public Optional<InvitationRecord> findValidInvitationByTokenHash(String tokenHash, Instant now) {
+        String sql = """
+                SELECT id, user_id, expires_at
+                FROM invitations
+                WHERE token_hash = ? AND accepted_at IS NULL AND expires_at > ?
+                """;
+        return jdbcTemplate.query(sql, (rs, rowNum) -> new InvitationRecord(
+                rs.getObject("id", UUID.class),
+                rs.getObject("user_id", UUID.class),
+                rs.getTimestamp("expires_at").toInstant()
+        ), tokenHash, Timestamp.from(now)).stream().findFirst();
+    }
+
+    public void markInvitationAccepted(UUID invitationId, Instant now) {
+        jdbcTemplate.update(
+                "UPDATE invitations SET accepted_at = ? WHERE id = ? AND accepted_at IS NULL",
+                Timestamp.from(now),
+                invitationId
+        );
+    }
+
+    public void updatePasswordAndActivate(UUID userId, String passwordHash, Instant now) {
+        Timestamp ts = Timestamp.from(now);
+        jdbcTemplate.update(
+                """
+                UPDATE users
+                SET password_hash = ?,
+                    must_change_password = FALSE,
+                    status = CASE WHEN status IN ('PENDING', 'UNINVITED') THEN 'ACTIVE' ELSE status END,
+                    terms_accepted_at = COALESCE(terms_accepted_at, ?),
+                    updated_at = ?
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                passwordHash,
+                ts,
+                ts,
+                userId
+        );
+    }
+
+    public void updatePassword(UUID userId, String passwordHash, Instant now) {
+        jdbcTemplate.update(
+                """
+                UPDATE users
+                SET password_hash = ?,
+                    must_change_password = FALSE,
+                    updated_at = ?
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                passwordHash,
+                Timestamp.from(now),
+                userId
+        );
+    }
+
+    public record InvitationRecord(UUID id, UUID userId, Instant expiresAt) {
     }
 
     private AuthUserRecord mapUser(ResultSet rs) throws SQLException {

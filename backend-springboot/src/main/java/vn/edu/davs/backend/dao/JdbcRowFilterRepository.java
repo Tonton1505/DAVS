@@ -8,6 +8,7 @@ import vn.edu.davs.backend.dto.RowFilterDto;
 import vn.edu.davs.backend.dto.SaveRowFilterRequest;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -116,8 +117,9 @@ public class JdbcRowFilterRepository {
         Map<String, Set<String>> merged = new LinkedHashMap<>();
         jdbcTemplate.query(sql, rs -> {
             String fieldName = rs.getString("field_name");
+            String normalizedKey = fieldName != null ? fieldName.trim().toLowerCase(java.util.Locale.ROOT) : "";
             List<String> values = parseValues(rs.getString("allowed_values"));
-            merged.computeIfAbsent(fieldName, k -> new LinkedHashSet<>()).addAll(values);
+            merged.computeIfAbsent(normalizedKey, k -> new LinkedHashSet<>()).addAll(values);
         }, datasourceId, userId, userId);
 
         Map<String, List<String>> result = new LinkedHashMap<>();
@@ -139,6 +141,7 @@ public class JdbcRowFilterRepository {
                     updated_at = EXCLUDED.updated_at
                 RETURNING id
                 """;
+        Timestamp nowTs = Timestamp.from(now);
         UUID savedId = jdbcTemplate.queryForObject(
                 sql,
                 UUID.class,
@@ -148,8 +151,8 @@ public class JdbcRowFilterRepository {
                 request.subjectId(),
                 request.fieldName().trim(),
                 valuesJson,
-                now,
-                now,
+                nowTs,
+                nowTs,
                 actorId
         );
         return listRowFilters(request.datasourceId()).stream()

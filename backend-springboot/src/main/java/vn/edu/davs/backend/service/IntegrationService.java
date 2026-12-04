@@ -9,6 +9,7 @@ import vn.edu.davs.backend.exception.DavsException;
 import vn.edu.davs.backend.model.DavsUser;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -87,9 +88,12 @@ public class IntegrationService {
             throw new DavsException(ErrorCode.ERR_INT_01, displayName);
         }
 
-        // BUS-INT-02: Validate OAuth CSRF state parameter
+        // BUS-INT-02: Validate OAuth CSRF state parameter strictly (never allow missing expectedState)
         String expectedState = repository.findOauthState(existing.platform()).orElse(null);
-        if (expectedState != null && (state == null || !expectedState.equals(state.trim()))) {
+        if (expectedState == null || expectedState.isBlank() || state == null || state.isBlank()
+                || !MessageDigest.isEqual(
+                        expectedState.getBytes(StandardCharsets.UTF_8),
+                        state.trim().getBytes(StandardCharsets.UTF_8))) {
             throw new DavsException(ErrorCode.ERR_INT_01, displayName);
         }
 

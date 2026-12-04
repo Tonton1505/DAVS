@@ -29,6 +29,9 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [pendingActivation, setPendingActivation] = useState<AuthTokenResponse | null>(null);
   const [accepted, setAccepted] = useState(false);
+  const [pendingPasswordChange, setPendingPasswordChange] = useState<AuthTokenResponse | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [pendingMfaToken, setPendingMfaToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState("");
   const [ssoConfig, setSsoConfig] = useState<SsoConfigResponse | null>(null);
@@ -54,6 +57,13 @@ export default function LoginPage() {
       setTokens(response.accessToken);
       setAccepted(false);
       setPendingActivation(response);
+      return;
+    }
+    if (response.mustChangePassword && response.accessToken) {
+      setTokens(response.accessToken);
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPendingPasswordChange(response);
       return;
     }
     finishLogin(response);
@@ -163,14 +173,51 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const updatedUser = await authApi.acceptTerms(accepted);
-      finishLogin({
+      const nextResponse = {
         ...pendingActivation,
         requiresTermsAcceptance: false,
+        user: updatedUser,
+      };
+      setPendingActivation(null);
+      if (nextResponse.mustChangePassword) {
+        setNewPassword("");
+        setConfirmNewPassword("");
+        setPendingPasswordChange(nextResponse);
+      } else {
+        finishLogin(nextResponse);
+      }
+    } catch (err) {
+      const apiError = extractApiError(err);
+      setError(apiError?.message || MESSAGES.authTerms);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleChangeInitialPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!pendingPasswordChange) return;
+    if (newPassword.length < 8 || newPassword.length > 64) {
+      setError("Mật khẩu mới phải từ 8 đến 64 ký tự.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setError("Mật khẩu xác nhận không khớp.");
+      return;
+    }
+    setError("");
+    setLoading(true);
+    try {
+      const updatedUser = await authApi.changePassword(password, newPassword);
+      setPendingPasswordChange(null);
+      finishLogin({
+        ...pendingPasswordChange,
+        mustChangePassword: false,
         user: updatedUser,
       });
     } catch (err) {
       const apiError = extractApiError(err);
-      setError(apiError?.message || MESSAGES.authTerms);
+      setError(apiError?.message || "Không thể đổi mật khẩu.");
     } finally {
       setLoading(false);
     }
@@ -326,6 +373,75 @@ export default function LoginPage() {
     );
   }
 
+  if (pendingPasswordChange) {
+    return (
+      <div
+        role="dialog"
+        aria-labelledby="change-pwd-title"
+        className="flex min-h-screen items-center justify-center bg-muted p-4"
+      >
+        <Card className="w-full max-w-md p-8">
+          <h1 id="change-pwd-title" className="text-center text-xl font-semibold">
+            Đổi mật khẩu lần đầu
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Vui lòng đặt mật khẩu mới để bảo vệ tài khoản của bạn.
+          </p>
+          {error && (
+            <div
+              role="alert"
+              className="mt-4 rounded-lg border border-primary-border bg-primary-tint p-3 text-sm text-primary"
+            >
+              {error}
+            </div>
+          )}
+          <form onSubmit={handleChangeInitialPassword} className="mt-5 space-y-4" noValidate>
+            <div>
+              <Label htmlFor="first-new-password" required>
+                Mật khẩu mới
+              </Label>
+              <Input
+                id="first-new-password"
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                maxLength={64}
+              />
+            </div>
+            <div>
+              <Label htmlFor="first-confirm-password" required>
+                Xác nhận mật khẩu mới
+              </Label>
+              <Input
+                id="first-confirm-password"
+                type="password"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+                maxLength={64}
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                onClick={() => {
+                  clearSession();
+                  setPendingPasswordChange(null);
+                  setError("");
+                }}
+              >
+                Hủy
+              </Button>
+              <Button type="submit" variant="primary" disabled={loading}>
+                {loading && <LoaderCircle className="size-4 animate-spin-slow" />}
+                Cập nhật mật khẩu
+              </Button>
+            </div>
+          </form>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div
       className="relative flex min-h-screen items-center justify-center bg-cover bg-center bg-no-repeat p-4"
@@ -414,108 +530,50 @@ export default function LoginPage() {
           {ssoConfig?.providerName ? `Đăng nhập bằng ${ssoConfig.providerName}` : "Đăng nhập bằng SSO"}
         </Button>
 
-        <div className="mt-6">
-          <div className="relative flex items-center py-2">
-            <div className="grow border-t border-border" />
-            <span className="mx-3 shrink text-xs text-muted-foreground">Tài khoản Demo</span>
-            <div className="grow border-t border-border" />
-          </div>
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-            {(
-              [
-                { label: "Admin", email: import.meta.env.VITE_DEMO_ADMIN_EMAIL || "admin@davs.local" },
-                { label: "Creator", email: "creator@davs.local" },
-                { label: "Explorer", email: "explorer@davs.local" },
-                { label: "Viewer", email: "viewer@davs.local" },
-              ] as const
-            ).map((demo) => (
-              <button
-                key={demo.label}
-                type="button"
-                disabled={loading}
-                className="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-muted disabled:opacity-50"
-                onClick={async () => {
-                  const host = window.location.hostname;
-                  const isLocal =
-                    host === "localhost" ||
-                    host === "127.0.0.1" ||
-                    host === "[::1]" ||
-                    host.endsWith(".local") ||
-                    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host);
-                  const devPass =
-                    import.meta.env.VITE_DEMO_ADMIN_PASSWORD ||
-                    (isLocal ? "Admin@123456!ChangeMe" : "Admin@123456!Prod");
-                  setEmail(demo.email);
-                  setPassword(devPass);
-                  setError("");
-                  setLoading(true);
-                  try {
-                    const response = await authApi.login({
-                      email: demo.email,
-                      password: devPass,
-                      rememberMe: false,
-                    });
-                    handleAuthResponse(response);
-                  } catch (err) {
-                    if (isLocal) {
-                      const roleMap: Record<string, "admin" | "creator" | "explorer" | "viewer"> = {
-                        Admin: "admin",
-                        Creator: "creator",
-                        Explorer: "explorer",
-                        Viewer: "viewer",
-                      };
-                      setSession({
-                        accessToken: "mock-dev-token",
-                        role: roleMap[demo.label] || "viewer",
-                        name: `${demo.label} (Demo)`,
-                      });
-                      const redirectTo = params.get("redirect") || "/";
-                      nav(redirectTo.startsWith("/") ? redirectTo : "/");
-                      return;
-                    }
-                    const apiError = extractApiError(err);
-                    setError(apiError?.message || MESSAGES.authInvalid);
-                  } finally {
-                    setLoading(false);
-                  }
-                }}
-              >
-                {demo.label}
-              </button>
-            ))}
-            {(window.location.hostname === "localhost" ||
-              window.location.hostname === "127.0.0.1") && (
-              <>
-                <a
-                  href="http://localhost:9001"
-                  target="_blank"
-                  rel="noreferrer"
-                  title="Copy user/pass và mở MinIO Console"
-                  className="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-muted"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(
-                      "davs_minio_admin / davs_minio_secret_change_me",
-                    );
-                  }}
-                >
-                  MinIO
-                </a>
+        {import.meta.env.DEV && (
+          <div className="mt-6">
+            <div className="relative flex items-center py-2">
+              <div className="grow border-t border-border" />
+              <span className="mx-3 shrink text-xs text-muted-foreground">Tài khoản Demo (Dev)</span>
+              <div className="grow border-t border-border" />
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              {(
+                [
+                  { label: "Admin", email: import.meta.env.VITE_DEMO_ADMIN_EMAIL || "admin@davs.local" },
+                  { label: "Creator", email: "creator@davs.local" },
+                  { label: "Explorer", email: "explorer@davs.local" },
+                  { label: "Viewer", email: "viewer@davs.local" },
+                ] as const
+              ).map((demo) => (
                 <button
+                  key={demo.label}
                   type="button"
-                  title="Copy chuỗi kết nối PostgreSQL"
-                  className="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-muted"
+                  disabled={loading}
+                  className="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-muted disabled:opacity-50"
                   onClick={() => {
-                    navigator.clipboard?.writeText(
-                      "postgresql://davs:davs_secret_password_change_me@localhost:5432/davs",
-                    );
+                    const roleMap: Record<string, "admin" | "creator" | "explorer" | "viewer"> = {
+                      Admin: "admin",
+                      Creator: "creator",
+                      Explorer: "explorer",
+                      Viewer: "viewer",
+                    };
+                    setEmail(demo.email);
+                    setSession({
+                      accessToken: "mock-dev-token",
+                      role: roleMap[demo.label] || "viewer",
+                      name: `${demo.label} (Demo)`,
+                    });
+                    const redirectTo = params.get("redirect") || "/";
+                    nav(redirectTo.startsWith("/") ? redirectTo : "/");
                   }}
                 >
-                  PostgreSQL
+                  {demo.label}
                 </button>
-              </>
-            )}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </Card>
     </div>
   );

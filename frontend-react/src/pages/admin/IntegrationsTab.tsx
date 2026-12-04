@@ -5,6 +5,7 @@ import {
   type IntegrationConnectResponse,
   type IntegrationDto,
 } from "../../services/integration.service";
+import { extractApiError, isOfflineOrMockError } from "../../lib/axios/client";
 import { useUIStore } from "../../stores/ui.store";
 
 const FALLBACK_INTEGRATIONS: IntegrationDto[] = [
@@ -95,14 +96,22 @@ export default function IntegrationsTab() {
       setItems((prev) =>
         prev.map((it) => (it.platform === platform ? updated : it)),
       );
-    } catch {
-      setItems((prev) =>
-        prev.map((it) =>
-          it.platform === platform ? { ...it, status: "DISCONNECTED" } : it,
-        ),
+      toast("Đã ngắt kết nối và thu hồi token");
+    } catch (err) {
+      if (isOfflineOrMockError(err)) {
+        setItems((prev) =>
+          prev.map((it) =>
+            it.platform === platform ? { ...it, status: "DISCONNECTED" } : it,
+          ),
+        );
+        toast("Đã ngắt kết nối và thu hồi token");
+        return;
+      }
+      const parsed = extractApiError(err);
+      setErrorMessage(
+        parsed?.message || "Không thể ngắt kết nối nền tảng tích hợp.",
       );
     }
-    toast("Đã ngắt kết nối và thu hồi token");
   }
 
   async function handleApproveOAuth() {
@@ -121,17 +130,27 @@ export default function IntegrationsTab() {
       setItems((prev) =>
         prev.map((it) => (it.platform === target.platform ? updated : it)),
       );
-    } catch {
-      setItems((prev) =>
-        prev.map((it) =>
-          it.platform === target.platform
-            ? { ...it, status: "CONNECTED", accountName: accountEmail }
-            : it,
-        ),
+      toast("Kết nối thành công · Token đã được mã hóa (AES-256-GCM)");
+      setTarget(null);
+    } catch (err) {
+      if (isOfflineOrMockError(err)) {
+        setItems((prev) =>
+          prev.map((it) =>
+            it.platform === target.platform
+              ? { ...it, status: "CONNECTED", accountName: accountEmail }
+              : it,
+          ),
+        );
+        toast("Kết nối thành công · Token đã được mã hóa (AES-256-GCM)");
+        setTarget(null);
+        return;
+      }
+      const parsed = extractApiError(err);
+      setErrorMessage(
+        parsed?.message || "Không thể hoàn tất xác thực với nền tảng bên ngoài.",
       );
+      setTarget(null);
     }
-    toast("Kết nối thành công · Token đã được mã hóa (AES-256-GCM)");
-    setTarget(null);
   }
 
   async function handleDenyOAuth() {
@@ -142,10 +161,14 @@ export default function IntegrationsTab() {
         state: oauthInfo?.state,
       });
     } catch (err) {
+      const parsed = extractApiError(err);
       const anyErr = err as Error & { code?: string };
-      setErrorMessage(
-        `[${anyErr.code ?? "ERR-INT-01"}] ${anyErr.message || "Không thể hoàn tất xác thực với nền tảng bên ngoài. Vui lòng thử lại."}`,
-      );
+      const code = parsed?.code ?? anyErr.code ?? "ERR-INT-01";
+      const message =
+        parsed?.message ||
+        anyErr.message ||
+        "Không thể hoàn tất xác thực với nền tảng bên ngoài. Vui lòng thử lại.";
+      setErrorMessage(`[${code}] ${message}`);
       setTarget(null);
       return;
     }

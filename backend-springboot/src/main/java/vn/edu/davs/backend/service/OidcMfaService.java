@@ -69,9 +69,17 @@ public class OidcMfaService {
         if (!oidc.isEnabled() || oidc.getAuthorizationUri() == null || oidc.getAuthorizationUri().isBlank()) {
             throw new DavsException(ErrorCode.ERR_AUTH_04);
         }
-        String redirectUri = (requestedRedirectUri != null && !requestedRedirectUri.isBlank())
-                ? requestedRedirectUri.trim()
-                : oidc.getRedirectUri();
+        String defaultRedirect = oidc.getRedirectUri();
+        String redirectUri = defaultRedirect;
+        if (requestedRedirectUri != null && !requestedRedirectUri.isBlank()) {
+            String candidate = requestedRedirectUri.trim();
+            boolean allowed = candidate.equals(defaultRedirect)
+                    || (oidc.getAllowedRedirectUris() != null && oidc.getAllowedRedirectUris().contains(candidate));
+            if (!allowed) {
+                throw new DavsException(ErrorCode.ERR_AUTH_01);
+            }
+            redirectUri = candidate;
+        }
         String state = randomUrlSafe(24);
         String codeVerifier = randomUrlSafe(48);
         String codeChallenge = pkceS256(codeVerifier);
@@ -129,6 +137,16 @@ public class OidcMfaService {
             auditService.log(AuditEvent.of("AUTH_OIDC_LOGIN_FAILED", "USER", "oidc")
                     .withStates(null, Map.of("reason", "TOKEN_EXCHANGE_FAILED", "ip", normalizeIp(clientIp))));
             throw ex;
+        }
+
+        if (!identity.emailVerified()) {
+            auditService.log(AuditEvent.of("AUTH_OIDC_LOGIN_FAILED", "USER", identity.email())
+                    .withStates(null, Map.of(
+                            "email", identity.email(),
+                            "reason", "EMAIL_NOT_VERIFIED",
+                            "ip", normalizeIp(clientIp)
+                    )));
+            throw new DavsException(ErrorCode.ERR_AUTH_04);
         }
 
         Optional<AuthUserRecord> userOpt = authRepository.findActiveUserByEmail(identity.email());
@@ -189,6 +207,14 @@ public class OidcMfaService {
                 && attemptState.get().lockedUntil() != null
                 && attemptState.get().lockedUntil().isAfter(now)) {
             Instant lockedUntil = attemptState.get().lockedUntil();
+            auditService.log(AuditEvent.of("AUTH_MFA_LOCKED", claims.userId(), email, "USER", claims.userId().toString())
+                    .withStates(null, Map.of("lockedUntil", lockedUntil.toString())));
+            throw lockedException(lockedUntil);
+        }
+
+        Optional<JdbcAuthRepository.LoginAttemptState> accountLock = authRepository.findActiveAccountLock(email, now);
+        if (accountLock.isPresent() && accountLock.get().lockedUntil() != null) {
+            Instant lockedUntil = accountLock.get().lockedUntil();
             auditService.log(AuditEvent.of("AUTH_MFA_LOCKED", claims.userId(), email, "USER", claims.userId().toString())
                     .withStates(null, Map.of("lockedUntil", lockedUntil.toString())));
             throw lockedException(lockedUntil);

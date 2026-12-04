@@ -6,6 +6,7 @@ import {
   type GroupDto,
 } from "../../services/group.service";
 import { userService, type UserManagementDto } from "../../services/user.service";
+import { extractApiError } from "../../lib/axios/client";
 import { useUIStore } from "../../stores/ui.store";
 
 const ROLE_WEIGHT: Record<string, number> = {
@@ -136,8 +137,9 @@ export default function GroupDialog({
       if (editingGroup) {
         await groupService.update(editingGroup.id, {
           name: trimmedName,
-          description: description.trim() || undefined,
+          description: description.trim(),
           minRole: normalizedMinRole,
+          clearMinRole: normalizedMinRole === null,
         });
         toast(
           promotedCount > 0
@@ -160,7 +162,10 @@ export default function GroupDialog({
       onSaved?.();
       onOpenChange(false);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Không thể lưu nhóm");
+      const parsed = extractApiError(err);
+      setErrorMessage(
+        parsed?.message || (err instanceof Error ? err.message : "Không thể lưu nhóm"),
+      );
     } finally {
       setSubmitting(false);
     }

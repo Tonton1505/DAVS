@@ -55,6 +55,7 @@ export default function UsersPage() {
   const [batchRole, setBatchRole] = useState<BackendSiteRole>("EXPLORER");
 
   const [deleteTarget, setDeleteTarget] = useState<UserManagementDto | null>(null);
+  const [ownerCandidates, setOwnerCandidates] = useState<UserManagementDto[]>([]);
   const [newOwnerId, setNewOwnerId] = useState("");
   const [deleting, setDeleting] = useState(false);
 
@@ -99,13 +100,14 @@ export default function UsersPage() {
   };
 
   const eligibleOwners = useMemo(() => {
-    return users.filter(
+    const source = ownerCandidates.length > 0 ? ownerCandidates : users;
+    return source.filter(
       (u) =>
         u.id !== deleteTarget?.id &&
         u.status !== "DISABLED" &&
         (u.siteRole === "SITE_ADMIN" || u.siteRole === "CREATOR"),
     );
-  }, [users, deleteTarget]);
+  }, [ownerCandidates, users, deleteTarget]);
 
   const handleRoleChange = async (userId: string, newRole: BackendSiteRole) => {
     setApiError("");
@@ -162,16 +164,31 @@ export default function UsersPage() {
     }
   };
 
-  const openDeleteModal = (user: UserManagementDto) => {
+  const openDeleteModal = async (user: UserManagementDto) => {
     setApiError("");
     setDeleteTarget(user);
-    const firstEligible = users.find(
+    const localEligible = users.find(
       (u) =>
         u.id !== user.id &&
         u.status !== "DISABLED" &&
         (u.siteRole === "SITE_ADMIN" || u.siteRole === "CREATOR"),
     );
-    setNewOwnerId(firstEligible?.id ?? "");
+    setNewOwnerId(localEligible?.id ?? "");
+    try {
+      const [adminsRes, creatorsRes] = await Promise.all([
+        userService.searchUsers({ role: "SITE_ADMIN", page: 0, size: 100 }),
+        userService.searchUsers({ role: "CREATOR", page: 0, size: 100 }),
+      ]);
+      const combined = [...(adminsRes.content ?? []), ...(creatorsRes.content ?? [])].filter(
+        (u) => u.id !== user.id && u.status !== "DISABLED",
+      );
+      setOwnerCandidates(combined);
+      if (combined.length > 0 && !combined.some((u) => u.id === localEligible?.id)) {
+        setNewOwnerId(combined[0].id);
+      }
+    } catch {
+      // Fallback to currently loaded table rows if dedicated query fails
+    }
   };
 
   const confirmDeleteUser = async () => {

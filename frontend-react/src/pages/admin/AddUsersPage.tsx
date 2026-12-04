@@ -180,15 +180,23 @@ export default function AddUsersPage() {
 
       let latest = await userService.getImportStatus(jobId);
       let polls = 0;
-      while (latest.status !== "SUCCEEDED" && latest.status !== "FAILED" && polls < 20) {
-        await new Promise((resolve) => setTimeout(resolve, 400));
+      while (latest.status !== "SUCCEEDED" && latest.status !== "FAILED" && polls < 60) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
         latest = await userService.getImportStatus(jobId);
         polls++;
+        if (latest.status === "RUNNING") {
+          setProgress((p) => Math.min(90, Math.max(p, 55 + polls)));
+        }
       }
 
-      setProgress(100);
       setImportStatus(latest);
-      toast(`Đã xử lý nhập tệp: tạo ${latest.createdCount}/${latest.totalRows} người dùng`);
+      if (latest.status === "SUCCEEDED" || latest.status === "FAILED") {
+        setProgress(100);
+        toast(`Đã xử lý nhập tệp: tạo ${latest.createdCount}/${latest.totalRows} người dùng`);
+      } else {
+        setProgress(85);
+        toast("Tệp đang được xử lý nền. Vui lòng bấm Kiểm tra tiến độ để cập nhật.");
+      }
       await refreshLicenses();
     } catch (err) {
       setProgress(0);
@@ -196,6 +204,21 @@ export default function AddUsersPage() {
       setApiError(parsed?.message || "Không thể nhập danh sách người dùng từ tệp CSV.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleRefreshImportStatus = async () => {
+    if (!importStatus?.jobId) return;
+    try {
+      const latest = await userService.getImportStatus(importStatus.jobId);
+      setImportStatus(latest);
+      if (latest.status === "SUCCEEDED" || latest.status === "FAILED") {
+        setProgress(100);
+        await refreshLicenses();
+      }
+    } catch (err) {
+      const parsed = extractApiError(err);
+      setApiError(parsed?.message || "Không thể kiểm tra tiến độ nhập CSV.");
     }
   };
 
@@ -355,19 +378,23 @@ export default function AddUsersPage() {
             {importStatus && (
               <div className="mt-4 rounded-lg border p-4 text-sm">
                 <div className="font-medium">
-                  Tổng: {importStatus.totalRows} dòng · Tạo mới: {importStatus.createdCount} · Lỗi:{" "}
+                  Trạng thái: {importStatus.status} · Tổng: {importStatus.totalRows} dòng · Tạo mới:{" "}
+                  {importStatus.createdCount} · Lỗi:{" "}
                   <span className="text-primary">{importStatus.errorCount}</span>
                 </div>
-                {importStatus.hasErrorReport && (
-                  <Button
-                    type="button"
-                    className="mt-3"
-                    onClick={handleDownloadErrorReport}
-                  >
-                    <Download className="size-4" />
-                    Tải báo cáo lỗi (CSV)
-                  </Button>
-                )}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {importStatus.status !== "SUCCEEDED" && importStatus.status !== "FAILED" && (
+                    <Button type="button" onClick={handleRefreshImportStatus}>
+                      Kiểm tra tiến độ
+                    </Button>
+                  )}
+                  {importStatus.hasErrorReport && (
+                    <Button type="button" onClick={handleDownloadErrorReport}>
+                      <Download className="size-4" />
+                      Tải báo cáo lỗi (CSV)
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
           </TabsContent>

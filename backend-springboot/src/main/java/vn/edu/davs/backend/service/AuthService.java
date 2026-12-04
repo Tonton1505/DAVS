@@ -70,6 +70,14 @@ public class AuthService {
             throw lockedException(lockedUntil);
         }
 
+        Optional<JdbcAuthRepository.LoginAttemptState> accountLock = authRepository.findActiveAccountLock(email, now);
+        if (accountLock.isPresent() && accountLock.get().lockedUntil() != null) {
+            Instant lockedUntil = accountLock.get().lockedUntil();
+            auditService.log(AuditEvent.of("AUTH_LOGIN_LOCKED", "USER", email)
+                    .withStates(null, Map.of("email", email, "lockedUntil", lockedUntil.toString())));
+            throw lockedException(lockedUntil);
+        }
+
         Optional<AuthUserRecord> userOpt = authRepository.findActiveUserByEmail(email);
         String hashToVerify = userOpt.map(AuthUserRecord::passwordHash).orElse(DUMMY_BCRYPT_HASH);
         boolean passwordMatches = passwordEncoder.matches(request.password(), hashToVerify);
@@ -101,7 +109,7 @@ public class AuthService {
             throw new DavsException(ErrorCode.ERR_AUTH_04);
         }
 
-        authRepository.clearLoginAttempts(email, normalizedIp);
+        authRepository.clearAllLoginAttemptsForEmail(email);
         if (securityProperties.getMfa().isEnabled() && authRepository.isMfaEnabled(user.id())) {
             String mfaToken = jwtService.generateMfaChallengeToken(user.id(), user.email(), request.rememberMe());
             auditService.log(AuditEvent.of("AUTH_MFA_CHALLENGE", user.id(), user.email(), "USER", user.id().toString()));
@@ -113,7 +121,8 @@ public class AuthService {
                             user.mustChangePassword(),
                             user.toDto(),
                             true,
-                            mfaToken
+                            mfaToken,
+                            false
                     ),
                     null,
                     0L
@@ -131,10 +140,14 @@ public class AuthService {
     ) {
         authRepository.markLoginTimestamps(user.id(), now);
         AuthTokenPair tokens = issueTokens(user, rememberMe, now);
+        boolean mfaSetupRequired = securityProperties.getMfa().isEnabled()
+                && securityProperties.getMfa().isRequired()
+                && !authRepository.isMfaEnabled(user.id());
         auditService.log(AuditEvent.of(auditAction, user.id(), user.email(), "USER", user.id().toString())
                 .withStates(null, Map.of(
                         "rememberMe", rememberMe,
-                        "requiresTermsAcceptance", !user.termsAccepted()
+                        "requiresTermsAcceptance", !user.termsAccepted(),
+                        "mfaSetupRequired", mfaSetupRequired
                 )));
         return new AuthSessionResult(
                 new AuthTokenResponse(
@@ -142,11 +155,69 @@ public class AuthService {
                         tokens.accessTtlSeconds(),
                         !user.termsAccepted(),
                         user.mustChangePassword(),
-                        user.toDto()
+                        user.toDto(),
+                        false,
+                        null,
+                        mfaSetupRequired
                 ),
                 tokens.rawRefreshToken(),
                 tokens.refreshTtlSeconds()
         );
+    }
+
+    @Transactional
+    public AuthSessionResult acceptInvite(String rawToken, String newPassword) {
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new DavsException(ErrorCode.ERR_AUTH_05);
+        }
+        validatePasswordStrength(newPassword);
+
+        Instant now = Instant.now();
+        String tokenHash = sha256Hex(rawToken.trim());
+        JdbcAuthRepository.InvitationRecord invite = authRepository.findValidInvitationByTokenHash(tokenHash, now)
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+
+        AuthUserRecord user = authRepository.findActiveUserById(invite.userId())
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+        if ("DISABLED".equals(user.status()) || "LOCKED".equals(user.status())
+                || !authRepository.hasValidLicensePool(user.siteRole())) {
+            throw new DavsException(ErrorCode.ERR_AUTH_04);
+        }
+
+        authRepository.updatePasswordAndActivate(user.id(), passwordEncoder.encode(newPassword), now);
+        authRepository.markInvitationAccepted(invite.id(), now);
+
+        AuthUserRecord activated = authRepository.findActiveUserById(user.id())
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+        return issueSessionForUser(activated, false, now, "AUTH_INVITE_ACCEPTED");
+    }
+
+    @Transactional
+    public AuthUserDto changePassword(UUID userId, String currentPassword, String newPassword) {
+        AuthUserRecord user = authRepository.findActiveUserById(userId)
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+        if (!passwordEncoder.matches(currentPassword, user.passwordHash())) {
+            throw new DavsException(ErrorCode.ERR_AUTH_01);
+        }
+        validatePasswordStrength(newPassword);
+
+        Instant now = Instant.now();
+        authRepository.updatePassword(userId, passwordEncoder.encode(newPassword), now);
+        authRepository.revokeAllRefreshTokensForUser(userId, now);
+
+        AuthUserRecord updated = authRepository.findActiveUserById(userId)
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+        auditService.log(AuditEvent.of("AUTH_PASSWORD_CHANGED", userId, updated.email(), "USER", userId.toString()));
+        return updated.toDto();
+    }
+
+    private static void validatePasswordStrength(String password) {
+        if (password == null || password.length() < 8 || password.length() > 64) {
+            throw new DavsException(
+                    ErrorCode.ERR_PRJ_02,
+                    List.of(new FieldErrorItem("password", "Mật khẩu phải từ 8 đến 64 ký tự."))
+            );
+        }
     }
 
     @Transactional

@@ -21,6 +21,7 @@ export interface AuthTokenResponse {
   user: AuthUserDto;
   mfaRequired?: boolean;
   mfaToken?: string | null;
+  mfaSetupRequired?: boolean;
 }
 
 export interface SsoConfigResponse {
@@ -124,6 +125,20 @@ export const authApi = {
   },
   async disableMfa(code: string): Promise<MfaStatusResponse> {
     const { data } = await client.post<MfaStatusResponse>("/v1/auth/mfa/disable", { code });
+    return data;
+  },
+  async acceptInvite(token: string, password: string): Promise<AuthTokenResponse> {
+    const { data } = await client.post<AuthTokenResponse>("/v1/auth/accept-invite", {
+      token,
+      password,
+    });
+    return data;
+  },
+  async changePassword(currentPassword: string, newPassword: string): Promise<AuthUserDto> {
+    const { data } = await client.post<AuthUserDto>("/v1/auth/change-password", {
+      currentPassword,
+      newPassword,
+    });
     return data;
   },
 };

@@ -131,9 +131,8 @@ public class PermissionService {
             ResourceRef resource,
             EvaluationContext ctx
     ) {
-        // DIS-PRJ-03: Child resources inside a LOCKED project cannot have their own permissions changed
+        // DIS-PRJ-03: Resources inside a LOCKED parent project cannot have their own permissions changed
         if (ctx.lockedByParentProject
-                && resource.type() != ResourceType.PROJECT
                 && capability == Capability.CHANGE_PERMISSIONS) {
             return false;
         }
