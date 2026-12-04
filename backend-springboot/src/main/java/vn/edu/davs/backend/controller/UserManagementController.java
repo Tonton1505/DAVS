@@ -2,7 +2,9 @@ package vn.edu.davs.backend.controller;
 
 import vn.edu.davs.backend.dto.BatchUpdateUserRoleRequest;
 import vn.edu.davs.backend.dto.PageResponse;
+import vn.edu.davs.backend.dto.TempPasswordResponse;
 import vn.edu.davs.backend.dto.UpdateUserRoleRequest;
+import vn.edu.davs.backend.dto.UserInviteResponse;
 import vn.edu.davs.backend.dto.UserManagementDto;
 import vn.edu.davs.backend.enu.SiteRole;
 import vn.edu.davs.backend.model.DavsUser;
@@ -104,12 +106,22 @@ public class UserManagementController {
 
     @PostMapping("/{id}/resend-invite")
     @PreAuthorize("hasRole('SITE_ADMIN')")
-    public ResponseEntity<UserManagementDto> resendInvite(
+    public ResponseEntity<UserInviteResponse> resendInvite(
             @AuthenticationPrincipal DavsUser actor,
             @PathVariable UUID id
     ) {
         permissionService.requireRole(actor, SiteRole.SITE_ADMIN);
         return ResponseEntity.ok(userManagementService.resendInvite(id, actor));
+    }
+
+    @PostMapping("/{id}/temp-password")
+    @PreAuthorize("hasRole('SITE_ADMIN')")
+    public ResponseEntity<TempPasswordResponse> issueTemporaryPassword(
+            @AuthenticationPrincipal DavsUser actor,
+            @PathVariable UUID id
+    ) {
+        permissionService.requireRole(actor, SiteRole.SITE_ADMIN);
+        return ResponseEntity.ok(userManagementService.issueTemporaryPassword(id, actor));
     }
 
     @DeleteMapping("/{id}")

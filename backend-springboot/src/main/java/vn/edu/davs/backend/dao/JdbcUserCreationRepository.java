@@ -121,6 +121,14 @@ public class JdbcUserCreationRepository {
     public void insertInvitation(UUID userId, String tokenHash, Instant expiresAt, UUID createdBy) {
         jdbcTemplate.update(
                 """
+                UPDATE invitations
+                SET expires_at = now()
+                WHERE user_id = ? AND accepted_at IS NULL AND expires_at > now()
+                """,
+                userId
+        );
+        jdbcTemplate.update(
+                """
                 INSERT INTO invitations (user_id, token_hash, expires_at, created_by)
                 VALUES (?, ?, ?, ?)
                 """,

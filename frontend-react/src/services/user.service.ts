@@ -23,8 +23,28 @@ export interface CreateUsersResponse {
   createdCount: number;
   skippedCount: number;
   uninvitedCount: number;
-  created: { id: string; email: string; status: string }[];
+  created: {
+    id: string;
+    email: string;
+    status: string;
+    activationUrl?: string | null;
+    activationExpiresAt?: string | null;
+  }[];
   skipped: { email: string; code: string; message: string }[];
+}
+
+export interface UserInviteResponse extends UserManagementDto {
+  emailSent: boolean;
+  activationUrl: string | null;
+  activationExpiresAt: string | null;
+}
+
+export interface TempPasswordResponse {
+  userId: string;
+  email: string;
+  status: string;
+  temporaryPassword: string;
+  mustChangePassword: boolean;
 }
 
 export interface ImportJobResponse {
@@ -124,8 +144,13 @@ export const userService = {
     return data;
   },
 
-  async resendInvite(userId: string): Promise<UserManagementDto> {
-    const { data } = await client.post<UserManagementDto>(`/v1/users/${userId}/resend-invite`);
+  async resendInvite(userId: string): Promise<UserInviteResponse> {
+    const { data } = await client.post<UserInviteResponse>(`/v1/users/${userId}/resend-invite`);
+    return data;
+  },
+
+  async issueTempPassword(userId: string): Promise<TempPasswordResponse> {
+    const { data } = await client.post<TempPasswordResponse>(`/v1/users/${userId}/temp-password`);
     return data;
   },
 

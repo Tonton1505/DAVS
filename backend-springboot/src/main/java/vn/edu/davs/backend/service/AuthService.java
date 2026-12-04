@@ -168,17 +168,17 @@ public class AuthService {
     @Transactional
     public AuthSessionResult acceptInvite(String rawToken, String newPassword) {
         if (rawToken == null || rawToken.isBlank()) {
-            throw new DavsException(ErrorCode.ERR_AUTH_05);
+            throw new DavsException(ErrorCode.ERR_AUTH_06);
         }
         validatePasswordStrength(newPassword);
 
         Instant now = Instant.now();
         String tokenHash = sha256Hex(rawToken.trim());
         JdbcAuthRepository.InvitationRecord invite = authRepository.findValidInvitationByTokenHash(tokenHash, now)
-                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_06));
 
         AuthUserRecord user = authRepository.findActiveUserById(invite.userId())
-                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_06));
         if ("DISABLED".equals(user.status()) || "LOCKED".equals(user.status())
                 || !authRepository.hasValidLicensePool(user.siteRole())) {
             throw new DavsException(ErrorCode.ERR_AUTH_04);
@@ -186,9 +186,10 @@ public class AuthService {
 
         authRepository.updatePasswordAndActivate(user.id(), passwordEncoder.encode(newPassword), now);
         authRepository.markInvitationAccepted(invite.id(), now);
+        authRepository.clearAllLoginAttemptsForEmail(user.email());
 
         AuthUserRecord activated = authRepository.findActiveUserById(user.id())
-                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_06));
         return issueSessionForUser(activated, false, now, "AUTH_INVITE_ACCEPTED");
     }
 

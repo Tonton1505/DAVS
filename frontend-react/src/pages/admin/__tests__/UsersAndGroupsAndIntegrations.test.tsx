@@ -20,6 +20,7 @@ vi.mock("../../../services/user.service", () => ({
     activateUser: vi.fn(),
     deleteUser: vi.fn(),
     resendInvite: vi.fn(),
+    issueTempPassword: vi.fn(),
     list: vi.fn(),
   },
 }));
@@ -268,5 +269,73 @@ describe("Admin Management (UC03, UC04, UC25)", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Hệ thống gặp sự cố.");
     expect(screen.getByText("Chưa kết nối")).toBeInTheDocument();
+  });
+
+  it("UC03 (BUG-USR-02): shows fallback activation link modal on resend-invite SMTP failure and temp password modal", async () => {
+    vi.mocked(userService.searchUsers).mockResolvedValue({
+      content: [
+        {
+          id: "u-uninvited",
+          email: "viewer.e2e@davs.local",
+          fullName: "Viewer E2E",
+          siteRole: "VIEWER",
+          authMethod: "LOCAL",
+          status: "UNINVITED",
+          groups: [],
+          lastLoginAt: null,
+          ownedResourcesCount: 0,
+          createdAt: "2026-10-01T08:00:00Z",
+        },
+      ],
+      page: 0,
+      size: 25,
+      totalElements: 1,
+    });
+    vi.mocked(userService.resendInvite).mockResolvedValueOnce({
+      id: "u-uninvited",
+      email: "viewer.e2e@davs.local",
+      fullName: "Viewer E2E",
+      siteRole: "VIEWER",
+      authMethod: "LOCAL",
+      status: "UNINVITED",
+      groups: [],
+      lastLoginAt: null,
+      ownedResourcesCount: 0,
+      createdAt: "2026-10-01T08:00:00Z",
+      emailSent: false,
+      activationUrl: "https://davs-sooty.vercel.app/accept-invite?token=fallback-tok",
+      activationExpiresAt: "2026-12-08T00:00:00Z",
+    });
+    vi.mocked(userService.issueTempPassword).mockResolvedValueOnce({
+      userId: "u-uninvited",
+      email: "viewer.e2e@davs.local",
+      status: "ACTIVE",
+      temporaryPassword: "TempPass@555111",
+      mustChangePassword: true,
+    });
+
+    render(
+      <MemoryRouter>
+        <UsersPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(userService.searchUsers).toHaveBeenCalled());
+
+    const resendBtn = await screen.findByRole("button", { name: /Mời lại/i });
+    fireEvent.click(resendBtn);
+
+    const fallbackInput = (await screen.findByLabelText("Liên kết kích hoạt")) as HTMLInputElement;
+    expect(fallbackInput.value).toBe("https://davs-sooty.vercel.app/accept-invite?token=fallback-tok");
+
+    fireEvent.click(screen.getByText("Đóng"));
+
+    const tempBtn = await screen.findByLabelText("Tạo mật khẩu tạm cho viewer.e2e@davs.local");
+    fireEvent.click(tempBtn);
+
+    const tempInput = (await screen.findByLabelText(
+      /Mật khẩu tạm \(chỉ hiển thị một lần\)/i,
+    )) as HTMLInputElement;
+    expect(tempInput.value).toBe("TempPass@555111");
   });
 });

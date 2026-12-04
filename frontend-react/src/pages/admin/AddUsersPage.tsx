@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, Copy, Download, FileSpreadsheet, KeyRound, Upload } from "lucide-react";
 import { useNavigate } from "react-router";
 import {
   Button,
   Card,
+  Input,
   Label,
   PageHeader,
   Progress,
@@ -22,6 +23,7 @@ import {
   type CreateUsersResponse,
   type ImportJobStatusResponse,
   type LicensePoolDto,
+  type TempPasswordResponse,
 } from "../../services/user.service";
 import { useUIStore } from "../../stores/ui.store";
 
@@ -62,6 +64,8 @@ export default function AddUsersPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [manualResult, setManualResult] = useState<CreateUsersResponse | null>(null);
+  const [tempPasswords, setTempPasswords] = useState<Record<string, TempPasswordResponse>>({});
+  const [issuingTempForId, setIssuingTempForId] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<ImportJobStatusResponse | null>(null);
   const [progress, setProgress] = useState(0);
 
@@ -107,6 +111,7 @@ export default function AddUsersPage() {
   const handleManualSubmit = async () => {
     setApiError("");
     setManualResult(null);
+    setTempPasswords({});
 
     const errors: string[] = [];
     if (parsedUsernames.length === 0) {
@@ -325,7 +330,7 @@ export default function AddUsersPage() {
             </div>
 
             {manualResult && (
-              <div className="rounded-lg border bg-muted p-4 text-sm">
+              <div className="space-y-3 rounded-lg border bg-muted p-4 text-sm">
                 <div className="flex items-center gap-2 font-medium text-ink">
                   <CheckCircle2 className="size-4 text-primary" />
                   Đã tạo {manualResult.createdCount} tài khoản · Bỏ qua {manualResult.skippedCount}{" "}
@@ -333,6 +338,93 @@ export default function AddUsersPage() {
                   {manualResult.uninvitedCount > 0 &&
                     ` · ${manualResult.uninvitedCount} chưa gửi được thư mời`}
                 </div>
+                {manualResult.created.some((item) => item.activationUrl) && (
+                  <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-ink">
+                    <div className="font-medium">
+                      Chưa gửi được email mời qua SMTP. Hãy sao chép liên kết kích hoạt một lần
+                      hoặc cấp mật khẩu tạm cho người dùng:
+                    </div>
+                    {manualResult.created
+                      .filter((item) => item.activationUrl)
+                      .map((item) => {
+                        const issuedTemp = tempPasswords[item.id];
+                        return (
+                          <div
+                            key={item.id}
+                            className="space-y-2 rounded border bg-white p-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-medium">{item.email}</span>
+                              <div className="flex flex-wrap gap-1.5">
+                                <Button
+                                  type="button"
+                                  className="h-7 px-2 text-xs"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(item.activationUrl || "");
+                                    toast(`Đã sao chép liên kết kích hoạt cho ${item.email}`);
+                                  }}
+                                >
+                                  <Copy className="size-3.5" />
+                                  Sao chép liên kết
+                                </Button>
+                                <Button
+                                  type="button"
+                                  className="h-7 px-2 text-xs"
+                                  disabled={issuingTempForId === item.id}
+                                  onClick={async () => {
+                                    setIssuingTempForId(item.id);
+                                    try {
+                                      const res = await userService.issueTempPassword(item.id);
+                                      setTempPasswords((prev) => ({ ...prev, [item.id]: res }));
+                                      toast(`Đã tạo mật khẩu tạm cho ${item.email}`);
+                                    } catch (err) {
+                                      const parsed = extractApiError(err);
+                                      setApiError(
+                                        parsed?.message || "Không thể tạo mật khẩu tạm.",
+                                      );
+                                    } finally {
+                                      setIssuingTempForId(null);
+                                    }
+                                  }}
+                                >
+                                  <KeyRound className="size-3.5" />
+                                  Tạo mật khẩu tạm
+                                </Button>
+                              </div>
+                            </div>
+                            <Input
+                              readOnly
+                              aria-label={`Liên kết kích hoạt của ${item.email}`}
+                              value={item.activationUrl || ""}
+                              className="h-8 text-xs font-mono"
+                            />
+                            {issuedTemp && (
+                              <div className="flex flex-wrap items-center gap-2 rounded bg-muted p-2">
+                                <span>
+                                  Mật khẩu tạm (bắt buộc đổi khi đăng nhập):{" "}
+                                  <b data-testid={`temp-password-${item.email}`}>
+                                    {issuedTemp.temporaryPassword}
+                                  </b>
+                                </span>
+                                <Button
+                                  type="button"
+                                  className="h-6 px-2 text-[11px]"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(
+                                      issuedTemp.temporaryPassword,
+                                    );
+                                    toast("Đã sao chép mật khẩu tạm");
+                                  }}
+                                >
+                                  Sao chép
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
                 {manualResult.skipped.length > 0 && (
                   <ul className="mt-2 list-disc pl-5 text-xs text-muted-foreground">
                     {manualResult.skipped.map((item) => (

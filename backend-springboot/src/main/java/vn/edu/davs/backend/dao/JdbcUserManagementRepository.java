@@ -237,6 +237,33 @@ public class JdbcUserManagementRepository {
         );
     }
 
+    public void setTemporaryPassword(UUID userId, String passwordHash) {
+        jdbcTemplate.update(
+                """
+                UPDATE users
+                SET password_hash = ?,
+                    must_change_password = TRUE,
+                    status = CASE WHEN status IN ('UNINVITED', 'PENDING', 'LOCKED') THEN 'ACTIVE' ELSE status END,
+                    terms_accepted_at = COALESCE(terms_accepted_at, now()),
+                    updated_at = now()
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                passwordHash,
+                userId
+        );
+    }
+
+    public void invalidatePendingInvitations(UUID userId) {
+        jdbcTemplate.update(
+                """
+                UPDATE invitations
+                SET expires_at = now()
+                WHERE user_id = ? AND accepted_at IS NULL AND expires_at > now()
+                """,
+                userId
+        );
+    }
+
     public void revokeAllRefreshTokens(UUID userId) {
         jdbcTemplate.update(
                 "UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = ? AND revoked_at IS NULL",

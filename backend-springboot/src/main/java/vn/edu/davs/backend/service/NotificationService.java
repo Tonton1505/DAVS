@@ -10,6 +10,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.mail.MailException;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
@@ -20,6 +23,8 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class NotificationService {
+
+    private static final Logger LOG = LoggerFactory.getLogger(NotificationService.class);
 
     private final JavaMailSender mailSender;
     private final MailProperties mailProperties;
@@ -46,8 +51,9 @@ public class NotificationService {
             helper.setSubject(rendered.subject());
             helper.setText(rendered.htmlBody(), true);
             mailSender.send(message);
-        } catch (MessagingException ex) {
-            throw new IllegalStateException("Failed to build email message for " + to, ex);
+        } catch (MessagingException | MailException ex) {
+            LOG.warn("SMTP delivery failed [template={}, to={}]: {}", template, to, ex.getMessage());
+            throw new IllegalStateException("Failed to send email message for " + to, ex);
         }
     }
 

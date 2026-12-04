@@ -35,6 +35,10 @@ public enum ErrorCode {
             "ERR-AUTH-05",
             HttpStatus.UNAUTHORIZED,
             "Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại."),
+    ERR_AUTH_06(
+            "ERR-AUTH-06",
+            HttpStatus.BAD_REQUEST,
+            "Liên kết kích hoạt không hợp lệ, đã được sử dụng hoặc đã hết hạn."),
 
     // --- Users & Roles (UC02, UC03) ---
     ERR_USR_01(

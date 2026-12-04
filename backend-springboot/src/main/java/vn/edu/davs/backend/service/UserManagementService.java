@@ -4,6 +4,8 @@ import vn.edu.davs.backend.dao.JdbcUserCreationRepository;
 import vn.edu.davs.backend.dao.JdbcUserManagementRepository;
 import vn.edu.davs.backend.dto.AuditEvent;
 import vn.edu.davs.backend.dto.PageResponse;
+import vn.edu.davs.backend.dto.TempPasswordResponse;
+import vn.edu.davs.backend.dto.UserInviteResponse;
 import vn.edu.davs.backend.dto.UserManagementDto;
 import vn.edu.davs.backend.enu.EmailTemplate;
 import vn.edu.davs.backend.enu.ErrorCode;
@@ -26,6 +28,7 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,7 +40,13 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class UserManagementService {
 
-    private static final int INVITATION_TTL_DAYS = 7;
+    private static final int TEMP_PASSWORD_LENGTH = 16;
+    private static final String TEMP_PASSWORD_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    private static final String TEMP_PASSWORD_LOWER = "abcdefghijkmnopqrstuvwxyz";
+    private static final String TEMP_PASSWORD_DIGITS = "23456789";
+    private static final String TEMP_PASSWORD_SYMBOLS = "@#$%&*!";
+    private static final String TEMP_PASSWORD_ALL =
+            TEMP_PASSWORD_UPPER + TEMP_PASSWORD_LOWER + TEMP_PASSWORD_DIGITS + TEMP_PASSWORD_SYMBOLS;
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final Logger LOG = LoggerFactory.getLogger(UserManagementService.class);
 
@@ -45,9 +54,13 @@ public class UserManagementService {
     private final JdbcUserCreationRepository creationRepository;
     private final NotificationService notificationService;
     private final AuditService auditService;
+    private final PasswordEncoder passwordEncoder;
 
     @Value("${davs.base-url:http://localhost:3000}")
     private String baseUrl = "http://localhost:3000";
+
+    @Value("${davs.mail.invite-ttl-hours:72}")
+    private int inviteTtlHours = 72;
 
     @Transactional(readOnly = true)
     public PageResponse<UserManagementDto> searchUsers(
@@ -172,15 +185,23 @@ public class UserManagementService {
     }
 
     @Transactional
-    public UserManagementDto resendInvite(UUID userId, DavsUser actor) {
+    public UserInviteResponse resendInvite(UUID userId, DavsUser actor) {
         UserManagementDto target = getUser(userId);
+        if ("DISABLED".equalsIgnoreCase(target.status())) {
+            throw new DavsException(ErrorCode.ERR_AUTH_04);
+        }
+
         String rawInviteToken = generateOpaqueToken();
-        Instant expiresAt = Instant.now().plus(INVITATION_TTL_DAYS, ChronoUnit.DAYS);
+        int ttlHours = Math.max(1, inviteTtlHours);
+        Instant expiresAt = Instant.now().plus(ttlHours, ChronoUnit.HOURS);
         creationRepository.insertInvitation(userId, sha256Hex(rawInviteToken), expiresAt, actor.getId());
 
         String inviteBaseUrl = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl.replaceAll("/+$", "") : "http://localhost:3000";
         String inviteUrl = inviteBaseUrl + "/accept-invite?token=" + rawInviteToken;
         String nextStatus = target.status();
+        boolean emailSent;
+        String fallbackActivationUrl = null;
+        Instant fallbackExpiresAt = null;
         try {
             notificationService.send(
                     EmailTemplate.INVITE,
@@ -190,15 +211,20 @@ public class UserManagementService {
                             "role", target.siteRole().name(),
                             "inviteToken", rawInviteToken,
                             "inviteUrl", inviteUrl,
-                            "expiresDays", INVITATION_TTL_DAYS
+                            "expiresHours", ttlHours,
+                            "expiresDays", Math.max(1, ttlHours / 24)
                     )
             );
+            emailSent = true;
             if ("UNINVITED".equalsIgnoreCase(target.status()) || "PENDING".equalsIgnoreCase(target.status())) {
                 nextStatus = "PENDING";
                 repository.updateUserStatus(userId, "PENDING");
             }
         } catch (Exception ex) {
             LOG.warn("Failed to resend invite email to {}: {}", target.email(), ex.getMessage());
+            emailSent = false;
+            fallbackActivationUrl = inviteUrl;
+            fallbackExpiresAt = expiresAt;
             if ("PENDING".equalsIgnoreCase(target.status()) || "UNINVITED".equalsIgnoreCase(target.status())) {
                 nextStatus = "UNINVITED";
                 repository.updateUserStatus(userId, "UNINVITED");
@@ -209,9 +235,31 @@ public class UserManagementService {
         auditService.log(AuditEvent.of("USER_RESEND_INVITE", actor.getId(), actor.getEmail(), "USER", userId.toString())
                 .withStates(
                         Map.of("status", target.status()),
-                        Map.of("status", nextStatus)
+                        Map.of("status", nextStatus, "emailSent", emailSent)
                 ));
-        return updated;
+        return UserInviteResponse.from(updated, emailSent, fallbackActivationUrl, fallbackExpiresAt);
+    }
+
+    @Transactional
+    public TempPasswordResponse issueTemporaryPassword(UUID userId, DavsUser actor) {
+        UserManagementDto target = getUser(userId);
+        if ("DISABLED".equalsIgnoreCase(target.status())) {
+            throw new DavsException(ErrorCode.ERR_AUTH_04);
+        }
+
+        String temporaryPassword = generateTemporaryPassword();
+        repository.setTemporaryPassword(userId, passwordEncoder.encode(temporaryPassword));
+        repository.invalidatePendingInvitations(userId);
+        repository.revokeAllRefreshTokens(userId);
+        repository.clearLoginAttempts(target.email());
+
+        UserManagementDto updated = getUser(userId);
+        auditService.log(AuditEvent.of("USER_TEMP_PASSWORD_ISSUED", actor.getId(), actor.getEmail(), "USER", userId.toString())
+                .withStates(
+                        Map.of("status", target.status()),
+                        Map.of("status", updated.status(), "mustChangePassword", true)
+                ));
+        return new TempPasswordResponse(userId, updated.email(), updated.status(), temporaryPassword, true);
     }
 
     @Transactional
@@ -262,6 +310,28 @@ public class UserManagementService {
                         ),
                         newOwnerId != null ? Map.of("newOwnerId", newOwnerId.toString()) : Map.of("deleted", true)
                 ));
+    }
+
+    private static String generateTemporaryPassword() {
+        char[] chars = new char[TEMP_PASSWORD_LENGTH];
+        chars[0] = randomChar(TEMP_PASSWORD_UPPER);
+        chars[1] = randomChar(TEMP_PASSWORD_LOWER);
+        chars[2] = randomChar(TEMP_PASSWORD_DIGITS);
+        chars[3] = randomChar(TEMP_PASSWORD_SYMBOLS);
+        for (int i = 4; i < chars.length; i++) {
+            chars[i] = randomChar(TEMP_PASSWORD_ALL);
+        }
+        for (int i = chars.length - 1; i > 0; i--) {
+            int j = SECURE_RANDOM.nextInt(i + 1);
+            char tmp = chars[i];
+            chars[i] = chars[j];
+            chars[j] = tmp;
+        }
+        return new String(chars);
+    }
+
+    private static char randomChar(String alphabet) {
+        return alphabet.charAt(SECURE_RANDOM.nextInt(alphabet.length()));
     }
 
     private static String generateOpaqueToken() {

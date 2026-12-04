@@ -124,3 +124,11 @@ docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod up -d
   cd frontend-react
   npx playwright test
   ```
+
+### Biến môi trường SMTP & kích hoạt tài khoản (Render / Production)
+Cấu hình các biến sau trên Render Dashboard (không commit giá trị thật lên Git):
+- `APP_BASE_URL`: URL frontend dùng để tạo liên kết `/accept-invite?token=...` (ví dụ `https://davs-sooty.vercel.app`).
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`: thông tin máy chủ gửi thư (ví dụ SendGrid, Resend, Gmail SMTP).
+- `SMTP_AUTH=true`, `SMTP_STARTTLS=true`: bật xác thực & TLS cho SMTP production.
+- `INVITE_TTL_HOURS=72`: thời hạn hiệu lực của liên kết kích hoạt một lần (mặc định 72 giờ).
+- Khi SMTP chưa cấu hình hoặc gửi thất bại, Admin vẫn nhận được **liên kết kích hoạt dự phòng** hoặc nút **Tạo mật khẩu tạm** ngay trên giao diện quản trị.

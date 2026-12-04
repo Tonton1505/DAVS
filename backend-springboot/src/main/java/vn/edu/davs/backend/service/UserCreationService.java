@@ -68,6 +68,9 @@ public class UserCreationService {
     @Value("${davs.base-url:http://localhost:3000}")
     private String baseUrl = "http://localhost:3000";
 
+    @Value("${davs.mail.invite-ttl-hours:72}")
+    private int inviteTtlHours = 72;
+
     @Transactional
     public CreateUsersResponse createUsers(CreateUsersRequest request, DavsUser actor) {
         List<String> normalized = normalizeAndValidateUsernames(request.usernames());
@@ -120,7 +123,13 @@ public class UserCreationService {
             if ("UNINVITED".equals(provisioned.status())) {
                 uninvitedCount++;
             }
-            created.add(new CreateUsersResponse.CreatedUserItem(provisioned.userId(), email, provisioned.status()));
+            created.add(new CreateUsersResponse.CreatedUserItem(
+                    provisioned.userId(),
+                    email,
+                    provisioned.status(),
+                    provisioned.activationUrl(),
+                    provisioned.activationExpiresAt()
+            ));
             auditService.log(AuditEvent.of(
                             "USER_CREATE",
                             actor.getId(),
@@ -224,12 +233,15 @@ public class UserCreationService {
                 actorId
         );
         String rawInviteToken = generateOpaqueToken();
-        Instant expiresAt = Instant.now().plus(INVITATION_TTL_DAYS, ChronoUnit.DAYS);
+        int ttlHours = Math.max(1, inviteTtlHours);
+        Instant expiresAt = Instant.now().plus(ttlHours, ChronoUnit.HOURS);
         repository.insertInvitation(userId, sha256Hex(rawInviteToken), expiresAt, actorId);
 
         String inviteBaseUrl = (baseUrl != null && !baseUrl.isBlank()) ? baseUrl.replaceAll("/+$", "") : "http://localhost:3000";
         String inviteUrl = inviteBaseUrl + "/accept-invite?token=" + rawInviteToken;
         String status = "PENDING";
+        String fallbackActivationUrl = null;
+        Instant fallbackExpiresAt = null;
         try {
             notificationService.send(
                     EmailTemplate.INVITE,
@@ -239,16 +251,19 @@ public class UserCreationService {
                             "role", role.name(),
                             "inviteToken", rawInviteToken,
                             "inviteUrl", inviteUrl,
-                            "expiresDays", INVITATION_TTL_DAYS
+                            "expiresHours", ttlHours,
+                            "expiresDays", Math.max(1, ttlHours / 24)
                     )
             );
         } catch (Exception ex) {
-            // [7a] Invite mail failed -> mark UNINVITED so admin can resend later in UC03
+            // [7a] Invite mail failed -> mark UNINVITED and expose one-time fallback link to Admin (UC02/UC03)
             LOG.warn("Failed to send invitation email to {}: {}", email, ex.getMessage());
             repository.updateUserStatus(userId, "UNINVITED");
             status = "UNINVITED";
+            fallbackActivationUrl = inviteUrl;
+            fallbackExpiresAt = expiresAt;
         }
-        return new ProvisionResult(userId, status);
+        return new ProvisionResult(userId, status, fallbackActivationUrl, fallbackExpiresAt);
     }
 
     public static boolean isValidEmail(String email) {
@@ -313,6 +328,9 @@ public class UserCreationService {
         }
     }
 
-    public record ProvisionResult(UUID userId, String status) {
+    public record ProvisionResult(UUID userId, String status, String activationUrl, Instant activationExpiresAt) {
+        public ProvisionResult(UUID userId, String status) {
+            this(userId, status, null, null);
+        }
     }
 }

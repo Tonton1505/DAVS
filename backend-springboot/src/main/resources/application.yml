@@ -43,9 +43,12 @@ spring:
     properties:
       mail:
         smtp:
-          auth: false
+          auth: ${SMTP_AUTH:false}
           starttls:
-            enable: false
+            enable: ${SMTP_STARTTLS:false}
+          connectiontimeout: ${SMTP_CONNECTION_TIMEOUT_MS:5000}
+          timeout: ${SMTP_TIMEOUT_MS:5000}
+          writetimeout: ${SMTP_WRITE_TIMEOUT_MS:5000}
 
   messages:
     basename: messages
@@ -138,6 +141,7 @@ davs:
     admin-initial-password: ${ADMIN_INITIAL_PASSWORD:Admin@123456!ChangeMe}
   mail:
     from: ${SMTP_FROM:noreply@davs.local}
+    invite-ttl-hours: ${INVITE_TTL_HOURS:72}
   jobs:
     enabled: ${JOBS_ENABLED:true}
     poll-interval-ms: ${JOBS_POLL_INTERVAL_MS:2000}
