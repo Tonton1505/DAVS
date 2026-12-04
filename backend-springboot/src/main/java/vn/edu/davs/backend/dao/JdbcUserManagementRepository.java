@@ -157,6 +157,26 @@ public class JdbcUserManagementRepository {
         return count != null ? count : 0;
     }
 
+    /**
+     * Locks active SITE_ADMIN rows in deterministic order ({@code FOR UPDATE}) to prevent
+     * concurrent disable/demote/delete requests from leaving the site without an active admin.
+     */
+    public int countActiveSiteAdminsForUpdate() {
+        List<UUID> adminIds = jdbcTemplate.queryForList(
+                """
+                SELECT id
+                FROM users
+                WHERE site_role = 'SITE_ADMIN'
+                  AND status = 'ACTIVE'
+                  AND deleted_at IS NULL
+                ORDER BY id
+                FOR UPDATE
+                """,
+                UUID.class
+        );
+        return adminIds.size();
+    }
+
     public int countOwnedResources(UUID userId) {
         String sql = """
                 SELECT

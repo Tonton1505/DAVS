@@ -79,8 +79,8 @@ public class UserManagementService {
         if (currentRole == SiteRole.SITE_ADMIN
                 && "ACTIVE".equalsIgnoreCase(target.status())
                 && newRole != SiteRole.SITE_ADMIN
-                && repository.countActiveSiteAdmins() <= 1) {
-            throw new DavsException(ErrorCode.ERR_PRJ_03);
+                && repository.countActiveSiteAdminsForUpdate() <= 1) {
+            throw new DavsException(ErrorCode.ERR_USR_LAST_ADMIN);
         }
 
         // [3b] BUS-USR-04: Cannot downgrade Creator/Admin to Explorer/Viewer if user owns active content
@@ -130,8 +130,8 @@ public class UserManagementService {
         // BUS-USR-05: Cannot deactivate the last active SITE_ADMIN
         if (target.siteRole() == SiteRole.SITE_ADMIN
                 && "ACTIVE".equalsIgnoreCase(target.status())
-                && repository.countActiveSiteAdmins() <= 1) {
-            throw new DavsException(ErrorCode.ERR_PRJ_03);
+                && repository.countActiveSiteAdminsForUpdate() <= 1) {
+            throw new DavsException(ErrorCode.ERR_USR_LAST_ADMIN);
         }
 
         repository.updateUserStatus(userId, "DISABLED");
@@ -221,8 +221,8 @@ public class UserManagementService {
         // BUS-USR-05: Cannot delete the last active SITE_ADMIN
         if (target.siteRole() == SiteRole.SITE_ADMIN
                 && "ACTIVE".equalsIgnoreCase(target.status())
-                && repository.countActiveSiteAdmins() <= 1) {
-            throw new DavsException(ErrorCode.ERR_PRJ_03);
+                && repository.countActiveSiteAdminsForUpdate() <= 1) {
+            throw new DavsException(ErrorCode.ERR_USR_LAST_ADMIN);
         }
 
         int ownedCount = repository.countOwnedResources(userId);
