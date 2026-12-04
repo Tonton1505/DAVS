@@ -624,6 +624,10 @@ public class ProjectService {
             actions.add("DOWNLOAD");
         }
         if (isOwnerOrAdmin || (permissionService != null
+                && permissionService.can(actor, Capability.CHANGE_PERMISSIONS, ResourceRef.workbook(wb.id())))) {
+            actions.add("CHANGE_PERMISSIONS");
+        }
+        if (isOwnerOrAdmin || (permissionService != null
                 && permissionService.can(actor, Capability.DELETE, ResourceRef.workbook(wb.id())))) {
             actions.add("DELETE");
         }

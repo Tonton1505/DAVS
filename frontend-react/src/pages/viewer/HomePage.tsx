@@ -5,6 +5,7 @@ import { Button, Card, PageHeader, Progress, SkeletonRows } from "../../componen
 import { useAuthStore } from "../../stores/auth.store";
 import { useWorkbookStore } from "../../stores/workbook.store";
 import { projectService, type ProjectDto } from "../../services/project.service";
+import { formatPermissionMode } from "../../services/permission.service";
 import { userService, type LicensePoolDto } from "../../services/user.service";
 
 const ROLE_LABELS: Record<LicensePoolDto["role"], string> = {
@@ -123,7 +124,7 @@ export default function HomePage() {
                     <div className="mt-1 truncate text-xs text-muted-foreground">{p.description}</div>
                   )}
                   <div className="mt-2 inline-block rounded bg-muted px-2 py-0.5 text-[10px]">
-                    {p.permissionMode}
+                    {formatPermissionMode(p.permissionMode)}
                   </div>
                 </div>
               </button>

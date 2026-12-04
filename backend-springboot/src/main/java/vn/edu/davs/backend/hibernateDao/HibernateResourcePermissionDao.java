@@ -156,6 +156,69 @@ public class HibernateResourcePermissionDao extends HibernateGenericDao<UUID, Pe
 
     @Override
     @Transactional(readOnly = true)
+    public Optional<String> findGroupName(UUID groupId) {
+        if (groupId == null) {
+            return Optional.empty();
+        }
+        List<String> rows = session().createNativeQuery(
+                "SELECT name FROM groups WHERE id = :groupId",
+                String.class
+        )
+                .setParameter("groupId", groupId)
+                .getResultList();
+        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.get(0));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UserSubjectRow> findActiveGroupMembers(UUID groupId) {
+        if (groupId == null) {
+            return List.of();
+        }
+        List<Object[]> rows = session().createNativeQuery(
+                """
+                SELECT u.id, u.email, COALESCE(NULLIF(u.full_name, ''), u.email) AS display_name, u.site_role
+                FROM group_members gm
+                JOIN users u ON u.id = gm.user_id
+                WHERE gm.group_id = :groupId AND u.deleted_at IS NULL AND u.status <> 'DISABLED'
+                ORDER BY lower(COALESCE(NULLIF(u.full_name, ''), u.email)) ASC
+                """,
+                Object[].class
+        )
+                .setParameter("groupId", groupId)
+                .getResultList();
+        List<UserSubjectRow> members = new ArrayList<>(rows.size());
+        for (Object[] row : rows) {
+            members.add(new UserSubjectRow(
+                    HibernateSessionUtil.toUuid(row[0]),
+                    String.valueOf(row[1]),
+                    String.valueOf(row[2]),
+                    SiteRole.valueOf(String.valueOf(row[3]))
+            ));
+        }
+        return members;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<String> findResourceName(ResourceType type, UUID resourceId) {
+        if (type == null || resourceId == null) {
+            return Optional.empty();
+        }
+        String sql = switch (type) {
+            case PROJECT -> "SELECT name FROM projects WHERE id = :resourceId AND deleted_at IS NULL";
+            case WORKBOOK -> "SELECT name FROM workbooks WHERE id = :resourceId AND deleted_at IS NULL";
+            case DASHBOARD -> "SELECT name FROM dashboards WHERE id = :resourceId AND deleted_at IS NULL";
+            case DATASOURCE -> "SELECT name FROM data_sources WHERE id = :resourceId AND deleted_at IS NULL";
+        };
+        List<String> rows = session().createNativeQuery(sql, String.class)
+                .setParameter("resourceId", resourceId)
+                .getResultList();
+        return rows.isEmpty() ? Optional.empty() : Optional.ofNullable(rows.get(0));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<PermissionSubjectDto> listActiveSubjects() {
         Session s = session();
         List<Object[]> userRows = s.createNativeQuery(

@@ -526,7 +526,13 @@ export const offlineDemoStore = {
         isDefault: false,
         currentVersion: wb.currentVersion,
         childCount: 0,
-        allowedActions: ["VIEW", "DOWNLOAD", "VERSION_HISTORY", "ADD_TO_COLLECTION"],
+        allowedActions: [
+          "VIEW",
+          "DOWNLOAD",
+          "CHANGE_PERMISSIONS",
+          "VERSION_HISTORY",
+          "ADD_TO_COLLECTION",
+        ],
         updatedAt: wb.updatedAt,
       });
     }
@@ -939,11 +945,13 @@ export const offlineDemoStore = {
     ];
     const proj =
       resourceType === "project" ? state.projects.find((p) => p.id === resourceId) : undefined;
+    const wb =
+      resourceType === "workbook" ? state.workbooks.find((w) => w.id === resourceId) : undefined;
     return {
       resourceType: resourceType.toUpperCase(),
       resourceId,
-      resourceName: proj?.name || "Tài nguyên DAVS",
-      permissionMode: proj?.permissionMode || "CUSTOM",
+      resourceName: proj?.name || wb?.name || "Tài nguyên DAVS",
+      permissionMode: proj?.permissionMode || (wb ? "INHERIT" : "CUSTOM"),
       lockedByParent: false,
       canEdit: true,
       rules: [...rules],

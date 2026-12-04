@@ -41,6 +41,10 @@ import {
 } from "../../services/project.service";
 import { workbookService } from "../../services/workbook.service";
 import { PermissionsDialog } from "../../components/permissions/PermissionsDialog";
+import {
+  formatPermissionMode,
+  type ResourceType,
+} from "../../services/permission.service";
 import { extractApiError } from "../../lib/api/error";
 
 const FALLBACK_TREE: ProjectTreeNodeDto[] = [
@@ -115,7 +119,13 @@ const FALLBACK_CONTENT: ContentListResponse = {
       isDefault: false,
       currentVersion: 2,
       childCount: 0,
-      allowedActions: ["VIEW", "DOWNLOAD", "VERSION_HISTORY", "ADD_TO_COLLECTION"],
+      allowedActions: [
+        "VIEW",
+        "DOWNLOAD",
+        "CHANGE_PERMISSIONS",
+        "VERSION_HISTORY",
+        "ADD_TO_COLLECTION",
+      ],
       updatedAt: "2026-01-03T00:00:00Z",
     },
   ],
@@ -141,7 +151,10 @@ export default function ProjectsPage() {
   const [grid, setGrid] = useState(true);
 
   // Dialog states
-  const [permProjectId, setPermProjectId] = useState<string | null>(null);
+  const [permTarget, setPermTarget] = useState<{
+    resourceType: ResourceType;
+    resourceId: string;
+  } | null>(null);
   const [renameTarget, setRenameTarget] = useState<ContentItemDto | null>(null);
   const [renameName, setRenameName] = useState("");
   const [renameDesc, setRenameDesc] = useState("");
@@ -563,7 +576,9 @@ export default function ProjectsPage() {
                           <Badge variant="muted">
                             {item.childCount} mục con
                           </Badge>
-                          <Badge variant="muted">{item.permissionMode}</Badge>
+                          <Badge variant="muted">
+                            {formatPermissionMode(item.permissionMode)}
+                          </Badge>
                           {item.isDefault && (
                             <Badge variant="success">Mặc định</Badge>
                           )}
@@ -579,11 +594,16 @@ export default function ProjectsPage() {
 
                   {/* Actions Dropdown / Quick Buttons */}
                   <div className="flex items-center gap-1 shrink-0">
-                    {item.allowedActions.includes("CHANGE_PERMISSIONS") && isFolder && (
+                    {item.allowedActions.includes("CHANGE_PERMISSIONS") && (
                       <Button
                         type="button"
                         aria-label={`Phân quyền cho ${item.name}`}
-                        onClick={() => setPermProjectId(item.id)}
+                        onClick={() =>
+                          setPermTarget({
+                            resourceType: isFolder ? "project" : "workbook",
+                            resourceId: item.id,
+                          })
+                        }
                       >
                         <Shield className="size-3.5" />
                         <span className="hidden sm:inline">Quyền</span>
@@ -693,11 +713,11 @@ export default function ProjectsPage() {
 
       {/* Permissions Dialog */}
       <PermissionsDialog
-        open={permProjectId !== null}
-        resourceType="project"
-        resourceId={permProjectId}
+        open={permTarget !== null}
+        resourceType={permTarget?.resourceType ?? "project"}
+        resourceId={permTarget?.resourceId ?? null}
         onOpenChange={(open) => {
-          if (!open) setPermProjectId(null);
+          if (!open) setPermTarget(null);
         }}
       />
 

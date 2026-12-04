@@ -6,6 +6,42 @@ export type Effect = "ALLOW" | "DENY";
 export type UiEffect = Effect | "UNSPECIFIED";
 export type ResourceType = "project" | "workbook" | "datasource" | "dashboard";
 
+export const RESOURCE_TYPE_OPTIONS: ReadonlyArray<{ value: ResourceType; label: string }> = [
+  { value: "project", label: "Dự án" },
+  { value: "workbook", label: "Workbook" },
+  { value: "datasource", label: "Nguồn dữ liệu" },
+  { value: "dashboard", label: "Dashboard" },
+];
+
+export function formatResourceType(type?: string | null): string {
+  switch ((type || "").toLowerCase()) {
+    case "project":
+      return "Dự án";
+    case "workbook":
+      return "Workbook";
+    case "datasource":
+      return "Nguồn dữ liệu";
+    case "dashboard":
+      return "Dashboard";
+    default:
+      return type || "Tài nguyên";
+  }
+}
+
+export function formatPermissionMode(mode?: string | null): string {
+  switch ((mode || "").toUpperCase()) {
+    case "INHERIT":
+      return "Kế thừa";
+    case "CUSTOM":
+    case "CUSTOMIZABLE":
+      return "Tùy chỉnh";
+    case "LOCKED":
+      return "Khóa quyền";
+    default:
+      return mode || "Tùy chỉnh";
+  }
+}
+
 export const ALL_CAPABILITIES = [
   { code: "VIEW", label: "Xem" },
   { code: "INTERACT", label: "Tương tác" },
