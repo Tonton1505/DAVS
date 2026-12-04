@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Download, LoaderCircle } from "lucide-react";
 import { Button, Dialog, Label, Progress, Select } from "../../../components/ui";
 import { exportService } from "../../../services/export.service";
+import { getApiErrorMessage } from "../../../lib/axios/client";
 
 interface ExportDialogProps {
   open: boolean;
@@ -51,8 +52,7 @@ export default function ExportDialog({
       setDownloadBlob({ blob: response.data, filename });
       setProgress(100);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Có lỗi xảy ra khi xuất dữ liệu";
-      setErrorMsg(msg);
+      setErrorMsg(getApiErrorMessage(err, "Có lỗi xảy ra khi xuất dữ liệu"));
       setProgress(0);
     } finally {
       setIsExporting(false);

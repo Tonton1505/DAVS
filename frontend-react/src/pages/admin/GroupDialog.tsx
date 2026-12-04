@@ -6,7 +6,7 @@ import {
   type GroupDto,
 } from "../../services/group.service";
 import { userService, type UserManagementDto } from "../../services/user.service";
-import { extractApiError } from "../../lib/axios/client";
+import { getApiErrorMessage } from "../../lib/axios/client";
 import { useUIStore } from "../../stores/ui.store";
 
 const ROLE_WEIGHT: Record<string, number> = {
@@ -43,6 +43,7 @@ export default function GroupDialog({
   const [selectedUsers, setSelectedUsers] = useState<DialogMember[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [nameTouched, setNameTouched] = useState(false);
   const toast = useUIStore((s) => s.toast);
 
   useEffect(() => {
@@ -51,6 +52,7 @@ export default function GroupDialog({
     Promise.resolve().then(() => {
       if (cancelled) return;
       setErrorMessage(null);
+      setNameTouched(false);
       if (editingGroup) {
         setName(editingGroup.name);
         setDescription(editingGroup.description ?? "");
@@ -126,7 +128,13 @@ export default function GroupDialog({
   }
 
   async function handleSubmit() {
+    if (!trimmedName) {
+      setNameTouched(true);
+      setErrorMessage("Tên nhóm là bắt buộc và không được trùng với nhóm khác.");
+      return;
+    }
     if (!isNameValid) {
+      setNameTouched(true);
       setErrorMessage("Tên nhóm phải từ 3 đến 100 ký tự (VAL-GRP-01).");
       return;
     }
@@ -162,10 +170,7 @@ export default function GroupDialog({
       onSaved?.();
       onOpenChange(false);
     } catch (err) {
-      const parsed = extractApiError(err);
-      setErrorMessage(
-        parsed?.message || (err instanceof Error ? err.message : "Không thể lưu nhóm"),
-      );
+      setErrorMessage(getApiErrorMessage(err, "Không thể lưu nhóm."));
     } finally {
       setSubmitting(false);
     }
@@ -178,27 +183,39 @@ export default function GroupDialog({
       title={editingGroup ? "Chỉnh sửa nhóm" : "Thêm nhóm"}
       className="max-w-xl"
     >
-      <div className="space-y-4">
-        {errorMessage && <Alert>{errorMessage}</Alert>}
-        <div>
-          <Label required>Tên nhóm</Label>
-          <Input
-            aria-label="Tên nhóm"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={100}
-            disabled={editingGroup?.isSystem}
-            placeholder="Nhập tên nhóm (3–100 ký tự)"
-          />
-          <div className="flex justify-between text-xs text-muted-foreground">
-            <span>
-              {trimmedName.length > 0 && trimmedName.length < 3
-                ? "Tên nhóm cần tối thiểu 3 ký tự"
-                : ""}
-            </span>
-            <span>{name.length} / 100</span>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSubmit();
+        }}
+      >
+        <div className="space-y-4">
+          {errorMessage && <Alert>{errorMessage}</Alert>}
+          <div>
+            <Label required>Tên nhóm</Label>
+            <Input
+              aria-label="Tên nhóm"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (!nameTouched) setNameTouched(true);
+              }}
+              onBlur={() => setNameTouched(true)}
+              maxLength={100}
+              disabled={editingGroup?.isSystem}
+              placeholder="Nhập tên nhóm (3–100 ký tự)"
+            />
+            <div className="flex justify-between text-xs text-muted-foreground">
+              <span className={nameTouched && !isNameValid ? "text-primary" : ""}>
+                {nameTouched && trimmedName.length === 0
+                  ? "Tên nhóm là bắt buộc và không được trùng với nhóm khác."
+                  : trimmedName.length > 0 && trimmedName.length < 3
+                    ? "Tên nhóm cần tối thiểu 3 ký tự"
+                    : ""}
+              </span>
+              <span>{name.length} / 100</span>
+            </div>
           </div>
-        </div>
         <div>
           <Label>Mô tả</Label>
           <Textarea
@@ -277,16 +294,19 @@ export default function GroupDialog({
           </Alert>
         )}
       </div>
-      <div className="mt-6 flex justify-end gap-2">
-        <Button onClick={() => onOpenChange(false)}>Hủy</Button>
-        <Button
-          variant="primary"
-          disabled={!isNameValid || submitting}
-          onClick={handleSubmit}
-        >
-          {submitting ? "Đang lưu…" : editingGroup ? "Lưu thay đổi" : "Tạo nhóm"}
-        </Button>
-      </div>
+        <div className="mt-6 flex justify-end gap-2">
+          <Button type="button" onClick={() => onOpenChange(false)}>
+            Hủy
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={!isNameValid || submitting}
+          >
+            {submitting ? "Đang lưu…" : editingGroup ? "Lưu thay đổi" : "Tạo nhóm"}
+          </Button>
+        </div>
+      </form>
     </Dialog>
   );
 }

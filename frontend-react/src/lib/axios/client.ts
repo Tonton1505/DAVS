@@ -1,8 +1,8 @@
 import axios, { type AxiosError, type AxiosRequestConfig } from "axios";
 import { useAuthStore } from "../../stores/auth.store";
-import { applyApiError, extractApiError } from "../api/error";
+import { applyApiError, extractApiError, getApiErrorMessage } from "../api/error";
 
-export { applyApiError, extractApiError };
+export { applyApiError, extractApiError, getApiErrorMessage };
 
 export const MOCK_DEV_TOKEN = "mock-dev-token";
 

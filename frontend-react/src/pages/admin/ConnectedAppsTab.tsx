@@ -13,7 +13,7 @@ import {
   type ConnectedAppDto,
 } from "../../services/connected-app.service";
 import { projectService, type ProjectDto } from "../../services/project.service";
-import { extractApiError } from "../../lib/axios/client";
+import { extractApiError, getApiErrorMessage } from "../../lib/axios/client";
 import { useUIStore } from "../../stores/ui.store";
 
 export default function ConnectedAppsTab() {
@@ -138,7 +138,7 @@ export default function ConnectedAppsTab() {
     } catch (err: unknown) {
       const parsed = extractApiError(err);
       const code = parsed?.code;
-      const msg = parsed?.message || (err instanceof Error ? err.message : "Tạo ứng dụng thất bại");
+      const msg = getApiErrorMessage(err, "Tạo ứng dụng thất bại");
 
       if (code === "ERR-INT-02") {
         setFormError("Tên miền hoặc URL không hợp lệ (không chứa protocol trong tên miền, hoặc URL sai định dạng).");

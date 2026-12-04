@@ -3,6 +3,7 @@ import { AtSign, Camera, Check, CornerDownRight, Edit2, Send, Trash2, X } from "
 import { Button, Textarea } from "../../../components/ui";
 import { commentService, type CommentDto } from "../../../services/comment.service";
 import { MESSAGES } from "../../../common/constants/messages";
+import { getApiErrorMessage } from "../../../lib/axios/client";
 
 interface CommentsPanelProps {
   resourceType?: string;
@@ -76,8 +77,7 @@ export default function CommentsPanel({
       setError("");
       await loadComments();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Không thể gửi bình luận";
-      setError(msg);
+      setError(getApiErrorMessage(err, "Không thể gửi bình luận"));
     }
   };
 

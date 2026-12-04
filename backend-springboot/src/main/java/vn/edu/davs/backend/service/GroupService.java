@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -67,7 +68,12 @@ public class GroupService {
         String description = normalizeDescription(request != null ? request.description() : null);
         SiteRole minRole = request != null ? request.minRole() : null;
 
-        UUID groupId = groupRepository.insertGroup(normalizedName, description, minRole, actor.getId());
+        UUID groupId;
+        try {
+            groupId = groupRepository.insertGroup(normalizedName, description, minRole, actor.getId());
+        } catch (DataIntegrityViolationException ex) {
+            throw new DavsException(ErrorCode.ERR_GRP_01);
+        }
 
         if (request != null && request.userIds() != null && !request.userIds().isEmpty()) {
             addMembersInternal(groupId, minRole, request.userIds());
@@ -103,7 +109,11 @@ public class GroupService {
                 ? null
                 : (request.minRole() != null ? request.minRole() : existing.minRole());
 
-        groupRepository.updateGroup(groupId, nextName, nextDesc, nextMinRole);
+        try {
+            groupRepository.updateGroup(groupId, nextName, nextDesc, nextMinRole);
+        } catch (DataIntegrityViolationException ex) {
+            throw new DavsException(ErrorCode.ERR_GRP_01);
+        }
 
         // Enforce minRole upgrade on existing members if minRole was raised
         if (nextMinRole != null) {

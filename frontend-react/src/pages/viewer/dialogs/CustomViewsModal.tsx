@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Eye, Plus, Share2, Trash2 } from "lucide-react";
 import { Button, Dialog, Input, Label } from "../../../components/ui";
 import { customViewService, type CustomViewDto } from "../../../services/custom-view.service";
+import { getApiErrorMessage } from "../../../lib/axios/client";
 
 interface CustomViewsModalProps {
   open: boolean;
@@ -55,8 +56,7 @@ export default function CustomViewsModal({
       setShowCreate(false);
       await onRefreshViews();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Không thể tạo view tùy chỉnh";
-      setError(msg);
+      setError(getApiErrorMessage(err, "Không thể tạo view tùy chỉnh"));
     } finally {
       setLoading(false);
     }

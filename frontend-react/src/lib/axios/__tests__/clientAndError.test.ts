@@ -1,7 +1,7 @@
 import { AxiosError, AxiosHeaders, type AxiosResponse } from "axios";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useAuthStore } from "../../../stores/auth.store";
-import client, { applyApiError, authRedirect } from "../client";
+import client, { applyApiError, authRedirect, getApiErrorMessage } from "../client";
 
 describe("HTTP client and applyApiError", () => {
   beforeEach(() => {
@@ -109,5 +109,28 @@ describe("HTTP client and applyApiError", () => {
     expect(seenAuthHeader).toBe("Bearer jwt-123");
     expect(useAuthStore.getState().accessToken).toBeNull();
     expect(toLoginSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("BUG-GRP-01: never exposes raw English Axios messages such as 'Request failed with status code 409'", () => {
+    const rawAxios409OnGroups = new AxiosError(
+      "Request failed with status code 409",
+      "ERR_BAD_RESPONSE",
+      { url: "/v1/groups", headers: new AxiosHeaders() },
+      null,
+      {
+        status: 409,
+        statusText: "Conflict",
+        headers: new AxiosHeaders(),
+        config: { url: "/v1/groups", headers: new AxiosHeaders() },
+        data: "",
+      } as AxiosResponse,
+    );
+
+    const groupMsg = getApiErrorMessage(rawAxios409OnGroups, "Không thể lưu nhóm");
+    expect(groupMsg).toBe("Tên nhóm là bắt buộc và không được trùng với nhóm khác.");
+    expect(groupMsg).not.toContain("Request failed with status code");
+
+    const networkErr = new AxiosError("Network Error", "ERR_NETWORK");
+    expect(getApiErrorMessage(networkErr)).toBe("Đã xảy ra lỗi. Vui lòng thử lại.");
   });
 });

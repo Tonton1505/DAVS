@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { AxiosError, AxiosHeaders, type AxiosResponse } from "axios";
 import { MemoryRouter } from "react-router";
 import UsersPage from "../UsersPage";
 import GroupsPage from "../GroupsPage";
@@ -337,5 +338,69 @@ describe("Admin Management (UC03, UC04, UC25)", () => {
       /Mật khẩu tạm \(chỉ hiển thị một lần\)/i,
     )) as HTMLInputElement;
     expect(tempInput.value).toBe("TempPass@555111");
+  });
+
+  it("UC04 (BUG-GRP-01): shows Vietnamese ERR-GRP-01 message instead of raw 409 Axios error on duplicate/empty group name", async () => {
+    vi.mocked(groupService.list).mockResolvedValue([
+      {
+        id: "g-all",
+        name: "All Users",
+        description: "System default group",
+        minRole: null,
+        isSystem: true,
+        memberCount: 2,
+        createdAt: "2026-10-01T08:00:00Z",
+        updatedAt: "2026-10-01T08:00:00Z",
+      },
+    ]);
+
+    const axios409WithoutMessage = new AxiosError(
+      "Request failed with status code 409",
+      "ERR_BAD_REQUEST",
+      { url: "/v1/groups", headers: new AxiosHeaders() },
+      null,
+      {
+        status: 409,
+        statusText: "Conflict",
+        headers: new AxiosHeaders(),
+        config: { url: "/v1/groups", headers: new AxiosHeaders() },
+        data: { code: "ERR-GRP-01" },
+      } as AxiosResponse,
+    );
+    vi.mocked(groupService.create).mockRejectedValueOnce(axios409WithoutMessage);
+
+    render(
+      <MemoryRouter>
+        <GroupsPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(groupService.list).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: /Thêm nhóm/i }));
+
+    const nameInput = await screen.findByLabelText("Tên nhóm");
+    fireEvent.blur(nameInput);
+    expect(
+      await screen.findByText("Tên nhóm là bắt buộc và không được trùng với nhóm khác."),
+    ).toBeInTheDocument();
+
+    fireEvent.change(nameInput, { target: { value: "  all users  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Tạo nhóm" }));
+
+    await waitFor(() => {
+      expect(groupService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "all users" }),
+      );
+    });
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(
+      alerts.some((a) =>
+        a.textContent?.includes("Tên nhóm là bắt buộc và không được trùng với nhóm khác."),
+      ),
+    ).toBe(true);
+    for (const a of alerts) {
+      expect(a).not.toHaveTextContent("Request failed with status code 409");
+    }
   });
 });

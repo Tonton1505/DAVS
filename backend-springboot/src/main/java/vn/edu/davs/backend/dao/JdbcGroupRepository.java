@@ -87,7 +87,7 @@ public class JdbcGroupRepository {
     public boolean existsNameCaseInsensitive(String name, UUID excludeId) {
         if (excludeId != null) {
             Integer count = jdbcTemplate.queryForObject(
-                    "SELECT COUNT(*) FROM groups WHERE lower(name) = lower(?) AND id <> ?",
+                    "SELECT COUNT(*) FROM groups WHERE lower(btrim(name)) = lower(btrim(?)) AND id <> ?",
                     Integer.class,
                     name,
                     excludeId
@@ -95,7 +95,7 @@ public class JdbcGroupRepository {
             return count != null && count > 0;
         }
         Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM groups WHERE lower(name) = lower(?)",
+                "SELECT COUNT(*) FROM groups WHERE lower(btrim(name)) = lower(btrim(?))",
                 Integer.class,
                 name
         );
