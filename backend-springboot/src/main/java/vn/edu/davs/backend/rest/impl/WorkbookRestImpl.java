@@ -120,4 +120,13 @@ public class WorkbookRestImpl implements WorkbookRest {
         workbookService.deleteVersion(workbookId, versionNumber, actor);
         return ResponseEntity.noContent().build();
     }
+
+    @Override
+    public ResponseEntity<Void> deleteWorkbook(
+            @PathVariable("id") UUID workbookId,
+            @AuthenticationPrincipal DavsUser actor
+    ) {
+        workbookService.deleteWorkbook(workbookId, actor);
+        return ResponseEntity.noContent().build();
+    }
 }

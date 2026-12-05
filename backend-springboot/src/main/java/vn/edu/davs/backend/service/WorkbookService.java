@@ -56,6 +56,10 @@ public interface WorkbookService {
     void deleteVersion(UUID workbookId, int versionNumber, DavsUser actor);
 
 
+    @Transactional
+    void deleteWorkbook(UUID workbookId, DavsUser actor);
+
+
     public record DownloadedVersion(String fileName, byte[] content) {
     }
 }

@@ -394,6 +394,31 @@ public class WorkbookServiceImpl implements WorkbookService {
     }
 
 
+    @Transactional
+    @Override
+    public void deleteWorkbook(UUID workbookId, DavsUser actor) {
+        IWorkbookDao.WorkbookRow workbook = getWorkbookRowOrThrow(workbookId);
+        if (actor == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        boolean allowed = actor.getSiteRole() == SiteRole.SITE_ADMIN
+                || (workbook.ownerId() != null && workbook.ownerId().equals(actor.getId()))
+                || (permissionService != null
+                        && permissionService.can(actor, Capability.DELETE, ResourceRef.workbook(workbookId)));
+        if (!allowed) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        workbookRepository.softDeleteWorkbook(workbookId);
+        auditService.log(AuditEvent.of(
+                "WORKBOOK_DELETE",
+                actor.getId(),
+                actor.getEmail(),
+                "WORKBOOK",
+                workbookId.toString()
+        ).withStates(Map.of("name", workbook.name()), null));
+    }
+
+
     private void enforceVersionRetention(UUID workbookId, int currentVersion) {
         int maxVersions = settingsService.getInt(SettingKey.WORKBOOK_MAX_VERSIONS);
         List<IWorkbookDao.VersionRow> excess = workbookRepository

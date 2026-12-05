@@ -135,4 +135,8 @@ export const workbookService = {
   async deleteVersion(workbookId: string, versionNumber: number): Promise<void> {
     await client.delete(`/v1/workbooks/${workbookId}/versions/${versionNumber}`);
   },
+
+  async deleteWorkbook(workbookId: string): Promise<void> {
+    await client.delete(`/v1/workbooks/${workbookId}`);
+  },
 };
