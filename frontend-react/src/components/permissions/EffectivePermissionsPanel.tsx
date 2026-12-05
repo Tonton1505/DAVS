@@ -23,12 +23,14 @@ export function EffectivePermissionsPanel({
   const userSubjects = subjects.filter((s) => s.subjectType === "USER");
   const [selectedUserId, setSelectedUserId] = useState<string>("");
   const effectiveUserId = selectedUserId || userSubjects[0]?.id || "";
-  const [loading, setLoading] = useState(false);
+  const requestKey = effectiveUserId ? `${resourceType}:${resourceId}:${effectiveUserId}` : "";
+  const [resolvedKey, setResolvedKey] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<EffectivePermissionsResponse | null>(null);
+  const loading = Boolean(requestKey) && resolvedKey !== requestKey;
 
   useEffect(() => {
-    if (!effectiveUserId) {
+    if (!effectiveUserId || !requestKey) {
       return;
     }
     let cancelled = false;
@@ -41,15 +43,18 @@ export function EffectivePermissionsPanel({
         }
       })
       .catch(() => {
-        if (!cancelled) setError("Không thể tải quyền hiệu lực.");
+        if (!cancelled) {
+          setResult(null);
+          setError("Không thể tải quyền hiệu lực.");
+        }
       })
       .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setResolvedKey(requestKey);
       });
     return () => {
       cancelled = true;
     };
-  }, [resourceType, resourceId, effectiveUserId]);
+  }, [resourceType, resourceId, effectiveUserId, requestKey]);
 
   return (
     <div className="space-y-4">
@@ -65,7 +70,7 @@ export function EffectivePermissionsPanel({
           className="w-full"
           value={effectiveUserId}
           onChange={(e) => {
-            setLoading(true);
+            setError(null);
             setSelectedUserId(e.target.value);
           }}
         >

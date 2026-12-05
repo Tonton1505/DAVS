@@ -26,6 +26,7 @@ import vn.edu.davs.backend.model.ResourceRef;
 import vn.edu.davs.backend.enu.ResourceType;
 import vn.edu.davs.backend.enu.SubjectType;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -35,6 +36,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -166,8 +168,17 @@ public class ResourcePermissionServiceImpl implements ResourcePermissionService 
         ResourceInfo info = resolveResource(type, resourceId);
         ResourceRef ref = new ResourceRef(type, resourceId);
 
+        // [6c] Authorize actor BEFORE exposing LOCKED-parent status (NFR-SEC-03 / BUG-PERM-04)
         // [6b] DIS-PRJ-03: Resources inside a LOCKED parent project cannot have custom rules edited
         if (info.lockedByParent()) {
+            boolean authorizedOnLocked = actor != null && (
+                    actor.getSiteRole() == SiteRole.SITE_ADMIN
+                            || (info.ownerId() != null && info.ownerId().equals(actor.getId()))
+                            || permissionService.can(actor, Capability.CHANGE_PERMISSIONS, ref)
+            );
+            if (!authorizedOnLocked) {
+                throw new DavsException(ErrorCode.ERR_PRJ_03);
+            }
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Dự án cha đang ở chế độ khóa quyền (LOCKED), không thể chỉnh sửa quyền riêng."
@@ -215,8 +226,13 @@ public class ResourcePermissionServiceImpl implements ResourcePermissionService 
 
         List<UpdateResourcePermissionsRequest.RuleInput> finalRules = List.copyOf(deduplicated.values());
         List<String> warnings = new ArrayList<>();
+        Map<UUID, List<IResourcePermissionDao.UserSubjectRow>> groupMembersCache = new HashMap<>();
+        Map<UUID, String> groupNameCache = new HashMap<>();
         for (var rule : finalRules) {
-            if (rule.subjectType() == SubjectType.USER && rule.effect() == Effect.ALLOW) {
+            if (rule.effect() != Effect.ALLOW) {
+                continue;
+            }
+            if (rule.subjectType() == SubjectType.USER) {
                 var userRow = userCache.get(rule.subjectId());
                 if (userRow != null && !userRow.siteRole().supports(rule.capability())) {
                     warnings.add(
@@ -224,6 +240,32 @@ public class ResourcePermissionServiceImpl implements ResourcePermissionService 
                                     + " cho " + userRow.displayName()
                                     + " bị giới hạn bởi vai trò " + userRow.siteRole().name()
                                     + " (BUS-PRJ-08)."
+                    );
+                }
+            } else if (rule.subjectType() == SubjectType.GROUP) {
+                List<IResourcePermissionDao.UserSubjectRow> members = groupMembersCache.computeIfAbsent(
+                        rule.subjectId(),
+                        permissionRepository::findActiveGroupMembers
+                );
+                EnumSet<SiteRole> cappedRoles = EnumSet.noneOf(SiteRole.class);
+                for (var member : members) {
+                    if (member.siteRole() != null && !member.siteRole().supports(rule.capability())) {
+                        cappedRoles.add(member.siteRole());
+                    }
+                }
+                if (!cappedRoles.isEmpty()) {
+                    String groupName = groupNameCache.computeIfAbsent(
+                            rule.subjectId(),
+                            id -> permissionRepository.findGroupName(id).orElse(id.toString())
+                    );
+                    String rolesText = cappedRoles.stream()
+                            .map(SiteRole::name)
+                            .collect(Collectors.joining(", "));
+                    warnings.add(
+                            "Quyền " + rule.capability().name()
+                                    + " cho nhóm " + groupName
+                                    + " bị giới hạn bởi vai trò " + rolesText
+                                    + " của một số thành viên (BUS-PRJ-08)."
                     );
                 }
             }

@@ -32,6 +32,16 @@ public interface IResourcePermissionDao {
     boolean existsActiveGroup(UUID groupId);
 
 
+    default Optional<String> findGroupName(UUID groupId) {
+        return Optional.empty();
+    }
+
+
+    default List<UserSubjectRow> findActiveGroupMembers(UUID groupId) {
+        return List.of();
+    }
+
+
     List<PermissionSubjectDto> listActiveSubjects();
 
 

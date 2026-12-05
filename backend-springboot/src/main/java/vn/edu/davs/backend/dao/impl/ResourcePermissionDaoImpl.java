@@ -122,6 +122,42 @@ public class ResourcePermissionDaoImpl implements IResourcePermissionDao {
     }
 
     @Override
+    public Optional<String> findGroupName(UUID groupId) {
+        if (groupId == null) {
+            return Optional.empty();
+        }
+        return jdbcTemplate.query(
+                "SELECT name FROM groups WHERE id = ?",
+                (rs, rowNum) -> rs.getString("name"),
+                groupId
+        ).stream().findFirst();
+    }
+
+    @Override
+    public List<UserSubjectRow> findActiveGroupMembers(UUID groupId) {
+        if (groupId == null) {
+            return List.of();
+        }
+        String sql = """
+                SELECT u.id, u.email, COALESCE(NULLIF(u.full_name, ''), u.email) AS display_name, u.site_role
+                FROM group_members gm
+                JOIN users u ON u.id = gm.user_id
+                WHERE gm.group_id = ? AND u.deleted_at IS NULL AND u.status <> 'DISABLED'
+                ORDER BY lower(COALESCE(NULLIF(u.full_name, ''), u.email)) ASC
+                """;
+        return jdbcTemplate.query(
+                sql,
+                (rs, rowNum) -> new UserSubjectRow(
+                        rs.getObject("id", UUID.class),
+                        rs.getString("email"),
+                        rs.getString("display_name"),
+                        SiteRole.valueOf(rs.getString("site_role"))
+                ),
+                groupId
+        );
+    }
+
+    @Override
     public List<PermissionSubjectDto> listActiveSubjects() {
         String usersSql = """
                 SELECT id, COALESCE(NULLIF(full_name, ''), email) AS name, site_role AS detail

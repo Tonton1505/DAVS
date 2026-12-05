@@ -283,7 +283,11 @@ public class ProjectServiceImpl implements ProjectService {
         PermissionMode requestedMode = request.permissionMode() != null
                 ? request.permissionMode()
                 : PermissionMode.CUSTOM;
-        String dbPermissionMode = requestedMode == PermissionMode.LOCKED ? "LOCKED" : "CUSTOMIZABLE";
+        String dbPermissionMode = switch (requestedMode) {
+            case LOCKED -> "LOCKED";
+            case INHERIT -> "INHERIT";
+            case CUSTOM -> "CUSTOMIZABLE";
+        };
 
         UUID projectId = projectRepository.insertProject(
                 trimmedName,
@@ -685,6 +689,10 @@ public class ProjectServiceImpl implements ProjectService {
         if (isOwnerOrAdmin || (permissionService != null
                 && permissionService.can(actor, Capability.DOWNLOAD, ResourceRef.workbook(wb.id())))) {
             actions.add("DOWNLOAD");
+        }
+        if (isOwnerOrAdmin || (permissionService != null
+                && permissionService.can(actor, Capability.CHANGE_PERMISSIONS, ResourceRef.workbook(wb.id())))) {
+            actions.add("CHANGE_PERMISSIONS");
         }
         if (isOwnerOrAdmin || (permissionService != null
                 && permissionService.can(actor, Capability.DELETE, ResourceRef.workbook(wb.id())))) {

@@ -1,5 +1,6 @@
+import { ArrowLeft } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
-import { Card, PageHeader } from "../../components/ui";
+import { Button, Card, PageHeader } from "../../components/ui";
 import { PermissionsPanelBody } from "../../components/permissions/PermissionsDialog";
 
 export default function ProjectPermissionsPage() {
@@ -12,7 +13,16 @@ export default function ProjectPermissionsPage() {
 
   return (
     <>
-      <PageHeader title="Quyền dự án" eyebrow="Dự án › Thiết lập quyền" />
+      <PageHeader
+        title="Quyền dự án"
+        eyebrow="Dự án › Thiết lập quyền"
+        actions={
+          <Button type="button" onClick={() => navigate("/projects")}>
+            <ArrowLeft className="size-4" />
+            Quay lại Dự án
+          </Button>
+        }
+      />
       <Card className="mx-auto max-w-4xl">
         <PermissionsPanelBody
           resourceType="project"
