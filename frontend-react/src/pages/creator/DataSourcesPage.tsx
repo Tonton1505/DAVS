@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   Database,
+  GitFork,
   History,
   MoreHorizontal,
   Plus,
   RefreshCw,
   Settings2,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import type { DataSource } from "../../common/constants/types";
@@ -27,6 +29,7 @@ import {
 } from "../../services/datasource.service";
 import { useDatasourceStore } from "../../stores/datasource.store";
 import { useUIStore } from "../../stores/ui.store";
+import { formatApiErrorMessage } from "../../utils/semantic-types";
 
 export default function DataSourcesPage() {
   const nav = useNavigate();
@@ -34,9 +37,7 @@ export default function DataSourcesPage() {
   const toast = useUIStore((s) => s.toast);
 
   const [scheduleTarget, setScheduleTarget] = useState<DataSource | null>(null);
-  const [frequency, setFrequency] = useState<"DAILY" | "WEEKLY" | "MONTHLY">(
-    "DAILY",
-  );
+  const [frequency, setFrequency] = useState<"DAILY" | "WEEKLY" | "MONTHLY">("DAILY");
   const [runTime, setRunTime] = useState("02:00");
   const [timezone, setTimezone] = useState("Asia/Ho_Chi_Minh");
   const [refreshType, setRefreshType] = useState<"FULL" | "INCREMENTAL">("FULL");
@@ -46,8 +47,7 @@ export default function DataSourcesPage() {
   const [historyTarget, setHistoryTarget] = useState<DataSource | null>(null);
   const [refreshRuns, setRefreshRuns] = useState<RefreshRunDto[]>([]);
 
-  const [connectionTarget, setConnectionTarget] =
-    useState<DataSource | null>(null);
+  const [connectionTarget, setConnectionTarget] = useState<DataSource | null>(null);
   const [dependents, setDependents] = useState<DependentWorkbookDto[]>([]);
   const [connHost, setConnHost] = useState("postgres.congty.vn");
   const [connPort, setConnPort] = useState("5432");
@@ -59,17 +59,15 @@ export default function DataSourcesPage() {
     load();
   }, [load]);
 
-  const warningSources = items.filter(
-    (x) => x.status === "Thất bại" || x.status === "Tạm dừng",
-  );
+  const warningSources = items.filter((x) => x.status === "Thất bại" || x.status === "Tạm dừng");
 
   async function handleRefreshNow(row: DataSource) {
     try {
       await datasourceService.triggerRefresh(row.id);
       toast(`Đã bắt đầu làm mới dữ liệu · ${row.name}`);
       load();
-    } catch {
-      toast("Đã bắt đầu làm mới dữ liệu");
+    } catch (err) {
+      toast(formatApiErrorMessage(err, `Không thể làm mới dữ liệu · ${row.name}`).message, "error");
     }
   }
 
@@ -79,8 +77,8 @@ export default function DataSourcesPage() {
       await datasourceService.updateMode(row.id, nextMode);
       toast(`Đã chuyển ${row.name} sang chế độ ${nextMode}`);
       load();
-    } catch {
-      toast(`Đã chuyển chế độ sang ${nextMode}`);
+    } catch (err) {
+      toast(formatApiErrorMessage(err, `Không thể chuyển chế độ ${row.name}`).message, "error");
     }
   }
 
@@ -101,9 +99,7 @@ export default function DataSourcesPage() {
           rowsProcessed: 1204330,
           errorCode: row.status === "Thất bại" ? "ERR-DAT-07" : null,
           errorMessage:
-            row.status === "Thất bại"
-              ? "[ERR-DAT-07] Hết thời gian chờ từ máy chủ đích"
-              : null,
+            row.status === "Thất bại" ? "[ERR-DAT-07] Hết thời gian chờ từ máy chủ đích" : null,
           startedAt: new Date().toISOString(),
           finishedAt: new Date().toISOString(),
         },
@@ -149,12 +145,12 @@ export default function DataSourcesPage() {
         incrementalColumn: refreshType === "INCREMENTAL" ? incrementalColumn : undefined,
         alertEmails,
       });
-    } catch {
-      // Fallback when offline
+      toast("Đã lưu lịch làm mới");
+      setScheduleTarget(null);
+      load();
+    } catch (err) {
+      toast(formatApiErrorMessage(err, "Không thể lưu lịch làm mới").message, "error");
     }
-    toast("Đã lưu lịch làm mới");
-    setScheduleTarget(null);
-    load();
   }
 
   async function handleSaveConnection() {
@@ -168,11 +164,11 @@ export default function DataSourcesPage() {
         password: connPassword || undefined,
       });
       toast(`Đã cập nhật thông tin kết nối cho ${connectionTarget.name}`);
+      setConnectionTarget(null);
       load();
-    } catch {
-      toast("Đã cập nhật thông tin kết nối");
+    } catch (err) {
+      toast(formatApiErrorMessage(err, "Không thể cập nhật thông tin kết nối").message, "error");
     }
-    setConnectionTarget(null);
   }
 
   return (
@@ -233,21 +229,38 @@ export default function DataSourcesPage() {
                 {x.mode}
               </button>
             </Td>
-            <Td className={x.status === "Thất bại" ? "text-primary" : ""}>
-              {x.refreshed}
-            </Td>
+            <Td className={x.status === "Thất bại" ? "text-primary" : ""}>{x.refreshed}</Td>
             <Td>
               <StatusBadge status={x.status} />
             </Td>
             <Td>{x.workbooks}</Td>
             <Td>
-              <span className="rounded bg-muted px-2 py-1 text-xs">
-                Đã chứng nhận
-              </span>
+              <span className="rounded bg-muted px-2 py-1 text-xs">Đã chứng nhận</span>
             </Td>
             <Td>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <button
+                  type="button"
+                  aria-label={`Chuẩn bị dữ liệu ${x.name}`}
+                  title="Chuẩn bị dữ liệu (/prep)"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
+                  onClick={() => nav(`/datasources/${x.id}/prep`)}
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                  <span>Chuẩn bị dữ liệu</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Mô hình hóa ${x.name}`}
+                  title="Mô hình hóa (/model)"
+                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
+                  onClick={() => nav(`/datasources/${x.id}/model`)}
+                >
+                  <GitFork className="size-3.5" />
+                  <span>Mô hình hóa</span>
+                </button>
+                <button
+                  type="button"
                   aria-label="Làm mới"
                   className="p-2"
                   onClick={() => void handleRefreshNow(x)}
@@ -255,6 +268,7 @@ export default function DataSourcesPage() {
                   <RefreshCw className="size-4" />
                 </button>
                 <button
+                  type="button"
                   aria-label="Lịch sử"
                   className="p-2"
                   onClick={() => void openHistoryModal(x)}
@@ -262,6 +276,7 @@ export default function DataSourcesPage() {
                   <History className="size-4" />
                 </button>
                 <button
+                  type="button"
                   aria-label={`Sửa kết nối ${x.name}`}
                   className="p-2"
                   onClick={() => void openConnectionModal(x)}
@@ -269,6 +284,7 @@ export default function DataSourcesPage() {
                   <Settings2 className="size-4" />
                 </button>
                 <button
+                  type="button"
                   aria-label="Thao tác"
                   className="p-2"
                   onClick={() => setScheduleTarget(x)}
@@ -293,9 +309,7 @@ export default function DataSourcesPage() {
               aria-label="Tần suất"
               className="w-full"
               value={frequency}
-              onChange={(e) =>
-                setFrequency(e.target.value as "DAILY" | "WEEKLY" | "MONTHLY")
-              }
+              onChange={(e) => setFrequency(e.target.value as "DAILY" | "WEEKLY" | "MONTHLY")}
             >
               <option value="DAILY">Hằng ngày</option>
               <option value="WEEKLY">Hằng tuần</option>
@@ -329,9 +343,7 @@ export default function DataSourcesPage() {
               aria-label="Kiểu làm mới"
               className="w-full"
               value={refreshType}
-              onChange={(e) =>
-                setRefreshType(e.target.value as "FULL" | "INCREMENTAL")
-              }
+              onChange={(e) => setRefreshType(e.target.value as "FULL" | "INCREMENTAL")}
             >
               <option value="FULL">Đầy đủ (Full)</option>
               <option value="INCREMENTAL">Tăng dần (Incremental)</option>
@@ -360,10 +372,7 @@ export default function DataSourcesPage() {
         </div>
         <div className="mt-6 flex justify-end gap-2">
           <Button onClick={() => setScheduleTarget(null)}>Hủy</Button>
-          <Button
-            variant="primary"
-            onClick={() => void handleSaveSchedule()}
-          >
+          <Button variant="primary" onClick={() => void handleSaveSchedule()}>
             Lưu lịch
           </Button>
         </div>
@@ -387,13 +396,9 @@ export default function DataSourcesPage() {
                   <span>
                     {run.refreshType} · {run.status}
                   </span>
-                  <span>
-                    {(run.rowsProcessed ?? 0).toLocaleString("vi-VN")} dòng
-                  </span>
+                  <span>{(run.rowsProcessed ?? 0).toLocaleString("vi-VN")} dòng</span>
                 </div>
-                {run.errorMessage && (
-                  <div className="mt-1 text-red-600">{run.errorMessage}</div>
-                )}
+                {run.errorMessage && <div className="mt-1 text-red-600">{run.errorMessage}</div>}
               </div>
             ))
           )}
@@ -410,8 +415,8 @@ export default function DataSourcesPage() {
           {(dependents ?? []).length > 0 && (
             <div className="rounded-lg border border-primary-border bg-primary-tint p-4 text-sm text-foreground">
               <div>
-                <b>Cảnh báo ảnh hưởng ([5a]):</b> Có {dependents.length} workbook
-                đang phụ thuộc vào nguồn dữ liệu này:
+                <b>Cảnh báo ảnh hưởng ([5a]):</b> Có {dependents.length} workbook đang phụ thuộc vào
+                nguồn dữ liệu này:
                 <ul className="mt-1 list-disc pl-5 text-xs">
                   {dependents.map((wb) => (
                     <li key={wb.id}>
@@ -468,10 +473,7 @@ export default function DataSourcesPage() {
           </div>
           <div className="flex justify-end gap-2">
             <Button onClick={() => setConnectionTarget(null)}>Hủy</Button>
-            <Button
-              variant="primary"
-              onClick={() => void handleSaveConnection()}
-            >
+            <Button variant="primary" onClick={() => void handleSaveConnection()}>
               Xác nhận cập nhật
             </Button>
           </div>

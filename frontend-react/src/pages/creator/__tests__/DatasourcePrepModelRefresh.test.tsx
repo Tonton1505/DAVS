@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Route, Routes } from "react-router";
 import ConnectDataPage from "../ConnectDataPage";
 import DataPrepPage from "../DataPrepPage";
 import DataModelPage from "../DataModelPage";
@@ -27,6 +27,7 @@ vi.mock("../../../services/datasource.service", () => ({
     uploadFile: vi.fn(),
     list: vi.fn(),
     getById: vi.fn(),
+    listTables: vi.fn(),
     updateMode: vi.fn(),
     updateSchedule: vi.fn(),
     triggerRefresh: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock("../../../services/datasource.service", () => ({
 
 vi.mock("../../../services/prep.service", () => ({
   prepService: {
+    listFlows: vi.fn(),
     getFlow: vi.fn(),
     createFlow: vi.fn(),
     updateFlow: vi.fn(),
@@ -423,5 +425,298 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
       );
       expect(mockNavigate).toHaveBeenCalledWith("/datasources/ds-txt-1/model");
     });
+  });
+
+  it("DataSourcesPage provides navigation buttons to /prep and /model", async () => {
+    vi.mocked(datasourceService.list).mockResolvedValueOnce([
+      {
+        id: "ds-nav-1",
+        name: "BanHang_2026",
+        description: null,
+        connectorType: "POSTGRESQL",
+        mode: "EXTRACT",
+        suggestedMode: "EXTRACT",
+        status: "ACTIVE",
+        ownerId: "u1",
+        projectId: "proj-1",
+        fileName: null,
+        rowCount: 1000,
+        certified: true,
+        qualityWarning: null,
+        sensitivity: null,
+        dependentWorkbooksCount: 0,
+        connection: null,
+        schedule: null,
+        lastRefreshedAt: "2026-10-31T09:00:00Z",
+        createdAt: "2026-10-31T09:00:00Z",
+        updatedAt: "2026-10-31T09:00:00Z",
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <DataSourcesPage />
+      </MemoryRouter>,
+    );
+
+    const prepBtn = await screen.findByRole("button", { name: /Chuẩn bị dữ liệu BanHang_2026/i });
+    const modelBtn = screen.getByRole("button", { name: /Mô hình hóa BanHang_2026/i });
+
+    fireEvent.click(prepBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/datasources/ds-nav-1/prep");
+
+    fireEvent.click(modelBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/datasources/ds-nav-1/model");
+  });
+
+  it("UC12 JOIN & Errors: configures secondary table/join keys, reports ERR-DAT-06, and surfaces real run failure ERR-DAT-05", async () => {
+    vi.mocked(prepService.listFlows).mockResolvedValueOnce([]);
+    vi.mocked(prepService.getFlow).mockRejectedValueOnce(new Error("no flow"));
+    vi.mocked(datasourceService.getById).mockResolvedValueOnce({
+      id: "ds-prep-1",
+      name: "Orders_DB",
+      description: null,
+      connectorType: "POSTGRESQL",
+      mode: "LIVE",
+      suggestedMode: "LIVE",
+      status: "ACTIVE",
+      ownerId: "u1",
+      projectId: "proj-1",
+      fileName: null,
+      rowCount: 2,
+      certified: false,
+      qualityWarning: null,
+      sensitivity: null,
+      dependentWorkbooksCount: 0,
+      connection: null,
+      schedule: null,
+      lastRefreshedAt: null,
+      createdAt: "2026-12-05T07:00:00Z",
+      updatedAt: "2026-12-05T07:00:00Z",
+    });
+    vi.mocked(datasourceService.listTables).mockResolvedValue([
+      {
+        tableName: "DonHang",
+        schemaName: "public",
+        rowCount: 2,
+        suggestedMode: "LIVE",
+        columns: [
+          { name: "Ma_KH", dataType: "STRING", defaultRole: "DIMENSION" },
+          { name: "Doanh_So", dataType: "NUMBER", defaultRole: "MEASURE" },
+        ],
+        previewRows: [{ Ma_KH: "KH01", Doanh_So: 500000 }],
+      },
+      {
+        tableName: "KhachHang",
+        schemaName: "public",
+        rowCount: 2,
+        suggestedMode: "LIVE",
+        columns: [
+          { name: "Ma_KH", dataType: "STRING", defaultRole: "DIMENSION" },
+          { name: "Ten_KH", dataType: "STRING", defaultRole: "DIMENSION" },
+        ],
+        previewRows: [{ Ma_KH: "KH01", Ten_KH: "Công ty A" }],
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={["/datasources/ds-prep-1/prep"]}>
+        <Routes>
+          <Route path="/datasources/:id/prep" element={<DataPrepPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const stepTypeSelect = await screen.findByLabelText("Loại bước");
+    fireEvent.change(stepTypeSelect, { target: { value: "JOIN" } });
+
+    const secondTableSelect = await screen.findByLabelText("Bảng thứ 2");
+    await waitFor(() => {
+      expect(secondTableSelect.querySelectorAll("option").length).toBeGreaterThan(1);
+    });
+    fireEvent.change(secondTableSelect, { target: { value: "KhachHang" } });
+
+    fireEvent.change(screen.getByLabelText("Khóa bảng trái"), { target: { value: "Ma_KH" } });
+    fireEvent.change(screen.getByLabelText("Khóa bảng phải"), { target: { value: "Ma_KH" } });
+    fireEvent.change(screen.getByLabelText("Kiểu khóa phải"), { target: { value: "NUMBER" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Áp dụng bước/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERR-DAT-06");
+
+    // Fix join key type match, then verify run failure surfaces ERR-DAT-05 instead of fake success
+    fireEvent.change(screen.getByLabelText("Kiểu khóa phải"), { target: { value: "STRING" } });
+    fireEvent.click(screen.getByRole("button", { name: /Áp dụng bước/i }));
+
+    vi.mocked(prepService.createFlow).mockResolvedValueOnce({
+      id: "flow-real-1",
+      datasourceId: "ds-prep-1",
+      outputDatasourceId: null,
+      name: "Chuẩn hóa",
+      description: null,
+      steps: [],
+      lineage: [],
+      ownerId: "u1",
+      published: false,
+      createdAt: "2026-12-05T07:00:00Z",
+      updatedAt: "2026-12-05T07:00:00Z",
+    });
+    vi.mocked(prepService.runFlow).mockResolvedValueOnce({
+      runId: "run-err-1",
+      flowId: "flow-real-1",
+      jobId: "job-1",
+      status: "FAILED",
+      inputRows: 2,
+      outputRows: 0,
+      removedDuplicates: 0,
+      replacedNulls: 0,
+      lineage: [],
+      errorCode: "ERR-DAT-05",
+      errorMessage: "Làm mới dữ liệu thất bại. Dữ liệu trước đó được giữ nguyên.",
+      startedAt: "2026-12-05T07:00:00Z",
+      finishedAt: "2026-12-05T07:00:05Z",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Chạy luồng/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERR-DAT-05");
+    expect(screen.queryByText(/Đã xử lý 1\.204\.330 dòng/i)).not.toBeInTheDocument();
+  });
+
+  it("UC13 & VAL-DAT-17: adds real table on canvas, supports all 6 data types including Boolean and Geographic, and propagates save errors", async () => {
+    vi.mocked(datasourceService.getModel).mockResolvedValueOnce({
+      datasourceId: "ds-model-1",
+      datasourceName: "Kho_BanHang",
+      tables: [
+        {
+          id: "DonHang",
+          tableName: "DonHang",
+          schemaName: "public",
+          datasourceId: "ds-model-1",
+          columns: ["Ma_SP", "Dang_Kich_Hoat", "Tinh_Thanh"],
+        },
+      ],
+      relationships: [],
+      fields: [
+        {
+          name: "Ma_SP",
+          alias: "Mã SP",
+          sourceTable: "DonHang",
+          dataType: "String",
+          role: "DIMENSION",
+          defaultAggregation: "NONE",
+          hidden: false,
+        },
+        {
+          name: "Dang_Kich_Hoat",
+          alias: "Đang kích hoạt",
+          sourceTable: "DonHang",
+          dataType: "Boolean",
+          role: "DIMENSION",
+          defaultAggregation: "NONE",
+          hidden: false,
+        },
+        {
+          name: "Tinh_Thanh",
+          alias: "Tỉnh thành",
+          sourceTable: "DonHang",
+          dataType: "Geographic",
+          role: "DIMENSION",
+          defaultAggregation: "NONE",
+          hidden: false,
+        },
+      ],
+      suggestedRelationships: [],
+      updatedAt: "2026-12-05T07:00:00Z",
+    });
+    vi.mocked(datasourceService.list).mockResolvedValueOnce([
+      {
+        id: "ds-model-1",
+        name: "Kho_BanHang",
+        description: null,
+        connectorType: "POSTGRESQL",
+        mode: "LIVE",
+        suggestedMode: "LIVE",
+        status: "ACTIVE",
+        ownerId: "u1",
+        projectId: "proj-1",
+        fileName: null,
+        rowCount: 50,
+        certified: false,
+        qualityWarning: null,
+        sensitivity: null,
+        dependentWorkbooksCount: 0,
+        connection: null,
+        schedule: null,
+        lastRefreshedAt: null,
+        createdAt: "2026-12-05T07:00:00Z",
+        updatedAt: "2026-12-05T07:00:00Z",
+      },
+    ]);
+    vi.mocked(datasourceService.listTables).mockResolvedValueOnce([
+      {
+        tableName: "DonHang",
+        schemaName: "public",
+        rowCount: 50,
+        suggestedMode: "LIVE",
+        columns: [
+          { name: "Ma_SP", dataType: "String", defaultRole: "DIMENSION" },
+          { name: "Dang_Kich_Hoat", dataType: "Boolean", defaultRole: "DIMENSION" },
+          { name: "Tinh_Thanh", dataType: "Geographic", defaultRole: "DIMENSION" },
+        ],
+        previewRows: [],
+      },
+      {
+        tableName: "SanPham",
+        schemaName: "public",
+        rowCount: 20,
+        suggestedMode: "LIVE",
+        columns: [
+          { name: "Ma_SP", dataType: "String", defaultRole: "DIMENSION" },
+          { name: "Ten_SP", dataType: "String", defaultRole: "DIMENSION" },
+        ],
+        previewRows: [],
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={["/datasources/ds-model-1/model"]}>
+        <Routes>
+          <Route path="/datasources/:id/model" element={<DataModelPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const typeSelect = (await screen.findByLabelText(
+      "Kiểu dữ liệu Đang kích hoạt",
+    )) as HTMLSelectElement;
+    const optionValues = Array.from(typeSelect.options).map((o) => o.value);
+    expect(optionValues).toEqual(["STRING", "NUMBER", "DATE", "DATETIME", "BOOLEAN", "GEOGRAPHIC"]);
+    expect(typeSelect.value).toBe("BOOLEAN");
+    expect((screen.getByLabelText("Kiểu dữ liệu Tỉnh thành") as HTMLSelectElement).value).toBe(
+      "GEOGRAPHIC",
+    );
+
+    // Click "+ Thêm bảng" button -> opens real dialog listing SanPham -> add onto canvas
+    fireEvent.click(screen.getByRole("button", { name: /^Thêm bảng$/i }));
+    const addSanPhamBtns = await screen.findAllByRole("button", { name: /Thêm vào mô hình/i });
+    const enabledAddBtn = addSanPhamBtns.find((btn) => !(btn as HTMLButtonElement).disabled);
+    expect(enabledAddBtn).toBeDefined();
+    fireEvent.click(enabledAddBtn!);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("model-canvas")).toHaveTextContent("SanPham");
+      expect(screen.getByLabelText("Kiểu dữ liệu Ten_SP")).toBeInTheDocument();
+    });
+
+    // Save model propagates real tables and surfaces real backend error on failure
+    vi.mocked(datasourceService.saveModel).mockRejectedValueOnce({
+      response: {
+        data: {
+          code: "ERR-DAT-06",
+          message: "Hai trường quan hệ khác kiểu dữ liệu.",
+        },
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Lưu mô hình/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERR-DAT-06");
   });
 });

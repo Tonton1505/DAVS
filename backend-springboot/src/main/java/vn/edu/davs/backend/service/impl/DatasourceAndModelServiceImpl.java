@@ -39,6 +39,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -372,8 +373,8 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     @Transactional(readOnly = true)
     @Override
     public List<DiscoveredTableDto> listTables(UUID datasourceId) {
-        getDatasource(datasourceId);
-        return repository.findTablesByDatasource(datasourceId);
+        DatasourceDto ds = getDatasource(datasourceId);
+        return resolvePhysicalTables(ds);
     }
 
 
@@ -384,7 +385,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     public DataModelDto getDataModel(UUID datasourceId) {
         DatasourceDto ds = getDatasource(datasourceId);
         IDatasourceDao.StoredModelRecord stored = repository.findDataModel(datasourceId).orElse(null);
-        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(datasourceId);
+        List<DiscoveredTableDto> physicalTables = resolvePhysicalTables(ds);
 
         List<DataModelDto.ModelTableDto> tables = stored != null && !stored.tables().isEmpty()
                 ? stored.tables()
@@ -413,7 +414,8 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     @Override
     public DataModelDto saveDataModel(UUID datasourceId, SaveDataModelRequest request, DavsUser actor) {
         DatasourceDto ds = getDatasource(datasourceId);
-        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(datasourceId);
+        List<DiscoveredTableDto> physicalTables = resolvePhysicalTables(ds);
+        List<DiscoveredTableDto> referencedTables = collectReferencedTables(datasourceId, physicalTables, request.relationships());
 
         List<DataModelDto.ModelTableDto> tables = request.tables() != null && !request.tables().isEmpty()
                 ? request.tables()
@@ -427,7 +429,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
                 datasourceId,
                 request.relationships(),
                 normalizedFields,
-                physicalTables
+                referencedTables
         );
 
         repository.upsertDataModel(datasourceId, tables, validatedRels, normalizedFields, actor.getId());
@@ -454,8 +456,8 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     @Transactional(readOnly = true)
     @Override
     public List<DataModelDto.ModelRelationshipDto> suggestRelationships(UUID datasourceId) {
-        getDatasource(datasourceId);
-        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(datasourceId);
+        DatasourceDto ds = getDatasource(datasourceId);
+        List<DiscoveredTableDto> physicalTables = resolvePhysicalTables(ds);
         return computeSuggestedRelationships(datasourceId, physicalTables);
     }
 
@@ -463,15 +465,20 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     @Transactional(readOnly = true)
     @Override
     public ModelPreviewResponse previewDataModel(UUID datasourceId, SaveDataModelRequest request) {
-        getDatasource(datasourceId);
-        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(datasourceId);
+        DatasourceDto ds = getDatasource(datasourceId);
+        List<DiscoveredTableDto> physicalTables = resolvePhysicalTables(ds);
         List<DataModelDto.ModelFieldDto> fields = normalizeModelFields(
                 request != null && request.fields() != null && !request.fields().isEmpty()
                         ? request.fields()
                         : toDefaultModelFields(physicalTables)
         );
         if (request != null && request.relationships() != null) {
-            validateAndNormalizeRelationships(datasourceId, request.relationships(), fields, physicalTables);
+            List<DiscoveredTableDto> referencedTables = collectReferencedTables(
+                    datasourceId,
+                    physicalTables,
+                    request.relationships()
+            );
+            validateAndNormalizeRelationships(datasourceId, request.relationships(), fields, referencedTables);
         }
 
         List<DataModelDto.ModelFieldDto> visibleFields = fields.stream()
@@ -498,7 +505,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
 
         repository.updateMode(datasourceId, nextMode);
         if ("EXTRACT".equals(nextMode)) {
-            List<DiscoveredTableDto> tables = repository.findTablesByDatasource(datasourceId);
+            List<DiscoveredTableDto> tables = resolvePhysicalTables(before);
             List<Map<String, Object>> rows = tables.isEmpty() ? List.of() : tables.get(0).previewRows();
             repository.upsertExtractSnapshot(datasourceId, before.rowCount(), rows);
         }
@@ -620,7 +627,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
             return repository.findRefreshRunById(runId).orElseThrow();
         }
 
-        List<DiscoveredTableDto> tables = repository.findTablesByDatasource(datasourceId);
+        List<DiscoveredTableDto> tables = resolvePhysicalTables(ds);
         List<Map<String, Object>> rows = tables.isEmpty() ? List.of() : tables.get(0).previewRows();
         long rowCount = Math.max(ds.rowCount(), rows.size());
 
@@ -950,7 +957,44 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     }
 
 
-    private static List<DiscoveredTableDto> buildDefaultDatabaseTables(long estimatedRowCount) {
+    private List<DiscoveredTableDto> resolvePhysicalTables(DatasourceDto ds) {
+        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(ds.id());
+        if (physicalTables.isEmpty() && isDatabaseConnector(ds.connectorType())) {
+            return buildDefaultDatabaseTables(Math.max(ds.rowCount(), 100L));
+        }
+        return physicalTables;
+    }
+
+    private List<DiscoveredTableDto> collectReferencedTables(
+            UUID primaryDatasourceId,
+            List<DiscoveredTableDto> primaryTables,
+            List<DataModelDto.ModelRelationshipDto> rels
+    ) {
+        if (rels == null || rels.isEmpty()) {
+            return primaryTables;
+        }
+        List<DiscoveredTableDto> all = new ArrayList<>(primaryTables);
+        Set<UUID> loadedIds = new LinkedHashSet<>();
+        loadedIds.add(primaryDatasourceId);
+        for (DataModelDto.ModelRelationshipDto rel : rels) {
+            for (UUID refId : new UUID[]{rel.leftDatasourceId(), rel.rightDatasourceId()}) {
+                if (refId != null && loadedIds.add(refId)) {
+                    repository.findById(refId).ifPresent(ds -> all.addAll(resolvePhysicalTables(ds)));
+                }
+            }
+        }
+        return all;
+    }
+
+    private static boolean isDatabaseConnector(String connectorType) {
+        if (connectorType == null) {
+            return false;
+        }
+        String upper = connectorType.trim().toUpperCase(Locale.ROOT);
+        return "POSTGRESQL".equals(upper) || "SQLSERVER".equals(upper) || "MYSQL".equals(upper);
+    }
+
+    public static List<DiscoveredTableDto> buildDefaultDatabaseTables(long estimatedRowCount) {
         String suggested = suggestMode(estimatedRowCount);
         DiscoveredTableDto orders = new DiscoveredTableDto(
                 "DonHang",
@@ -1037,6 +1081,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
             case "DATE" -> "Date";
             case "DATETIME", "DATE & TIME", "TIMESTAMP" -> "Date & Time";
             case "BOOLEAN", "BOOL" -> "Boolean";
+            case "GEOGRAPHIC", "GEO", "GEOMETRY", "GEOGRAPHY" -> "Geographic";
             default -> "String";
         };
     }
