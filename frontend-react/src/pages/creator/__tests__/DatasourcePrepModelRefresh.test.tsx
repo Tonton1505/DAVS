@@ -7,6 +7,7 @@ import DataModelPage from "../DataModelPage";
 import DataSourcesPage from "../DataSourcesPage";
 import { datasourceService } from "../../../services/datasource.service";
 import { prepService } from "../../../services/prep.service";
+import { buildValidXlsxBlob } from "../../../utils/excel-parser";
 
 const mockNavigate = vi.fn();
 
@@ -80,15 +81,12 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
 
   it("UC11: displays ERR-DAT-02 driver download link on missing driver and navigates to model on create", async () => {
     vi.mocked(datasourceService.testConnection).mockRejectedValueOnce(
-      Object.assign(
-        new Error("Chưa cài đặt trình điều khiển cho nguồn dữ liệu này."),
-        {
-          code: "ERR-DAT-02",
-          details: {
-            driverDownloadUrl: "https://davs.edu.vn/drivers/postgresql",
-          },
+      Object.assign(new Error("Chưa cài đặt trình điều khiển cho nguồn dữ liệu này."), {
+        code: "ERR-DAT-02",
+        details: {
+          driverDownloadUrl: "https://davs.edu.vn/drivers/postgresql",
         },
-      ),
+      }),
     );
 
     render(
@@ -101,9 +99,10 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Kiểm tra kết nối/i }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("ERR-DAT-02");
-    expect(
-      screen.getByRole("link", { name: /Tải trình điều khiển/i }),
-    ).toHaveAttribute("href", "https://davs.edu.vn/drivers/postgresql");
+    expect(screen.getByRole("link", { name: /Tải trình điều khiển/i })).toHaveAttribute(
+      "href",
+      "https://davs.edu.vn/drivers/postgresql",
+    );
 
     vi.mocked(datasourceService.testConnection).mockResolvedValueOnce({
       success: true,
@@ -153,9 +152,7 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Kiểm tra kết nối/i }));
     await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: /Kết nối thành công/i }),
-      ).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: /Kết nối thành công/i })).toBeInTheDocument(),
     );
 
     fireEvent.click(screen.getByRole("button", { name: /Tiếp tục/i }));
@@ -188,9 +185,7 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
     const redoBtn = screen.getByRole("button", { name: "Làm lại" });
     expect(redoBtn).toBeEnabled();
 
-    const conditionInput = screen.getByLabelText(
-      "Điều kiện hoặc giá trị thay",
-    );
+    const conditionInput = screen.getByLabelText("Điều kiện hoặc giá trị thay");
     fireEvent.change(conditionInput, {
       target: { value: "INVALID SYNTAX_ERROR" },
     });
@@ -200,9 +195,7 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
   });
 
   it("UC13: warns ERR-DAT-06 on key type mismatch and updates pill color when switching Dimension/Measure", async () => {
-    vi.mocked(datasourceService.getModel).mockRejectedValueOnce(
-      new Error("offline"),
-    );
+    vi.mocked(datasourceService.getModel).mockRejectedValueOnce(new Error("offline"));
 
     render(
       <MemoryRouter>
@@ -272,8 +265,163 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
     const editConnBtn = screen.getByLabelText("Sửa kết nối Doanh số_2026");
     fireEvent.click(editConnBtn);
 
-    expect(
-      await screen.findByText(/Workbook Doanh thu Chiến lược/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/Workbook Doanh thu Chiến lược/i)).toBeInTheDocument();
+  });
+
+  it("UC11: displays file input (not host input) for Excel connector and uploads .xlsx file", async () => {
+    const xlsxBlob = buildValidXlsxBlob(
+      "DoanhThu",
+      ["Ma_DH", "Khu_Vuc", "Doanh_So"],
+      [
+        ["DH-01", "Miền Bắc", 150],
+        ["DH-02", "Miền Nam", 230],
+      ],
+    );
+    const xlsxFile = new File([xlsxBlob], "doanh_thu_2026.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+
+    vi.mocked(datasourceService.uploadFile).mockResolvedValueOnce({
+      id: "ds-xlsx-1",
+      projectId: "proj-1",
+      name: "doanh_thu_2026",
+      description: null,
+      connectorType: "EXCEL",
+      mode: "EXTRACT",
+      suggestedMode: "EXTRACT",
+      status: "ACTIVE",
+      ownerId: "u1",
+      fileName: "doanh_thu_2026.xlsx",
+      rowCount: 2,
+      certified: false,
+      qualityWarning: null,
+      sensitivity: null,
+      dependentWorkbooksCount: 0,
+      connection: null,
+      schedule: null,
+      lastRefreshedAt: null,
+      createdAt: "2026-12-05T07:00:00Z",
+      updatedAt: "2026-12-05T07:00:00Z",
+    });
+
+    const { container } = render(
+      <MemoryRouter>
+        <ConnectDataPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Excel" }));
+    fireEvent.click(screen.getByRole("button", { name: /Tiếp tục/i }));
+
+    expect(screen.queryByLabelText("Máy chủ / Đường dẫn")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Chọn tệp/i })).toBeInTheDocument();
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).not.toBeNull();
+    expect(fileInput.accept).toBe(".xlsx,.xls,.csv,.txt");
+
+    const nextBtn = screen.getByRole("button", { name: /Tiếp tục/i });
+    expect(nextBtn).toBeDisabled();
+
+    fireEvent.change(fileInput, { target: { files: [xlsxFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByText("doanh_thu_2026.xlsx")).toBeInTheDocument();
+      expect(screen.getByText(/Tệp hợp lệ/)).toBeInTheDocument();
+      expect(nextBtn).toBeEnabled();
+    });
+
+    fireEvent.click(nextBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("Ma_DH")).toBeInTheDocument();
+      expect(screen.getByText("DH-01")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Kết nối" }));
+
+    await waitFor(() => {
+      expect(datasourceService.uploadFile).toHaveBeenCalledWith(
+        xlsxFile,
+        expect.objectContaining({
+          name: "doanh_thu_2026",
+          connectorType: "EXCEL",
+          mode: "EXTRACT",
+        }),
+      );
+      expect(mockNavigate).toHaveBeenCalledWith("/datasources/ds-xlsx-1/model");
+    });
+  });
+
+  it("VAL-DAT-08: validates extensions and 500MB limit under CSV connector and accepts .txt files", async () => {
+    const { container } = render(
+      <MemoryRouter>
+        <ConnectDataPage />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: /Tiếp tục/i }));
+
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(fileInput).not.toBeNull();
+
+    const badFile = new File(["{}"], "config.json", { type: "application/json" });
+    fireEvent.change(fileInput, { target: { files: [badFile] } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERR-DAT-04");
+    expect(screen.getByRole("button", { name: /Tiếp tục/i })).toBeDisabled();
+
+    const oversizedFile = new File(["a,b\n1,2\n"], "too_big.csv", { type: "text/csv" });
+    Object.defineProperty(oversizedFile, "size", { value: 500 * 1024 * 1024 + 1 });
+    fireEvent.change(fileInput, { target: { files: [oversizedFile] } });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("500 MB");
+    expect(screen.getByRole("button", { name: /Tiếp tục/i })).toBeDisabled();
+
+    const txtFile = new File(["Ma\tGiaTri\nA1\t100\n"], "dulieu.txt", { type: "text/plain" });
+    vi.mocked(datasourceService.uploadFile).mockResolvedValueOnce({
+      id: "ds-txt-1",
+      projectId: "proj-1",
+      name: "dulieu",
+      description: null,
+      connectorType: "CSV",
+      mode: "EXTRACT",
+      suggestedMode: "EXTRACT",
+      status: "ACTIVE",
+      ownerId: "u1",
+      fileName: "dulieu.txt",
+      rowCount: 1,
+      certified: false,
+      qualityWarning: null,
+      sensitivity: null,
+      dependentWorkbooksCount: 0,
+      connection: null,
+      schedule: null,
+      lastRefreshedAt: null,
+      createdAt: "2026-12-05T07:00:00Z",
+      updatedAt: "2026-12-05T07:00:00Z",
+    });
+
+    fireEvent.change(fileInput, { target: { files: [txtFile] } });
+
+    await waitFor(() => {
+      expect(screen.getByText("dulieu.txt")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Tiếp tục/i })).toBeEnabled();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Tiếp tục/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Kết nối" }));
+
+    await waitFor(() => {
+      expect(datasourceService.uploadFile).toHaveBeenCalledWith(
+        txtFile,
+        expect.objectContaining({
+          name: "dulieu",
+          connectorType: "CSV",
+        }),
+      );
+      expect(mockNavigate).toHaveBeenCalledWith("/datasources/ds-txt-1/model");
+    });
   });
 });
