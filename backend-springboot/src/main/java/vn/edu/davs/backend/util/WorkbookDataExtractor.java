@@ -193,7 +193,11 @@ public final class WorkbookDataExtractor {
                 return new TabularData(columns, rows, 0);
             }
             headerLine = headerLine.replace("\uFEFF", "");
-            List<String> headers = splitCsvLine(headerLine, delimiter);
+            char effectiveDelimiter = delimiter;
+            if (delimiter == ',' && !headerLine.contains(",") && headerLine.contains(";")) {
+                effectiveDelimiter = ';';
+            }
+            List<String> headers = splitCsvLine(headerLine, effectiveDelimiter);
             for (int i = 0; i < headers.size(); i++) {
                 String h = headers.get(i).trim();
                 columns.add(h.isEmpty() ? "Col_" + (i + 1) : h);
@@ -205,7 +209,7 @@ public final class WorkbookDataExtractor {
                 }
                 totalRows++;
                 if (rows.size() < MAX_PARSED_ROWS) {
-                    List<String> vals = splitCsvLine(line, delimiter);
+                    List<String> vals = splitCsvLine(line, effectiveDelimiter);
                     Map<String, Object> row = new LinkedHashMap<>();
                     for (int i = 0; i < columns.size(); i++) {
                         row.put(columns.get(i), i < vals.size() ? vals.get(i).trim() : "");
