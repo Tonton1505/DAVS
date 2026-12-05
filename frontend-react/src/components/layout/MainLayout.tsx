@@ -2,11 +2,13 @@ import { Outlet } from "react-router";
 import Header from "./Header";
 import Sidebar from "./Sidebar";
 import ToastViewport from "../ui/Toast";
+import LocaleSyncProvider from "../../i18n/LocaleSyncProvider";
 import { useUIStore } from "../../stores/ui.store";
 export default function MainLayout() {
   const collapsed = useUIStore((s) => s.sidebarCollapsed);
   return (
     <div className="min-h-screen overflow-x-hidden bg-background">
+      <LocaleSyncProvider />
       <Header />
       <Sidebar />
       <main
