@@ -1,11 +1,13 @@
 package vn.edu.davs.backend.rest.impl;
 
 import jakarta.validation.Valid;
+import java.nio.charset.StandardCharsets;
 import vn.edu.davs.backend.dto.ExportLimitsDto;
 import vn.edu.davs.backend.dto.ExportRequest;
 import vn.edu.davs.backend.model.DavsUser;
 import vn.edu.davs.backend.service.ExportService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -33,9 +35,26 @@ public class ExportRestImpl implements ExportRest {
             @AuthenticationPrincipal DavsUser actor
     ) {
         ExportService.ExportResult res = exportService.export(request, actor);
+        boolean ascii = isAscii(res.filename());
+        ContentDisposition disposition = ascii
+                ? ContentDisposition.attachment().filename(res.filename()).build()
+                : ContentDisposition.attachment().filename(res.filename(), StandardCharsets.UTF_8).build();
         return ResponseEntity.ok()
                 .contentType(res.mediaType())
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + res.filename() + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .body(res.data());
+    }
+
+    private boolean isAscii(String value) {
+        if (value == null) {
+            return true;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch < 0x20 || ch > 0x7E) {
+                return false;
+            }
+        }
+        return true;
     }
 }

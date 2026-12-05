@@ -326,15 +326,18 @@ public class DatasourceDaoImpl implements IDatasourceDao {
             String incrementalColumn,
             String alertEmails,
             boolean enabled,
+            Instant nextRunAt,
             UUID updatedBy
     ) {
+        Timestamp nextRunTs = nextRunAt != null ? Timestamp.from(nextRunAt) : null;
         jdbcTemplate.update(
                 """
                 INSERT INTO refresh_schedules (
                     datasource_id, frequency, run_time, timezone, refresh_type,
-                    incremental_column, alert_emails, enabled, paused, consecutive_failures, updated_at, updated_by
+                    incremental_column, alert_emails, enabled, paused, consecutive_failures,
+                    next_run_at, updated_at, updated_by
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE, 0, now(), ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, FALSE, 0, ?, now(), ?)
                 ON CONFLICT (datasource_id) DO UPDATE SET
                     frequency = EXCLUDED.frequency,
                     run_time = EXCLUDED.run_time,
@@ -345,6 +348,7 @@ public class DatasourceDaoImpl implements IDatasourceDao {
                     enabled = EXCLUDED.enabled,
                     paused = CASE WHEN EXCLUDED.enabled THEN FALSE ELSE refresh_schedules.paused END,
                     consecutive_failures = CASE WHEN EXCLUDED.enabled THEN 0 ELSE refresh_schedules.consecutive_failures END,
+                    next_run_at = EXCLUDED.next_run_at,
                     updated_at = now(),
                     updated_by = EXCLUDED.updated_by
                 """,
@@ -356,6 +360,7 @@ public class DatasourceDaoImpl implements IDatasourceDao {
                 incrementalColumn,
                 alertEmails,
                 enabled,
+                nextRunTs,
                 updatedBy
         );
     }

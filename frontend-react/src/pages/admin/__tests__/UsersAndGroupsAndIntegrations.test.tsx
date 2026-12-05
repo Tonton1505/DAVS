@@ -109,21 +109,14 @@ describe("Admin Management (UC03, UC04, UC25)", () => {
 
     await waitFor(() => expect(userService.searchUsers).toHaveBeenCalled());
 
-    const roleSelect = await screen.findByLabelText(
-      "Vai trò của viewer@davs.local",
-    );
-    const creatorOption = roleSelect.querySelector(
-      'option[value="CREATOR"]',
-    ) as HTMLOptionElement;
+    const roleSelect = await screen.findByLabelText("Vai trò của viewer@davs.local");
+    const creatorOption = roleSelect.querySelector('option[value="CREATOR"]') as HTMLOptionElement;
     expect(creatorOption.disabled).toBe(true);
 
     fireEvent.change(roleSelect, { target: { value: "EXPLORER" } });
 
     await waitFor(() => {
-      expect(userService.changeRole).toHaveBeenCalledWith(
-        "u-viewer",
-        "EXPLORER",
-      );
+      expect(userService.changeRole).toHaveBeenCalledWith("u-viewer", "EXPLORER");
     });
   });
 
@@ -175,6 +168,118 @@ describe("Admin Management (UC03, UC04, UC25)", () => {
     expect(createBtn).toBeEnabled();
   });
 
+  it("UC04 (NFR-UI-05 & NFR-UI-07): displays Vietnamese role labels and hides internal doc codes in /admin/groups", async () => {
+    vi.mocked(groupService.list).mockResolvedValue([
+      {
+        id: "g-all",
+        name: "All Users",
+        description: "Nhóm mặc định hệ thống",
+        minRole: null,
+        isSystem: true,
+        memberCount: 2,
+        createdAt: "2026-10-01T08:00:00Z",
+        updatedAt: "2026-10-01T08:00:00Z",
+      },
+      {
+        id: "g-sales",
+        name: "Phòng Kinh doanh",
+        description: "Nhóm bán hàng",
+        minRole: "CREATOR",
+        isSystem: false,
+        memberCount: 5,
+        createdAt: "2026-10-01T08:00:00Z",
+        updatedAt: "2026-10-01T08:00:00Z",
+      },
+    ]);
+    vi.mocked(userService.searchUsers).mockResolvedValueOnce({
+      content: [
+        {
+          id: "u-admin",
+          email: "admin@davs.local",
+          fullName: "Nguyễn Văn An",
+          siteRole: "SITE_ADMIN",
+          authMethod: "LOCAL",
+          status: "ACTIVE",
+          groups: [],
+          lastLoginAt: null,
+          ownedResourcesCount: 0,
+          createdAt: "2026-10-01T08:00:00Z",
+        },
+        {
+          id: "u-creator",
+          email: "creator@davs.local",
+          fullName: "Trần Bình",
+          siteRole: "CREATOR",
+          authMethod: "LOCAL",
+          status: "ACTIVE",
+          groups: [],
+          lastLoginAt: null,
+          ownedResourcesCount: 0,
+          createdAt: "2026-10-01T08:00:00Z",
+        },
+        {
+          id: "u-viewer",
+          email: "viewer@davs.local",
+          fullName: "Phạm Thị Dung",
+          siteRole: "VIEWER",
+          authMethod: "LOCAL",
+          status: "ACTIVE",
+          groups: [],
+          lastLoginAt: null,
+          ownedResourcesCount: 0,
+          createdAt: "2026-10-01T08:00:00Z",
+        },
+      ],
+      page: 0,
+      size: 20,
+      totalElements: 3,
+    });
+
+    render(
+      <MemoryRouter>
+        <GroupsPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(groupService.list).toHaveBeenCalled());
+    expect(await screen.findByText("Không áp dụng")).toBeInTheDocument();
+    expect(screen.getByText("Người sáng tạo")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Thêm nhóm/i }));
+
+    expect(
+      await screen.findByText("Nguyễn Văn An (admin@davs.local) · Quản trị viên"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Trần Bình (creator@davs.local) · Người sáng tạo")).toBeInTheDocument();
+    expect(screen.getByText("Phạm Thị Dung (viewer@davs.local) · Người xem")).toBeInTheDocument();
+
+    expect(screen.queryByText(/·\s*(VIEWER|EXPLORER|CREATOR|SITE_ADMIN)/)).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Thành viên có vai trò thấp hơn Người xem sẽ được tự động nâng lên Người xem.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/BUS-GRP-01|BUS-GRP-02|VAL-GRP-01/)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Vai trò tối thiểu"), {
+      target: { value: "EXPLORER" },
+    });
+    expect(
+      screen.getByText(
+        "Thành viên có vai trò thấp hơn Người khám phá sẽ được tự động nâng lên Người khám phá.",
+      ),
+    ).toBeInTheDocument();
+
+    const addButtons = screen.getAllByRole("button", { name: "Thêm" });
+    fireEvent.click(addButtons[2]);
+    expect(screen.getByText("Phạm Thị Dung (Người xem) ×")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "1 người sẽ được nâng vai trò lên Người khám phá khi áp dụng mức tối thiểu này.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("UC25: connects integration via OAuth modal and displays ERR-INT-01 on denial", async () => {
     vi.mocked(integrationService.list).mockResolvedValue([
       {
@@ -198,10 +303,9 @@ describe("Admin Management (UC03, UC04, UC25)", () => {
       scopes: "chat:write,channels:read",
     });
     vi.mocked(integrationService.handleCallback).mockRejectedValueOnce(
-      Object.assign(
-        new Error("Không thể hoàn tất xác thực với nền tảng bên ngoài."),
-        { code: "ERR-INT-01" },
-      ),
+      Object.assign(new Error("Không thể hoàn tất xác thực với nền tảng bên ngoài."), {
+        code: "ERR-INT-01",
+      }),
     );
 
     render(

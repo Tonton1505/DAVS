@@ -239,4 +239,34 @@ describe("LoginPage (UC01)", () => {
     });
     expect(useAuthStore.getState().accessToken).toBe("final-jwt-after-mfa");
   });
+
+  it("renders 'Quên mật khẩu?' link on login form and handles forgot password modal", async () => {
+    render(
+      <MemoryRouter>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+
+    const forgotLink = screen.getByRole("link", { name: "Quên mật khẩu?" });
+    expect(forgotLink).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/^Email/i), {
+      target: { value: "invalid-email" },
+    });
+    fireEvent.click(forgotLink);
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Email khôi phục/i)).toHaveValue("invalid-email");
+
+    fireEvent.click(screen.getByRole("button", { name: "Gửi yêu cầu" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Email không đúng định dạng/i);
+
+    fireEvent.change(screen.getByLabelText(/Email khôi phục/i), {
+      target: { value: "an.nguyen@congty.vn" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Gửi yêu cầu" }));
+
+    expect(await screen.findByText(/Yêu cầu đặt lại mật khẩu cho/i)).toBeInTheDocument();
+    expect(screen.getByText("an.nguyen@congty.vn")).toBeInTheDocument();
+  });
 });

@@ -27,18 +27,28 @@ import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.StringReader;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -61,6 +71,11 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     );
 
     private static final Logger LOG = LoggerFactory.getLogger(DatasourceAndModelService.class);
+
+    private static final int CONNECTION_TIMEOUT_MS = 5_000;
+
+    @Value("${davs.datasource.real-connection-check:true}")
+    private boolean realConnectionCheck = true;
 
 
     private final IDatasourceDao repository;
@@ -129,6 +144,11 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
                 || host.contains("timeout")
                 || host.contains("fail")) {
             throw new DavsException(ErrorCode.ERR_DAT_01);
+        }
+
+        if (realConnectionCheck && Set.of("POSTGRESQL", "MYSQL", "SQLSERVER").contains(type)) {
+            verifyLiveDatabaseConnection(type, request.host().trim(), request.port(),
+                    request.databaseName(), request.username(), request.password());
         }
 
         long estimatedRows = host.contains("big") || host.contains("large") ? 1_500_000L : 120_000L;
@@ -501,6 +521,8 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
                 : "FULL";
         boolean enabled = request.enabled() == null || request.enabled();
 
+        Instant nextRunAt = computeNextRunAt(freq, runTime, timezone, enabled);
+
         repository.upsertRefreshSchedule(
                 datasourceId,
                 freq,
@@ -510,6 +532,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
                 request.incrementalColumn(),
                 request.alertEmails(),
                 enabled,
+                nextRunAt,
                 actor.getId()
         );
 
@@ -1073,5 +1096,93 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
                 columns,
                 rows
         );
+    }
+
+    private void verifyLiveDatabaseConnection(
+            String type,
+            String host,
+            Integer requestedPort,
+            String databaseName,
+            String username,
+            String password
+    ) {
+        int port = requestedPort != null && requestedPort > 0 && requestedPort <= 65535
+                ? requestedPort
+                : switch (type) {
+                    case "MYSQL" -> 3306;
+                    case "SQLSERVER" -> 1433;
+                    default -> 5432;
+                };
+
+        if (username == null || username.isBlank() || password == null || password.isBlank()) {
+            throw new DavsException(ErrorCode.ERR_DAT_03);
+        }
+
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, port), CONNECTION_TIMEOUT_MS);
+        } catch (IOException ex) {
+            LOG.warn("TCP connectivity check failed for {}:{}: {}", host, port, ex.getMessage());
+            throw new DavsException(ErrorCode.ERR_DAT_01);
+        }
+
+        if ("POSTGRESQL".equals(type)) {
+            String db = databaseName != null && !databaseName.isBlank() ? databaseName.trim() : "postgres";
+            String jdbcUrl = "jdbc:postgresql://" + host + ":" + port + "/" + db;
+            Properties props = new Properties();
+            props.setProperty("user", username.trim());
+            props.setProperty("password", password);
+            props.setProperty("connectTimeout", "5");
+            props.setProperty("socketTimeout", "5");
+            try (Connection ignored = DriverManager.getConnection(jdbcUrl, props)) {
+                // Live PostgreSQL connection and credentials verified
+            } catch (SQLException ex) {
+                String sqlState = ex.getSQLState() != null ? ex.getSQLState() : "";
+                if (sqlState.startsWith("28")) {
+                    throw new DavsException(ErrorCode.ERR_DAT_03);
+                }
+                LOG.warn("PostgreSQL JDBC check failed for {}: {}", jdbcUrl, ex.getMessage());
+                throw new DavsException(ErrorCode.ERR_DAT_01);
+            }
+        }
+    }
+
+    private Instant computeNextRunAt(String frequency, String runTime, String timezone, boolean enabled) {
+        if (!enabled) {
+            return null;
+        }
+        ZoneId zone;
+        try {
+            zone = ZoneId.of(timezone);
+        } catch (Exception ex) {
+            zone = ZoneId.of("Asia/Ho_Chi_Minh");
+        }
+        LocalTime targetTime;
+        try {
+            String[] parts = runTime.split(":");
+            int hour = Integer.parseInt(parts[0].trim());
+            int minute = parts.length > 1 ? Integer.parseInt(parts[1].trim()) : 0;
+            targetTime = LocalTime.of(Math.max(0, Math.min(23, hour)), Math.max(0, Math.min(59, minute)));
+        } catch (Exception ex) {
+            targetTime = LocalTime.of(2, 0);
+        }
+
+        ZonedDateTime now = ZonedDateTime.now(zone);
+        if ("HOURLY".equals(frequency)) {
+            ZonedDateTime candidate = now.withMinute(targetTime.getMinute()).withSecond(0).withNano(0);
+            if (!candidate.isAfter(now)) {
+                candidate = candidate.plusHours(1);
+            }
+            return candidate.toInstant();
+        }
+
+        ZonedDateTime candidate = now.with(targetTime).withSecond(0).withNano(0);
+        if (!candidate.isAfter(now)) {
+            candidate = switch (frequency) {
+                case "WEEKLY" -> candidate.plusWeeks(1);
+                case "MONTHLY" -> candidate.plusMonths(1);
+                default -> candidate.plusDays(1);
+            };
+        }
+        return candidate.toInstant();
     }
 }

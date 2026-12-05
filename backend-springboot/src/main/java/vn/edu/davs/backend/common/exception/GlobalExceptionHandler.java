@@ -18,11 +18,14 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.BindingResult;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
  * Centralized exception translator converting domain, validation, security, and unexpected
@@ -180,6 +183,36 @@ public class GlobalExceptionHandler {
         String message = ex.getReason() != null ? ex.getReason() : ex.getMessage();
         ApiErrorResponse body = new ApiErrorResponse(code, message, List.of(), traceId);
         return ResponseEntity.status(ex.getStatusCode()).body(body);
+    }
+
+    @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})
+    public ResponseEntity<ApiErrorResponse> handleNotFound(
+            Exception ex,
+            HttpServletRequest request
+    ) {
+        String traceId = resolveTraceId(request);
+        ApiErrorResponse body = new ApiErrorResponse(
+                "ERR-HTTP-404",
+                "Không tìm thấy tài nguyên yêu cầu.",
+                List.of(),
+                traceId
+        );
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(body);
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiErrorResponse> handleMethodNotSupported(
+            HttpRequestMethodNotSupportedException ex,
+            HttpServletRequest request
+    ) {
+        String traceId = resolveTraceId(request);
+        ApiErrorResponse body = new ApiErrorResponse(
+                "ERR-HTTP-405",
+                "Phương thức HTTP không được hỗ trợ.",
+                List.of(),
+                traceId
+        );
+        return ResponseEntity.status(HttpStatus.METHOD_NOT_ALLOWED).body(body);
     }
 
     @ExceptionHandler(Exception.class)

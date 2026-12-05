@@ -1,5 +1,6 @@
 package vn.edu.davs.backend.service.impl;
 
+import vn.edu.davs.backend.dao.ILabelDao;
 import vn.edu.davs.backend.dao.IProjectDao;
 import vn.edu.davs.backend.dao.IWorkbookDao;
 import vn.edu.davs.backend.dto.AddCollectionItemRequest;
@@ -65,13 +66,26 @@ public class ProjectServiceImpl implements ProjectService {
 
     private final IWorkbookDao workbookRepository;
 
+    private final ILabelDao labelRepository;
+
 
     public ProjectServiceImpl(
             IProjectDao projectRepository,
             SettingsService settingsService,
             AuditService auditService
     ) {
-        this(projectRepository, settingsService, auditService, null, null);
+        this(projectRepository, settingsService, auditService, null, null, null);
+    }
+
+
+    public ProjectServiceImpl(
+            IProjectDao projectRepository,
+            SettingsService settingsService,
+            AuditService auditService,
+            PermissionService permissionService,
+            IWorkbookDao workbookRepository
+    ) {
+        this(projectRepository, settingsService, auditService, permissionService, workbookRepository, null);
     }
 
 
@@ -81,13 +95,15 @@ public class ProjectServiceImpl implements ProjectService {
             SettingsService settingsService,
             AuditService auditService,
             PermissionService permissionService,
-            IWorkbookDao workbookRepository
+            IWorkbookDao workbookRepository,
+            ILabelDao labelRepository
     ) {
         this.projectRepository = projectRepository;
         this.settingsService = settingsService;
         this.auditService = auditService;
         this.permissionService = permissionService;
         this.workbookRepository = workbookRepository;
+        this.labelRepository = labelRepository;
     }
 
 
@@ -179,7 +195,8 @@ public class ProjectServiceImpl implements ProjectService {
                     1,
                     childCount,
                     actions,
-                    proj.updatedAt()
+                    proj.updatedAt(),
+                    labelRepository != null ? labelRepository.listLabelsForTarget("PROJECT", proj.id()) : List.of()
             ));
         }
 
@@ -211,7 +228,8 @@ public class ProjectServiceImpl implements ProjectService {
                         wb.currentVersion(),
                         0,
                         wbActions,
-                        wb.updatedAt()
+                        wb.updatedAt(),
+                        labelRepository != null ? labelRepository.listLabelsForTarget("WORKBOOK", wb.id()) : List.of()
                 ));
             }
         }
@@ -250,8 +268,9 @@ public class ProjectServiceImpl implements ProjectService {
             }
             targetDepth = parentDepth + 1;
             if (targetDepth > maxDepth) {
-                throw new DavsException(
+                throw DavsException.withMessage(
                         ErrorCode.ERR_PRJ_02,
+                        "Vượt quá độ sâu phân cấp tối đa " + maxDepth + " cấp.",
                         List.of(new FieldErrorItem("parentId", "Vượt quá độ sâu phân cấp tối đa " + maxDepth + " cấp"))
                 );
             }
@@ -264,7 +283,11 @@ public class ProjectServiceImpl implements ProjectService {
         PermissionMode requestedMode = request.permissionMode() != null
                 ? request.permissionMode()
                 : PermissionMode.CUSTOM;
-        String dbPermissionMode = requestedMode == PermissionMode.LOCKED ? "LOCKED" : "CUSTOMIZABLE";
+        String dbPermissionMode = switch (requestedMode) {
+            case LOCKED -> "LOCKED";
+            case INHERIT -> "INHERIT";
+            case CUSTOM -> "CUSTOMIZABLE";
+        };
 
         UUID projectId = projectRepository.insertProject(
                 trimmedName,
@@ -666,6 +689,10 @@ public class ProjectServiceImpl implements ProjectService {
         if (isOwnerOrAdmin || (permissionService != null
                 && permissionService.can(actor, Capability.DOWNLOAD, ResourceRef.workbook(wb.id())))) {
             actions.add("DOWNLOAD");
+        }
+        if (isOwnerOrAdmin || (permissionService != null
+                && permissionService.can(actor, Capability.CHANGE_PERMISSIONS, ResourceRef.workbook(wb.id())))) {
+            actions.add("CHANGE_PERMISSIONS");
         }
         if (isOwnerOrAdmin || (permissionService != null
                 && permissionService.can(actor, Capability.DELETE, ResourceRef.workbook(wb.id())))) {

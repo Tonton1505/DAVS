@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, AlertTriangle, Plus, ShieldCheck, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, ArrowLeft, Plus, ShieldCheck, X } from "lucide-react";
 import { Button, Card, Select } from "../ui";
 import { extractApiError } from "../../lib/axios/client";
 import { useUIStore } from "../../stores/ui.store";
 import {
+  RESOURCE_TYPE_OPTIONS,
+  formatPermissionMode,
+  formatResourceType,
   permissionService,
   type Capability,
   type PermissionRuleDto,
@@ -135,6 +138,8 @@ export function PermissionsPanelBody({
         effects,
       },
     ]);
+    setSaveError(null);
+    setWarnings([]);
     setSelectedSubjectKey("");
     setSelectedTemplateId("");
     setShowAddForm(false);
@@ -146,6 +151,8 @@ export function PermissionsPanelBody({
     capability: Capability,
     effect: UiEffect,
   ) => {
+    setSaveError(null);
+    setWarnings([]);
     setDrafts((prev) =>
       prev.map((d) =>
         d.subjectType === subjectType && d.subjectId === subjectId
@@ -156,6 +163,8 @@ export function PermissionsPanelBody({
   };
 
   const handleRemoveRow = (subjectType: string, subjectId: string) => {
+    setSaveError(null);
+    setWarnings([]);
     setDrafts((prev) =>
       prev.filter((d) => !(d.subjectType === subjectType && d.subjectId === subjectId)),
     );
@@ -219,9 +228,19 @@ export function PermissionsPanelBody({
 
   if (loadError) {
     return (
-      <div role="alert" className="flex items-center gap-2 p-6 text-sm text-primary">
-        <AlertCircle className="size-4 shrink-0" />
-        <span>{loadError}</span>
+      <div className="space-y-4 p-6">
+        <div role="alert" className="flex items-center gap-2 text-sm text-primary">
+          <AlertCircle className="size-4 shrink-0" />
+          <span>{loadError}</span>
+        </div>
+        {onClose && (
+          <div>
+            <Button type="button" onClick={onClose}>
+              <ArrowLeft className="size-4" />
+              Quay lại Dự án
+            </Button>
+          </div>
+        )}
       </div>
     );
   }
@@ -231,10 +250,10 @@ export function PermissionsPanelBody({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
         <div>
           <div className="text-base font-semibold text-ink">
-            Thiết lập quyền: {permState?.resourceName}
+            Thiết lập quyền ({formatResourceType(resourceType)}): {permState?.resourceName}
           </div>
           <div className="text-xs text-muted-foreground">
-            Chế độ: {permState?.permissionMode}
+            Chế độ: {formatPermissionMode(permState?.permissionMode)}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -246,7 +265,10 @@ export function PermissionsPanelBody({
           </Button>
           <Button
             variant={tab === "effective" ? "primary" : "secondary"}
-            onClick={() => setTab("effective")}
+            onClick={() => {
+              setWarnings([]);
+              setTab("effective");
+            }}
           >
             <ShieldCheck className="size-4" />
             Quyền hiệu lực
@@ -315,6 +337,26 @@ export function PermissionsPanelBody({
           {showAddForm && !readOnly && (
             <Card className="space-y-3 bg-muted/30">
               <div className="text-sm font-medium text-ink">Thêm quy tắc quyền mới</div>
+              <div>
+                <label
+                  htmlFor="permission-scope-select"
+                  className="mb-1.5 block text-xs font-medium text-foreground"
+                >
+                  Phạm vi áp dụng *
+                </label>
+                <Select
+                  id="permission-scope-select"
+                  className="w-full"
+                  value={resourceType}
+                  disabled
+                >
+                  {RESOURCE_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
               <div>
                 <label
                   htmlFor="permission-subject-select"

@@ -6,6 +6,7 @@ import vn.edu.davs.backend.security.DavsAuthenticationEntryPoint;
 import vn.edu.davs.backend.security.JwtAuthenticationFilter;
 import vn.edu.davs.backend.security.LastActivityFilter;
 import vn.edu.davs.backend.config.SecurityProperties.CorsProperties;
+import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -85,6 +86,7 @@ public class SecurityConfig {
         configuration.setAllowedOrigins(corsProps.getAllowedOrigins());
         configuration.setAllowedMethods(corsProps.getAllowedMethods());
         configuration.setAllowedHeaders(corsProps.getAllowedHeaders());
+        configuration.setExposedHeaders(List.of("Content-Disposition", "X-Trace-Id"));
         configuration.setAllowCredentials(corsProps.isAllowCredentials());
         configuration.setMaxAge(corsProps.getMaxAgeSeconds());
 

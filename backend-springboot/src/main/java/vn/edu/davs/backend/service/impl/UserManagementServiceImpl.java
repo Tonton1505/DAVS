@@ -108,6 +108,7 @@ public class UserManagementServiceImpl implements UserManagementService {
         }
 
         repository.updateUserRole(userId, newRole);
+        repository.revokeAllRefreshTokens(userId);
         UserManagementDto updated = getUser(userId);
 
         auditService.log(AuditEvent.of("USER_ROLE_CHANGE", actor.getId(), actor.getEmail(), "USER", userId.toString())

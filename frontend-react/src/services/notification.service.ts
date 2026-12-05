@@ -1,6 +1,6 @@
-import client from "../lib/axios/client";
-import { API } from "../common/constants/api-endpoints";
 import type { Notification } from "../common/constants/types";
+
+// Backend sends email notifications via NotificationService and does not expose an in-app feed API.
 export const notificationService = {
-  list: async () => (await client.get<Notification[]>(API.notifications)).data,
+  list: async (): Promise<Notification[]> => [],
 };

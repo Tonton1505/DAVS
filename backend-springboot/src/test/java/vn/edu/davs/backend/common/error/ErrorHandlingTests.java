@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
@@ -28,6 +29,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -129,6 +131,21 @@ class ErrorHandlingTests {
         assertThat(rawBody).doesNotContain("secret-db-connection-string");
     }
 
+    @Test
+    void T004_missingResourceAndUnsupportedMethodMapTo404And405InsteadOf500() throws Exception {
+        mockMvc.perform(get("/test/errors/not-found")
+                        .header("X-Trace-Id", "req-404"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ERR-HTTP-404"))
+                .andExpect(jsonPath("$.traceId").value("req-404"));
+
+        mockMvc.perform(post("/test/errors/unexpected")
+                        .header("X-Trace-Id", "req-405"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.code").value("ERR-HTTP-405"))
+                .andExpect(jsonPath("$.traceId").value("req-405"));
+    }
+
     @ValidationErrorCode(ErrorCode.ERR_PRJ_02)
     record DummyProjectRequest(
             @NotBlank(message = "Tên dự án không được để trống")
@@ -166,6 +183,11 @@ class ErrorHandlingTests {
         @GetMapping("/test/errors/unexpected")
         void throwUnexpected() {
             throw new IllegalStateException("Internal failure with secret-db-connection-string");
+        }
+
+        @GetMapping("/test/errors/not-found")
+        void throwNotFound() throws NoResourceFoundException {
+            throw new NoResourceFoundException(HttpMethod.GET, "/api/notifications");
         }
     }
 }

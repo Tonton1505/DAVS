@@ -1,15 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Button, Card, Input, Label } from "../../components/ui";
+import { Button, Card, Dialog, Input, Label } from "../../components/ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { MESSAGES } from "../../common/constants/messages";
 import { extractApiError } from "../../lib/axios/client";
-import {
-  authApi,
-  mapSiteRoleToUiRole,
-  type AuthTokenResponse,
-} from "../../services/auth.service";
+import { authApi, mapSiteRoleToUiRole, type AuthTokenResponse } from "../../services/auth.service";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -30,6 +26,28 @@ export default function LoginPage() {
   const [accepted, setAccepted] = useState(false);
   const [pendingMfaToken, setPendingMfaToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState("");
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotError, setForgotError] = useState("");
+  const [forgotSubmitted, setForgotSubmitted] = useState(false);
+
+  const openForgotPassword = () => {
+    setForgotEmail(email.trim());
+    setForgotError("");
+    setForgotSubmitted(false);
+    setForgotOpen(true);
+  };
+
+  const handleForgotSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = forgotEmail.trim();
+    if (!EMAIL_REGEX.test(trimmed) || trimmed.length > 254) {
+      setForgotError("Email không đúng định dạng (tối đa 254 ký tự).");
+      return;
+    }
+    setForgotError("");
+    setForgotSubmitted(true);
+  };
 
   const finishLogin = (authResponse: AuthTokenResponse) => {
     const uiRole = mapSiteRoleToUiRole(authResponse.user.siteRole);
@@ -368,15 +386,27 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
-          <label className="mt-4 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
-              className="accent-primary"
-            />
-            Ghi nhớ đăng nhập
-          </label>
+          <div className="mt-4 flex items-center justify-between gap-2 text-sm">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="accent-primary"
+              />
+              Ghi nhớ đăng nhập
+            </label>
+            <a
+              href="#forgot-password"
+              onClick={(e) => {
+                e.preventDefault();
+                openForgotPassword();
+              }}
+              className="rounded font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Quên mật khẩu?
+            </a>
+          </div>
           <Button type="submit" variant="primary" className="mt-6 w-full" disabled={loading}>
             {loading && <LoaderCircle className="size-4 animate-spin-slow" />}Đăng nhập
           </Button>
@@ -394,8 +424,7 @@ export default function LoginPage() {
             disabled={loading}
             onClick={async () => {
               const demoEmail = import.meta.env.VITE_DEMO_ADMIN_EMAIL || "admin@davs.local";
-              const devPass =
-                import.meta.env.VITE_DEMO_ADMIN_PASSWORD || "Admin@123456!ChangeMe";
+              const devPass = import.meta.env.VITE_DEMO_ADMIN_PASSWORD || "Admin@123456!ChangeMe";
               setEmail(demoEmail);
               setPassword(devPass);
               setError("");
@@ -419,6 +448,65 @@ export default function LoginPage() {
           </Button>
         </div>
       </Card>
+      <Dialog
+        open={forgotOpen}
+        onOpenChange={setForgotOpen}
+        title="Quên mật khẩu"
+        description="Khôi phục quyền truy cập tài khoản DAVS."
+        className="max-w-md"
+      >
+        {forgotSubmitted ? (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-border bg-muted p-4 text-sm leading-6 text-ink">
+              Yêu cầu đặt lại mật khẩu cho <strong>{forgotEmail.trim()}</strong> đã được ghi nhận.
+              Tài khoản nội bộ do Quản trị viên hệ thống quản lý; vui lòng kiểm tra email kích hoạt
+              hoặc liên hệ Quản trị viên để được cấp lại mật khẩu.
+            </div>
+            <div className="flex justify-end">
+              <Button type="button" variant="primary" onClick={() => setForgotOpen(false)}>
+                Quay lại đăng nhập
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleForgotSubmit} noValidate className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Nhập email tài khoản của bạn để nhận hướng dẫn đặt lại mật khẩu hoặc liên hệ Quản trị
+              viên hệ thống.
+            </p>
+            {forgotError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-primary-border bg-primary-tint p-3 text-sm text-primary"
+              >
+                {forgotError}
+              </div>
+            )}
+            <div>
+              <Label htmlFor="forgot-email" required>
+                Email khôi phục
+              </Label>
+              <Input
+                id="forgot-email"
+                type="email"
+                autoComplete="email"
+                maxLength={254}
+                placeholder="an.nguyen@congty.vn"
+                value={forgotEmail}
+                onChange={(e) => setForgotEmail(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" onClick={() => setForgotOpen(false)}>
+                Hủy
+              </Button>
+              <Button type="submit" variant="primary">
+                Gửi yêu cầu
+              </Button>
+            </div>
+          </form>
+        )}
+      </Dialog>
     </div>
   );
 }

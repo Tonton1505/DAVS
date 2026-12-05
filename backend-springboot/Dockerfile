@@ -12,4 +12,4 @@ RUN addgroup -S davsgroup && adduser -S davsuser -G davsgroup
 COPY --from=builder /build/target/*.jar app.jar
 USER davsuser
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]

@@ -1,5 +1,4 @@
 import client from "../lib/axios/client";
-import { API } from "../common/constants/api-endpoints";
 import type { DashboardItem } from "../common/constants/types";
 import type { LabelDto } from "./label.service";
 
@@ -46,7 +45,27 @@ export interface UploadWorkbookInput {
 }
 
 export const workbookService = {
-  list: async () => (await client.get<DashboardItem[]>(API.dashboards)).data,
+  list: async (): Promise<DashboardItem[]> => {
+    const response = await client.get<{
+      projectName?: string;
+      items?: Array<{
+        id: string;
+        resourceType: string;
+        name: string;
+        ownerName?: string;
+        updatedAt?: string;
+      }>;
+    }>("/v1/content");
+    return (response.data.items ?? [])
+      .filter((item) => item.resourceType === "WORKBOOK")
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        project: response.data.projectName || "Tất cả dự án",
+        owner: item.ownerName || "Hệ thống",
+        updated: item.updatedAt ? new Date(item.updatedAt).toLocaleDateString("vi-VN") : "Hôm nay",
+      }));
+  },
 
   async upload(input: UploadWorkbookInput): Promise<WorkbookDto> {
     const formData = new FormData();
