@@ -208,7 +208,7 @@ public class DashboardServiceImpl implements DashboardService {
     }
 
 
-    @Transactional(readOnly = true)
+    @Transactional
     @Override
     public DashboardViewDto getDashboardView(UUID dashboardId, DavsUser actor) {
         DashboardDto dashboard = dashboardRepository.findById(dashboardId)

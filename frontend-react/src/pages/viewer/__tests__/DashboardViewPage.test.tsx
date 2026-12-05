@@ -35,15 +35,12 @@ vi.mock("../../../services/custom-view.service", () => ({
 
 vi.mock("../../../services/project.service", () => ({
   projectService: {
-    list: vi.fn().mockResolvedValue([
-      { id: "p1", name: "Dự án Marketing", isDefault: false },
-    ]),
+    list: vi.fn().mockResolvedValue([{ id: "p1", name: "Dự án Marketing", isDefault: false }]),
   },
 }));
 
 vi.mock("../../../stores/auth.store", () => ({
-  useAuthStore: (selector: (s: { role: string }) => unknown) =>
-    selector({ role: "creator" }),
+  useAuthStore: (selector: (s: { role: string }) => unknown) => selector({ role: "creator" }),
 }));
 
 describe("DashboardViewPage (UC19 & UC20)", () => {
@@ -87,7 +84,7 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
     render(
       <MemoryRouter>
         <DashboardViewPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {
@@ -101,7 +98,7 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
     render(
       <MemoryRouter>
         <DashboardViewPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {
@@ -123,7 +120,7 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
     render(
       <MemoryRouter>
         <DashboardViewPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {
@@ -142,7 +139,7 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
     render(
       <MemoryRouter>
         <DashboardViewPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {
@@ -160,7 +157,7 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
     render(
       <MemoryRouter>
         <DashboardViewPage />
-      </MemoryRouter>
+      </MemoryRouter>,
     );
 
     await waitFor(() => {
@@ -171,6 +168,72 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText(/Viết bình luận/)).toBeInTheDocument();
+    });
+  });
+
+  it("renders tabular workbook view and shows ExportDialog on Tải xuống click", async () => {
+    vi.mocked(dashboardService.getView).mockResolvedValue({
+      id: "ed7a2861-5e27-48bd-85f5-1ed52608f015",
+      workbookId: "ed7a2861-5e27-48bd-85f5-1ed52608f015",
+      workbookName: "Online Retail",
+      name: "Online Retail",
+      description: "Sales dataset",
+      definition: JSON.stringify({
+        fileName: "Online_Retail.xlsx",
+        previewType: "TABULAR",
+        columns: ["InvoiceNo", "Country"],
+        totalRows: 500,
+        sampleRows: [{ InvoiceNo: "536365", Country: "United Kingdom" }],
+        labelColumn: "Country",
+        metricColumn: "Quantity",
+        primarySeries: [{ name: "United Kingdom", value: 420 }],
+      }),
+      dataAsOf: "2026-12-05T06:00:00Z",
+      canView: true,
+      canInteract: true,
+      canFilter: true,
+      canDownload: true,
+      canComment: true,
+      canWebEdit: true,
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardViewPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText("Online Retail").length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText("536365")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Tải xuống/ }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Xuất báo cáo")).toBeInTheDocument();
+    });
+  });
+
+  it("displays forbidden message instead of fallback view on HTTP 403", async () => {
+    vi.mocked(dashboardService.getView).mockRejectedValue({
+      response: {
+        status: 403,
+        data: { code: "ERR-PRJ-03", message: "Bạn không có quyền thực hiện thao tác này." },
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardViewPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Bạn không có quyền thực hiện thao tác này.",
+      );
+      expect(screen.queryByRole("button", { name: /Tải xuống/ })).not.toBeInTheDocument();
     });
   });
 });

@@ -36,6 +36,7 @@ import CustomViewsModal from "./dialogs/CustomViewsModal";
 import SaveAsWorkbookModal from "./dialogs/SaveAsWorkbookModal";
 import { dashboardService, type DashboardViewDto } from "../../services/dashboard.service";
 import { customViewService, type CustomViewDto } from "../../services/custom-view.service";
+import { extractApiError } from "../../lib/api/error";
 
 const months = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"];
 const base = [82, 96, 105, 118, 126, 138, 148, 156, 172, 188, 205, 240];
@@ -62,6 +63,7 @@ export default function DashboardViewPage() {
   const role = useAuthStore((s) => s.role);
 
   const [dashboardView, setDashboardView] = useState<DashboardViewDto | null>(null);
+  const [viewError, setViewError] = useState<string | null>(null);
   const [customViews, setCustomViews] = useState<CustomViewDto[]>([]);
   const [activeCustomView, setActiveCustomView] = useState<CustomViewDto | null>(null);
 
@@ -151,26 +153,39 @@ export default function DashboardViewPage() {
     dashboardService
       .getView(activeDashboardId)
       .then((view) => {
-        if (!ignore) setDashboardView(view);
-      })
-      .catch(() => {
         if (!ignore) {
-          setDashboardView({
-            id: activeDashboardId,
-            workbookId: "00000000-0000-0000-0000-000000000201",
-            workbookName: "Báo cáo bán hàng Q4",
-            name: "Tổng quan kinh doanh",
-            description: "Báo cáo bán hàng công ty",
-            definition: "{}",
-            dataAsOf: new Date().toISOString(),
-            canView: true,
-            canInteract: true,
-            canFilter: true,
-            canDownload: true,
-            canComment: true,
-            canWebEdit: role === "creator" || role === "admin",
-          });
+          setViewError(null);
+          setDashboardView(view);
         }
+      })
+      .catch((err: unknown) => {
+        if (ignore) return;
+        const status =
+          err && typeof err === "object" && "response" in err
+            ? (err as { response?: { status?: number } }).response?.status
+            : undefined;
+        const apiError = extractApiError(err);
+        if (status === 403 || apiError?.code === "ERR-PRJ-03") {
+          setDashboardView(null);
+          setViewError(apiError?.message || "Bạn không có quyền xem dashboard này.");
+          return;
+        }
+        setViewError(null);
+        setDashboardView({
+          id: activeDashboardId,
+          workbookId: "00000000-0000-0000-0000-000000000201",
+          workbookName: "Báo cáo bán hàng Q4",
+          name: "Tổng quan kinh doanh",
+          description: "Báo cáo bán hàng công ty",
+          definition: "{}",
+          dataAsOf: new Date().toISOString(),
+          canView: true,
+          canInteract: true,
+          canFilter: true,
+          canDownload: true,
+          canComment: true,
+          canWebEdit: role === "creator" || role === "admin",
+        });
       });
 
     customViewService
@@ -251,7 +266,10 @@ export default function DashboardViewPage() {
     if (parsedDef.previewType === "TABLEAU") {
       return `${parsedDef.fileName || "Workbook"} · Tableau (${parsedDef.sheets?.length ?? 0} sheet, ${parsedDef.dashboards?.length ?? 0} dashboard)`;
     }
-    const mb = parsedDef.sizeBytes != null ? ` · ${(parsedDef.sizeBytes / (1024 * 1024)).toFixed(2)} MB` : "";
+    const mb =
+      parsedDef.sizeBytes != null
+        ? ` · ${(parsedDef.sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+        : "";
     return `${parsedDef.fileName || wbDisplayName || "Tệp tải lên"}${mb}`;
   }, [parsedDef, wbDisplayName]);
 
@@ -353,7 +371,11 @@ export default function DashboardViewPage() {
             const matchCat = tabularCategory === "ALL" || labelVal === tabularCategory;
             const matchQuery =
               !queryLower ||
-              Object.values(row).some((v) => String(v ?? "").toLowerCase().includes(queryLower));
+              Object.values(row).some((v) =>
+                String(v ?? "")
+                  .toLowerCase()
+                  .includes(queryLower),
+              );
             return matchCat && matchQuery;
           });
 
@@ -546,7 +568,9 @@ export default function DashboardViewPage() {
       ) : isCustomWorkbook && parsedDef?.previewType === "TABLEAU" ? (
         <div className="grid gap-4 md:grid-cols-3">
           <Card>
-            <div className="font-semibold text-ink">Dashboards ({parsedDef.dashboards?.length ?? 0})</div>
+            <div className="font-semibold text-ink">
+              Dashboards ({parsedDef.dashboards?.length ?? 0})
+            </div>
             <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
               {(parsedDef.dashboards || []).length > 0 ? (
                 parsedDef.dashboards!.map((d) => <li key={d}>• {d}</li>)
@@ -556,7 +580,9 @@ export default function DashboardViewPage() {
             </ul>
           </Card>
           <Card>
-            <div className="font-semibold text-ink">Worksheets ({parsedDef.sheets?.length ?? 0})</div>
+            <div className="font-semibold text-ink">
+              Worksheets ({parsedDef.sheets?.length ?? 0})
+            </div>
             <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
               {(parsedDef.sheets || []).length > 0 ? (
                 parsedDef.sheets!.map((s) => <li key={s}>• {s}</li>)
@@ -566,7 +592,9 @@ export default function DashboardViewPage() {
             </ul>
           </Card>
           <Card>
-            <div className="font-semibold text-ink">Datasources ({parsedDef.datasources?.length ?? 0})</div>
+            <div className="font-semibold text-ink">
+              Datasources ({parsedDef.datasources?.length ?? 0})
+            </div>
             <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
               {(parsedDef.datasources || []).length > 0 ? (
                 parsedDef.datasources!.map((ds) => <li key={ds}>• {ds}</li>)
@@ -595,7 +623,9 @@ export default function DashboardViewPage() {
             <div className="flex gap-2">
               <Button
                 variant="primary"
-                onClick={() => nav(`/workbooks/${dashboardView?.workbookId || activeDashboardId}/versions`)}
+                onClick={() =>
+                  nav(`/workbooks/${dashboardView?.workbookId || activeDashboardId}/versions`)
+                }
               >
                 Lịch sử phiên bản & Tải xuống
               </Button>
@@ -603,199 +633,199 @@ export default function DashboardViewPage() {
           </div>
         </Card>
       ) : (
-      <div className="grid gap-4 xl:grid-cols-[1fr_240px]">
-        <div className="grid gap-4 md:grid-cols-2">
-          <ChartCard
-            title="Doanh số theo tháng"
-            subtitle="Nhấp vào cột để lọc dashboard"
-            loading={loading}
-          >
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={sales}
-                onClick={(e) => {
-                  if (dashboardView && !dashboardView.canInteract) return;
-                  if (e?.activeTooltipIndex != null) {
-                    update(() => setSelected(Number(e.activeTooltipIndex)));
-                  }
-                }}
-              >
-                <CartesianGrid stroke="#E5E7EB" vertical={false} />
-                <XAxis dataKey="month" tick={{ fill: "#6B7280", fontSize: 11 }} />
-                <YAxis tick={{ fill: "#6B7280", fontSize: 11 }} />
-                <Tooltip
-                  contentStyle={{
-                    background: "#111827",
-                    border: 0,
-                    borderRadius: 8,
-                    color: "white",
+        <div className="grid gap-4 xl:grid-cols-[1fr_240px]">
+          <div className="grid gap-4 md:grid-cols-2">
+            <ChartCard
+              title="Doanh số theo tháng"
+              subtitle="Nhấp vào cột để lọc dashboard"
+              loading={loading}
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={sales}
+                  onClick={(e) => {
+                    if (dashboardView && !dashboardView.canInteract) return;
+                    if (e?.activeTooltipIndex != null) {
+                      update(() => setSelected(Number(e.activeTooltipIndex)));
+                    }
                   }}
-                  formatter={(v) => [`${v} triệu`, "Doanh số"]}
-                />
-                <Bar dataKey="value" radius={[3, 3, 0, 0]}>
-                  {sales.map((_, i) => (
-                    <Cell
-                      key={i}
-                      fill={
-                        selected === i || (!selected && i === 11)
-                          ? "#C62828"
-                          : selected != null
-                            ? "#D1D5DB"
-                            : "#111827"
-                      }
-                    />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </ChartCard>
-          <ChartCard
-            title="Doanh số theo vùng"
-            subtitle="Phân bố tương đối theo khu vực"
-            loading={loading}
-          >
-            <div className="relative flex h-full items-center justify-center">
-              <svg
-                viewBox="0 0 300 180"
-                className="h-full w-full"
-                role="img"
-                aria-label="Bản đồ doanh số theo vùng"
-              >
-                <path
-                  d="M132 8l35 24-12 35 19 28-22 31-4 44-35-16 5-35-22-25 20-34-8-31z"
-                  fill="#111827"
-                />
-                <path d="M168 33l45 18 12 36-36 17-17-30z" fill="#9CA3AF" />
-                <path d="M113 121l-44 12-26 33 72 6z" fill="#D1D5DB" />
-                <circle cx="150" cy="94" r="7" fill="#C62828" />
-              </svg>
-              <div className="absolute bottom-0 text-xs text-muted-foreground">
-                Miền Bắc · Miền Trung · Miền Nam · Tây Nguyên
-              </div>
-            </div>
-          </ChartCard>
-          <ChartCard title={`Top ${top} sản phẩm`} loading={loading}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart layout="vertical" data={productData}>
-                <XAxis type="number" hide />
-                <YAxis
-                  dataKey="name"
-                  type="category"
-                  width={85}
-                  tick={{ fontSize: 10, fill: "#6B7280" }}
-                />
-                <Tooltip
-                  contentStyle={{
-                    background: "#111827",
-                    border: 0,
-                    borderRadius: 8,
-                    color: "white",
-                  }}
-                />
-                <Bar dataKey="value" fill="#4B5563" radius={[0, 4, 4, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </ChartCard>
-          <ChartCard title="Cơ cấu kênh bán hàng" loading={loading}>
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={[
-                    { name: "Cửa hàng 46%", value: 46 },
-                    { name: "Online 34%", value: 34 },
-                    { name: "Đại lý 20%", value: 20 },
-                  ]}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={45}
-                  outerRadius={72}
-                  label={({ name }) => name}
                 >
-                  {["#111827", "#9CA3AF", "#C62828"].map((x) => (
-                    <Cell key={x} fill={x} />
-                  ))}
-                </Pie>
-                <Tooltip
-                  contentStyle={{
-                    background: "#111827",
-                    border: 0,
-                    borderRadius: 8,
-                    color: "white",
-                  }}
+                  <CartesianGrid stroke="#E5E7EB" vertical={false} />
+                  <XAxis dataKey="month" tick={{ fill: "#6B7280", fontSize: 11 }} />
+                  <YAxis tick={{ fill: "#6B7280", fontSize: 11 }} />
+                  <Tooltip
+                    contentStyle={{
+                      background: "#111827",
+                      border: 0,
+                      borderRadius: 8,
+                      color: "white",
+                    }}
+                    formatter={(v) => [`${v} triệu`, "Doanh số"]}
+                  />
+                  <Bar dataKey="value" radius={[3, 3, 0, 0]}>
+                    {sales.map((_, i) => (
+                      <Cell
+                        key={i}
+                        fill={
+                          selected === i || (!selected && i === 11)
+                            ? "#C62828"
+                            : selected != null
+                              ? "#D1D5DB"
+                              : "#111827"
+                        }
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
+            <ChartCard
+              title="Doanh số theo vùng"
+              subtitle="Phân bố tương đối theo khu vực"
+              loading={loading}
+            >
+              <div className="relative flex h-full items-center justify-center">
+                <svg
+                  viewBox="0 0 300 180"
+                  className="h-full w-full"
+                  role="img"
+                  aria-label="Bản đồ doanh số theo vùng"
+                >
+                  <path
+                    d="M132 8l35 24-12 35 19 28-22 31-4 44-35-16 5-35-22-25 20-34-8-31z"
+                    fill="#111827"
+                  />
+                  <path d="M168 33l45 18 12 36-36 17-17-30z" fill="#9CA3AF" />
+                  <path d="M113 121l-44 12-26 33 72 6z" fill="#D1D5DB" />
+                  <circle cx="150" cy="94" r="7" fill="#C62828" />
+                </svg>
+                <div className="absolute bottom-0 text-xs text-muted-foreground">
+                  Miền Bắc · Miền Trung · Miền Nam · Tây Nguyên
+                </div>
+              </div>
+            </ChartCard>
+            <ChartCard title={`Top ${top} sản phẩm`} loading={loading}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart layout="vertical" data={productData}>
+                  <XAxis type="number" hide />
+                  <YAxis
+                    dataKey="name"
+                    type="category"
+                    width={85}
+                    tick={{ fontSize: 10, fill: "#6B7280" }}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      background: "#111827",
+                      border: 0,
+                      borderRadius: 8,
+                      color: "white",
+                    }}
+                  />
+                  <Bar dataKey="value" fill="#4B5563" radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </ChartCard>
+            <ChartCard title="Cơ cấu kênh bán hàng" loading={loading}>
+              <ResponsiveContainer width="100%" height="100%">
+                <PieChart>
+                  <Pie
+                    data={[
+                      { name: "Cửa hàng 46%", value: 46 },
+                      { name: "Online 34%", value: 34 },
+                      { name: "Đại lý 20%", value: 20 },
+                    ]}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={45}
+                    outerRadius={72}
+                    label={({ name }) => name}
+                  >
+                    {["#111827", "#9CA3AF", "#C62828"].map((x) => (
+                      <Cell key={x} fill={x} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    contentStyle={{
+                      background: "#111827",
+                      border: 0,
+                      borderRadius: 8,
+                      color: "white",
+                    }}
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </ChartCard>
+          </div>
+          <Card className="h-fit">
+            <div className="mb-5 flex items-center gap-2 font-semibold">
+              <SlidersHorizontal className="size-4" />
+              Bộ lọc
+            </div>
+            <div className="space-y-5">
+              <div>
+                <Label>Vùng</Label>
+                <Select
+                  className="w-full"
+                  value={region}
+                  disabled={dashboardView?.canFilter === false}
+                  onChange={(e) => update(() => setRegion(e.target.value))}
+                >
+                  <option>Tất cả vùng</option>
+                  <option>Miền Bắc</option>
+                  <option>Miền Trung</option>
+                  <option>Miền Nam</option>
+                  <option>Tây Nguyên</option>
+                </Select>
+              </div>
+              <div>
+                <Label>Năm</Label>
+                <Input value="2026" readOnly />
+              </div>
+              <div>
+                <div className="flex justify-between">
+                  <Label>Top N (tham số)</Label>
+                  <span className="font-semibold">{top}</span>
+                </div>
+                <input
+                  type="range"
+                  min="1"
+                  max="10"
+                  value={top}
+                  disabled={dashboardView?.canFilter === false}
+                  onChange={(e) => update(() => setTop(Number(e.target.value)))}
+                  className="w-full accent-primary"
                 />
-              </PieChart>
-            </ResponsiveContainer>
-          </ChartCard>
+                <div className="flex justify-between text-[10px] text-muted-foreground">
+                  <span>1</span>
+                  <span>50</span>
+                </div>
+              </div>
+              <div className="flex flex-col gap-2">
+                <Button
+                  className="w-full"
+                  disabled={dashboardView?.canFilter === false}
+                  onClick={() => {
+                    setRegion("Tất cả vùng");
+                    setTop(10);
+                    setSelected(null);
+                    setActiveCustomView(null);
+                  }}
+                >
+                  Đặt lại bộ lọc
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="w-full flex items-center justify-center gap-1.5 text-xs"
+                  onClick={() => setCustomViewsOpen(true)}
+                >
+                  <Layers className="size-3.5" />
+                  Lưu / Quản lý View
+                </Button>
+              </div>
+            </div>
+          </Card>
         </div>
-        <Card className="h-fit">
-          <div className="mb-5 flex items-center gap-2 font-semibold">
-            <SlidersHorizontal className="size-4" />
-            Bộ lọc
-          </div>
-          <div className="space-y-5">
-            <div>
-              <Label>Vùng</Label>
-              <Select
-                className="w-full"
-                value={region}
-                disabled={dashboardView?.canFilter === false}
-                onChange={(e) => update(() => setRegion(e.target.value))}
-              >
-                <option>Tất cả vùng</option>
-                <option>Miền Bắc</option>
-                <option>Miền Trung</option>
-                <option>Miền Nam</option>
-                <option>Tây Nguyên</option>
-              </Select>
-            </div>
-            <div>
-              <Label>Năm</Label>
-              <Input value="2026" readOnly />
-            </div>
-            <div>
-              <div className="flex justify-between">
-                <Label>Top N (tham số)</Label>
-                <span className="font-semibold">{top}</span>
-              </div>
-              <input
-                type="range"
-                min="1"
-                max="10"
-                value={top}
-                disabled={dashboardView?.canFilter === false}
-                onChange={(e) => update(() => setTop(Number(e.target.value)))}
-                className="w-full accent-primary"
-              />
-              <div className="flex justify-between text-[10px] text-muted-foreground">
-                <span>1</span>
-                <span>50</span>
-              </div>
-            </div>
-            <div className="flex flex-col gap-2">
-              <Button
-                className="w-full"
-                disabled={dashboardView?.canFilter === false}
-                onClick={() => {
-                  setRegion("Tất cả vùng");
-                  setTop(10);
-                  setSelected(null);
-                  setActiveCustomView(null);
-                }}
-              >
-                Đặt lại bộ lọc
-              </Button>
-              <Button
-                variant="ghost"
-                className="w-full flex items-center justify-center gap-1.5 text-xs"
-                onClick={() => setCustomViewsOpen(true)}
-              >
-                <Layers className="size-3.5" />
-                Lưu / Quản lý View
-              </Button>
-            </div>
-          </div>
-        </Card>
-      </div>
       )}
       <div className="mt-4 text-xs text-muted-foreground">
         Cập nhật dữ liệu lần cuối (dataAsOf):{" "}
@@ -829,6 +859,19 @@ export default function DashboardViewPage() {
       />
     </>
   );
+
+  if (viewError) {
+    return (
+      <Card className="p-6 text-center">
+        <div role="alert" className="text-sm font-medium text-red-600">
+          {viewError}
+        </div>
+        <Button className="mt-4" onClick={() => nav("/projects")}>
+          Quay lại Dự án
+        </Button>
+      </Card>
+    );
+  }
 
   return comments ? (
     <SplitScreen
