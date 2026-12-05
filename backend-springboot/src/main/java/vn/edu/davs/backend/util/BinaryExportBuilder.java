@@ -137,26 +137,54 @@ public final class BinaryExportBuilder {
             List<Map<String, Object>> rows,
             List<String> keys
     ) {
+        return buildPdf(title, headers, rows, keys, null, null);
+    }
+
+    public static byte[] buildPdf(
+            String title,
+            List<String> headers,
+            List<Map<String, Object>> rows,
+            List<String> keys,
+            String orientation,
+            String pageSize
+    ) {
+        int[] dims = resolvePdfDimensions(orientation, pageSize);
+        int pageWidth = dims[0];
+        int pageHeight = dims[1];
+        int startY = pageHeight - 55;
+        int maxLineChars = Math.max(80, (pageWidth - 100) / 6);
+
         StringBuilder stream = new StringBuilder(1024);
-        stream.append("BT\n/F2 16 Tf\n50 540 Td\n(")
-                .append(escapePdfText("DAVS Report: " + toAsciiLabel(title)))
+        stream.append("BT\n/F2 16 Tf\n50 ").append(startY).append(" Td\n(")
+                .append(escapePdfText(truncateText("DAVS Report: " + toAsciiLabel(title), maxLineChars)))
                 .append(") Tj\n");
 
+        List<String> safeHeaders = headers != null ? headers : List.of();
+        List<String> safeKeys = keys != null ? keys : List.of();
+        List<Map<String, Object>> safeRows = rows != null ? rows : List.of();
+        int cellLimit = Math.max(12, Math.min(32, maxLineChars / Math.max(1, safeHeaders.size())));
+
+        String headerLine = String.join(
+                "   |   ",
+                safeHeaders.stream().map(h -> truncateText(toAsciiLabel(h), cellLimit)).toList()
+        );
         stream.append("/F2 11 Tf\n0 -28 Td\n(")
-                .append(escapePdfText(String.join("   |   ", headers.stream().map(BinaryExportBuilder::toAsciiLabel).toList())))
+                .append(escapePdfText(truncateText(headerLine, maxLineChars)))
                 .append(") Tj\n");
 
         stream.append("/F1 10 Tf\n");
-        int maxLines = Math.min(rows.size(), 22);
+        int maxLines = Math.min(safeRows.size(), Math.max(18, (startY - 90) / 18));
         for (int i = 0; i < maxLines; i++) {
-            Map<String, Object> row = rows.get(i);
-            List<String> cells = new ArrayList<>(keys.size());
-            for (String k : keys) {
+            Map<String, Object> row = safeRows.get(i);
+            List<String> cells = new ArrayList<>(safeKeys.size());
+            for (String k : safeKeys) {
                 Object val = row.get(k);
-                cells.add(toAsciiLabel(val != null ? String.valueOf(val) : ""));
+                String text = toAsciiLabel(val != null ? String.valueOf(val) : "");
+                cells.add(truncateText(text, cellLimit));
             }
+            String rowLine = String.join("   |   ", cells);
             stream.append("0 -18 Td\n(")
-                    .append(escapePdfText(String.join("   |   ", cells)))
+                    .append(escapePdfText(truncateText(rowLine, maxLineChars)))
                     .append(") Tj\n");
         }
         stream.append("ET\n");
@@ -173,7 +201,8 @@ public final class BinaryExportBuilder {
             writeAscii(out, "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
 
             offsets.add(out.size());
-            writeAscii(out, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] "
+            writeAscii(out, "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "
+                    + pageWidth + " " + pageHeight + "] "
                     + "/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n");
 
             offsets.add(out.size());
@@ -246,7 +275,13 @@ public final class BinaryExportBuilder {
                         g.fillRoundRect(x, y, barWidth, barH, 6, 6);
 
                         g.setColor(new Color(82, 82, 91));
-                        String label = String.valueOf(row.getOrDefault("month", "M" + (i + 1)));
+                        Object rawLabel = row.containsKey("month")
+                                ? row.get("month")
+                                : row.getOrDefault("name", "M" + (i + 1));
+                        String label = toAsciiLabel(rawLabel != null ? String.valueOf(rawLabel) : "");
+                        if (label.length() > 10) {
+                            label = label.substring(0, 10);
+                        }
                         g.drawString(label, x + 4, chartBottom + 20);
                     }
                 }
@@ -323,5 +358,35 @@ public final class BinaryExportBuilder {
                 .replace("\\", "\\\\")
                 .replace("(", "\\(")
                 .replace(")", "\\)");
+    }
+
+    private static int[] resolvePdfDimensions(String orientation, String pageSize) {
+        int shortSide = 595;
+        int longSide = 842;
+        if (pageSize != null) {
+            String normalizedSize = pageSize.trim().toUpperCase(java.util.Locale.ROOT);
+            if ("A3".equals(normalizedSize)) {
+                shortSide = 842;
+                longSide = 1191;
+            } else if ("LETTER".equals(normalizedSize)) {
+                shortSide = 612;
+                longSide = 792;
+            }
+        }
+        boolean portrait = orientation != null
+                && ("DỌC".equalsIgnoreCase(orientation.trim())
+                || "DOC".equalsIgnoreCase(orientation.trim())
+                || "PORTRAIT".equalsIgnoreCase(orientation.trim()));
+        return portrait ? new int[] {shortSide, longSide} : new int[] {longSide, shortSide};
+    }
+
+    private static String truncateText(String input, int maxChars) {
+        if (input == null || maxChars <= 0 || input.length() <= maxChars) {
+            return input == null ? "" : input;
+        }
+        if (maxChars <= 3) {
+            return input.substring(0, maxChars);
+        }
+        return input.substring(0, maxChars - 3) + "...";
     }
 }

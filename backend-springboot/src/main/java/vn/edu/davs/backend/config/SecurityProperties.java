@@ -37,7 +37,6 @@ public class SecurityProperties {
     public static class RateLimitProperties {
         private int authMaxRequests = 20;
         private int authWindowSeconds = 60;
-        private boolean trustForwardedHeaders = false;
     }
 
     @Getter
@@ -50,10 +49,7 @@ public class SecurityProperties {
         private String authorizationUri = "";
         private String tokenUri = "";
         private String userinfoUri = "";
-        private String issuerUri = "";
-        private String jwksUri = "";
         private String redirectUri = "http://localhost:3000/login/oidc/callback";
-        private List<String> allowedRedirectUris = List.of();
         private String scopes = "openid email profile";
     }
 

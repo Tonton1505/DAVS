@@ -1,22 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { Edit2, Plus, Trash2, Users } from "lucide-react";
-import {
-  Alert,
-  Button,
-  DataTable,
-  Dialog,
-  Input,
-  PageHeader,
-  Td,
-} from "../../components/ui";
-import {
-  groupService,
-  type GroupDetailDto,
-  type GroupDto,
-} from "../../services/group.service";
+import { Alert, Button, DataTable, Dialog, Input, PageHeader, Td } from "../../components/ui";
+import { groupService, type GroupDetailDto, type GroupDto } from "../../services/group.service";
 import { userService, type UserManagementDto } from "../../services/user.service";
-import { getApiErrorMessage } from "../../lib/axios/client";
 import { useUIStore } from "../../stores/ui.store";
+import { formatSiteRoleLabel } from "../../common/constants/app-constants";
 import GroupDialog from "./GroupDialog";
 
 const FALLBACK_GROUPS: GroupDto[] = [
@@ -94,7 +82,7 @@ export default function GroupsPage() {
       const usersPage = await userService.searchUsers({ page: 0, size: 50 });
       setCandidateUsers(usersPage.content ?? []);
     } catch (err) {
-      setErrorMessage(getApiErrorMessage(err, "Không thể tải danh sách thành viên"));
+      setErrorMessage(err instanceof Error ? err.message : "Không thể tải danh sách thành viên");
     }
   }
 
@@ -106,19 +94,14 @@ export default function GroupsPage() {
       setMemberModalGroup(refreshed);
       await loadGroups();
     } catch (err) {
-      setErrorMessage(getApiErrorMessage(err, "Không thể thêm thành viên"));
+      setErrorMessage(err instanceof Error ? err.message : "Không thể thêm thành viên");
     }
   }
 
   async function handleRemoveMember(userId: string) {
     if (!memberModalGroup) return;
-    if (
-      memberModalGroup.isSystem ||
-      memberModalGroup.name.toLowerCase() === "all users"
-    ) {
-      setErrorMessage(
-        "Không thể gỡ thành viên khỏi nhóm mặc định 'All Users' (BUS-GRP-02).",
-      );
+    if (memberModalGroup.isSystem || memberModalGroup.name.toLowerCase() === "all users") {
+      setErrorMessage("Không thể gỡ thành viên khỏi nhóm mặc định 'All Users'.");
       return;
     }
     try {
@@ -127,13 +110,13 @@ export default function GroupsPage() {
       setMemberModalGroup(refreshed);
       await loadGroups();
     } catch (err) {
-      setErrorMessage(getApiErrorMessage(err, "Không thể gỡ thành viên"));
+      setErrorMessage(err instanceof Error ? err.message : "Không thể gỡ thành viên");
     }
   }
 
   async function handleDeleteGroup(group: GroupDto) {
     if (group.isSystem || group.name.toLowerCase() === "all users") {
-      setErrorMessage("Không thể xóa nhóm hệ thống 'All Users' (BUS-GRP-02).");
+      setErrorMessage("Không thể xóa nhóm hệ thống 'All Users'.");
       return;
     }
     try {
@@ -141,7 +124,7 @@ export default function GroupsPage() {
       toast(`Đã xóa nhóm ${group.name}`);
       await loadGroups();
     } catch (err) {
-      setErrorMessage(getApiErrorMessage(err, "Không thể xóa nhóm"));
+      setErrorMessage(err instanceof Error ? err.message : "Không thể xóa nhóm");
     }
   }
 
@@ -197,13 +180,9 @@ export default function GroupsPage() {
                 </div>
               </Td>
               <Td>{x.description || "Nhóm người dùng Công ty ABC"}</Td>
-              <Td>{x.minRole ?? "Viewer"}</Td>
+              <Td>{x.minRole ? formatSiteRoleLabel(x.minRole) : "Không áp dụng"}</Td>
               <Td>{x.memberCount}</Td>
-              <Td>
-                {x.updatedAt
-                  ? new Date(x.updatedAt).toLocaleDateString("vi-VN")
-                  : "Hôm nay"}
-              </Td>
+              <Td>{x.updatedAt ? new Date(x.updatedAt).toLocaleDateString("vi-VN") : "Hôm nay"}</Td>
               <Td>
                 <div className="flex items-center gap-1">
                   <Button
@@ -227,11 +206,7 @@ export default function GroupsPage() {
                   <Button
                     className="h-8 px-2 text-xs"
                     disabled={isAllUsers}
-                    title={
-                      isAllUsers
-                        ? "Không thể xóa nhóm All Users (BUS-GRP-02)"
-                        : "Xóa nhóm"
-                    }
+                    title={isAllUsers ? "Không thể xóa nhóm All Users" : "Xóa nhóm"}
                     onClick={() => void handleDeleteGroup(x)}
                     aria-label={`Xóa ${x.name}`}
                   >
@@ -278,12 +253,9 @@ export default function GroupsPage() {
                       (m) => m.userId === u.id,
                     );
                     return (
-                      <div
-                        key={u.id}
-                        className="flex items-center justify-between py-1"
-                      >
+                      <div key={u.id} className="flex items-center justify-between py-1">
                         <span>
-                          {u.fullName} ({u.email}) · {u.siteRole}
+                          {u.fullName} ({u.email}) · {formatSiteRoleLabel(u.siteRole)}
                         </span>
                         <Button
                           className="h-7 px-2 text-xs"
@@ -308,14 +280,11 @@ export default function GroupsPage() {
                     memberModalGroup.isSystem ||
                     memberModalGroup.name.toLowerCase() === "all users";
                   return (
-                    <div
-                      key={m.userId}
-                      className="flex items-center justify-between p-2.5"
-                    >
+                    <div key={m.userId} className="flex items-center justify-between p-2.5">
                       <div>
                         <div className="font-medium">{m.fullName}</div>
                         <div className="text-muted-foreground">
-                          {m.email} · {m.siteRole}
+                          {m.email} · {formatSiteRoleLabel(m.siteRole)}
                         </div>
                       </div>
                       <Button

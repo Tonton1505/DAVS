@@ -1,23 +1,23 @@
 package vn.edu.davs.backend.project;
 
-import vn.edu.davs.backend.dao.WorkbookDao;
-import vn.edu.davs.backend.dao.ProjectDao;
+
+import vn.edu.davs.backend.service.impl.ProjectServiceImpl;
+import vn.edu.davs.backend.dao.IProjectDao;
+import vn.edu.davs.backend.dao.IWorkbookDao;
 import vn.edu.davs.backend.dto.AddCollectionItemRequest;
 import vn.edu.davs.backend.dto.ChangeProjectOwnerRequest;
 import vn.edu.davs.backend.dto.CollectionDto;
 import vn.edu.davs.backend.dto.ContentListResponse;
 import vn.edu.davs.backend.dto.CreateCollectionRequest;
-import vn.edu.davs.backend.dto.CreateProjectRequest;
 import vn.edu.davs.backend.dto.DeleteProjectRequest;
 import vn.edu.davs.backend.dto.MoveProjectRequest;
 import vn.edu.davs.backend.dto.ProjectDto;
 import vn.edu.davs.backend.dto.ProjectTreeNodeDto;
 import vn.edu.davs.backend.dto.UpdateProjectRequest;
 import vn.edu.davs.backend.enu.ErrorCode;
-import vn.edu.davs.backend.enu.PermissionMode;
 import vn.edu.davs.backend.enu.SettingKey;
 import vn.edu.davs.backend.enu.SiteRole;
-import vn.edu.davs.backend.exception.DavsException;
+import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.model.DavsUser;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.PermissionService;
@@ -42,11 +42,11 @@ import static org.mockito.Mockito.when;
  */
 class ProjectManagementTests {
 
-    private ProjectDao projectRepository;
+    private IProjectDao projectRepository;
     private SettingsService settingsService;
     private AuditService auditService;
     private PermissionService permissionService;
-    private WorkbookDao workbookRepository;
+    private IWorkbookDao workbookRepository;
     private ProjectService projectService;
 
     private UUID creatorId;
@@ -55,16 +55,16 @@ class ProjectManagementTests {
 
     @BeforeEach
     void setUp() {
-        projectRepository = mock(ProjectDao.class);
+        projectRepository = mock(IProjectDao.class);
         settingsService = mock(SettingsService.class);
         auditService = mock(AuditService.class);
         permissionService = mock(PermissionService.class);
-        workbookRepository = mock(WorkbookDao.class);
+        workbookRepository = mock(IWorkbookDao.class);
 
         when(settingsService.getInt(SettingKey.PROJECT_MAX_DEPTH)).thenReturn(5);
         when(settingsService.getInt(SettingKey.TRASH_RETENTION_DAYS)).thenReturn(30);
 
-        projectService = new ProjectService(
+        projectService = new ProjectServiceImpl(
                 projectRepository,
                 settingsService,
                 auditService,
@@ -242,7 +242,7 @@ class ProjectManagementTests {
 
         // [6b] Viewer role cannot own project -> ERR-USR-06
         when(projectRepository.findUserForOwnership(viewerCandidateId)).thenReturn(Optional.of(
-                new ProjectDao.OwnerCandidateRow(
+                new IProjectDao.OwnerCandidateRow(
                         viewerCandidateId,
                         "viewer@davs.local",
                         "Viewer",
@@ -261,7 +261,7 @@ class ProjectManagementTests {
 
         // [6b] Valid transfer to active Creator
         when(projectRepository.findUserForOwnership(newCreatorId)).thenReturn(Optional.of(
-                new ProjectDao.OwnerCandidateRow(
+                new IProjectDao.OwnerCandidateRow(
                         newCreatorId,
                         "newcreator@davs.local",
                         "New Creator",
@@ -331,7 +331,7 @@ class ProjectManagementTests {
         verify(projectRepository).softDeleteProject(normalId);
 
         when(projectRepository.findDeletedById(normalId)).thenReturn(Optional.of(
-                new ProjectDao.DeletedProjectRow(normalProject, Instant.now())
+                new IProjectDao.DeletedProjectRow(normalProject, Instant.now())
         ));
         ProjectDto restored = projectService.restoreProject(normalId, creator);
         assertThat(restored.name()).isEqualTo("Q4 Reports");
@@ -393,61 +393,5 @@ class ProjectManagementTests {
                 creator
         );
         verify(projectRepository).addCollectionItem(colId, "PROJECT", rootId);
-    }
-
-    @Test
-    void uc05CreateProjectPersistsAllPermissionModes() {
-        UUID parentId = UUID.randomUUID();
-        when(projectRepository.computeDepth(parentId)).thenReturn(1);
-
-        record ModeCase(String name, PermissionMode requested, String expectedDbMode) {
-        }
-        List<ModeCase> cases = List.of(
-                new ModeCase("Child Inherit", PermissionMode.INHERIT, "INHERIT"),
-                new ModeCase("Child Locked", PermissionMode.LOCKED, "LOCKED"),
-                new ModeCase("Child Custom", PermissionMode.CUSTOM, "CUSTOMIZABLE"),
-                new ModeCase("Child Default", null, "CUSTOMIZABLE")
-        );
-
-        for (ModeCase modeCase : cases) {
-            UUID childId = UUID.randomUUID();
-            when(projectRepository.existsSiblingName(parentId, modeCase.name())).thenReturn(false);
-            when(projectRepository.insertProject(
-                    modeCase.name(),
-                    null,
-                    parentId,
-                    creatorId,
-                    modeCase.expectedDbMode()
-            )).thenReturn(childId);
-            when(projectRepository.findById(childId)).thenReturn(Optional.of(new ProjectDto(
-                    childId,
-                    modeCase.name(),
-                    null,
-                    parentId,
-                    creatorId,
-                    modeCase.expectedDbMode(),
-                    false,
-                    2,
-                    Instant.now(),
-                    Instant.now()
-            )));
-
-            ProjectDto created = projectService.createProject(
-                    new CreateProjectRequest(modeCase.name(), null, parentId, modeCase.requested()),
-                    creator
-            );
-
-            assertThat(created.permissionMode()).isEqualTo(modeCase.expectedDbMode());
-            verify(projectRepository).insertProject(
-                    modeCase.name(),
-                    null,
-                    parentId,
-                    creatorId,
-                    modeCase.expectedDbMode()
-            );
-            if (modeCase.requested() == PermissionMode.INHERIT) {
-                verify(projectRepository).copyParentPermissionRules(parentId, childId);
-            }
-        }
     }
 }

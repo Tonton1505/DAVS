@@ -3,7 +3,6 @@ import { Copy } from "lucide-react";
 import { Button, Dialog, Input, Label, Select } from "../../../components/ui";
 import { customViewService } from "../../../services/custom-view.service";
 import { projectService, type ProjectDto } from "../../../services/project.service";
-import { getApiErrorMessage } from "../../../lib/axios/client";
 
 interface SaveAsWorkbookModalProps {
   open: boolean;
@@ -66,7 +65,8 @@ export default function SaveAsWorkbookModal({
       onOpenChange(false);
       onSuccess?.();
     } catch (err: unknown) {
-      setError(getApiErrorMessage(err, "Không thể lưu bản sao workbook"));
+      const msg = err instanceof Error ? err.message : "Không thể lưu bản sao workbook";
+      setError(msg);
     } finally {
       setLoading(false);
     }

@@ -250,20 +250,16 @@ export function PermissionsPanelBody({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
         <div>
           <div className="text-base font-semibold text-ink">
-            Thiết lập quyền: {permState?.resourceName}
+            Thiết lập quyền ({formatResourceType(resourceType)}): {permState?.resourceName}
           </div>
           <div className="text-xs text-muted-foreground">
-            Phạm vi: {formatResourceType(permState?.resourceType || resourceType)} · Chế độ:{" "}
-            {formatPermissionMode(permState?.permissionMode)}
+            Chế độ: {formatPermissionMode(permState?.permissionMode)}
           </div>
         </div>
         <div className="flex items-center gap-2">
           <Button
             variant={tab === "rules" ? "primary" : "secondary"}
-            onClick={() => {
-              setWarnings([]);
-              setTab("rules");
-            }}
+            onClick={() => setTab("rules")}
           >
             Quy tắc quyền
           </Button>
@@ -343,6 +339,26 @@ export function PermissionsPanelBody({
               <div className="text-sm font-medium text-ink">Thêm quy tắc quyền mới</div>
               <div>
                 <label
+                  htmlFor="permission-scope-select"
+                  className="mb-1.5 block text-xs font-medium text-foreground"
+                >
+                  Phạm vi áp dụng *
+                </label>
+                <Select
+                  id="permission-scope-select"
+                  className="w-full"
+                  value={resourceType}
+                  disabled
+                >
+                  {RESOURCE_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <label
                   htmlFor="permission-subject-select"
                   className="mb-1.5 block text-xs font-medium text-foreground"
                 >
@@ -373,31 +389,6 @@ export function PermissionsPanelBody({
                 value={selectedTemplateId}
                 onSelect={setSelectedTemplateId}
               />
-
-              <div>
-                <label
-                  htmlFor="permission-scope-select"
-                  className="mb-1.5 block text-xs font-medium text-foreground"
-                >
-                  Phạm vi áp dụng *
-                </label>
-                <Select
-                  id="permission-scope-select"
-                  className="w-full"
-                  value={resourceType}
-                  disabled
-                >
-                  {RESOURCE_TYPE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </Select>
-                <div className="mt-1 text-xs text-muted-foreground">
-                  Áp dụng cho {formatResourceType(resourceType)}:{" "}
-                  <span className="font-medium text-foreground">{permState?.resourceName}</span>
-                </div>
-              </div>
 
               <div className="flex justify-end gap-2">
                 <Button onClick={() => setShowAddForm(false)}>Đóng</Button>

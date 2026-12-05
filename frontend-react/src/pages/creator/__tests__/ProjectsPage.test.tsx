@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import ProjectsPage from "../ProjectsPage";
 import { projectService } from "../../../services/project.service";
-import { permissionService } from "../../../services/permission.service";
 
 const mockNavigate = vi.fn();
 
@@ -28,30 +27,6 @@ vi.mock("../../../services/project.service", () => ({
     addToCollection: vi.fn(),
   },
 }));
-
-vi.mock("../../../services/permission.service", async () => {
-  const actual = await vi.importActual<typeof import("../../../services/permission.service")>(
-    "../../../services/permission.service",
-  );
-  return {
-    ...actual,
-    permissionService: {
-      listTemplates: vi.fn().mockResolvedValue([]),
-      getPermissions: vi.fn().mockResolvedValue({
-        resourceType: "WORKBOOK",
-        resourceId: "w1",
-        resourceName: "Báo cáo doanh số",
-        permissionMode: "INHERIT",
-        lockedByParent: false,
-        canEdit: true,
-        rules: [],
-      }),
-      updatePermissions: vi.fn(),
-      getEffective: vi.fn(),
-      listSubjects: vi.fn().mockResolvedValue([]),
-    },
-  };
-});
 
 vi.mock("../../../stores/auth.store", () => ({
   useAuthStore: (selector: (s: { role: string }) => unknown) =>
@@ -93,13 +68,7 @@ describe("ProjectsPage (UC06)", () => {
           isDefault: false,
           currentVersion: 2,
           childCount: 0,
-          allowedActions: [
-            "VIEW",
-            "DOWNLOAD",
-            "CHANGE_PERMISSIONS",
-            "VERSION_HISTORY",
-            "ADD_TO_COLLECTION",
-          ],
+          allowedActions: ["VIEW", "DOWNLOAD", "VERSION_HISTORY", "ADD_TO_COLLECTION"],
           updatedAt: "2026-01-02T00:00:00Z",
         },
       ],
@@ -118,26 +87,7 @@ describe("ProjectsPage (UC06)", () => {
       expect(screen.getByText("Dự án Sales")).toBeInTheDocument();
       expect(screen.getByText("Báo cáo doanh số")).toBeInTheDocument();
       expect(screen.getByText("3 mục con")).toBeInTheDocument();
-      expect(screen.getByText("Tùy chỉnh")).toBeInTheDocument();
       expect(screen.getByText("v2")).toBeInTheDocument();
-    });
-  });
-
-  it("shows permissions button on workbooks and opens dialog with resourceType workbook (BUG-PERM-01)", async () => {
-    render(
-      <MemoryRouter>
-        <ProjectsPage />
-      </MemoryRouter>,
-    );
-
-    await waitFor(() => expect(screen.getByText("Báo cáo doanh số")).toBeInTheDocument());
-
-    const wbPermBtn = screen.getByRole("button", { name: "Phân quyền cho Báo cáo doanh số" });
-    fireEvent.click(wbPermBtn);
-
-    await waitFor(() => {
-      expect(permissionService.getPermissions).toHaveBeenCalledWith("workbook", "w1");
-      expect(screen.getByText(/Thiết lập quyền: Báo cáo doanh số/)).toBeInTheDocument();
     });
   });
 

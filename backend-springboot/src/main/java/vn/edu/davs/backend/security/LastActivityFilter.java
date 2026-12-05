@@ -1,8 +1,8 @@
 package vn.edu.davs.backend.security;
 
-import vn.edu.davs.backend.config.SecurityProperties;
-import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.model.DavsUser;
+
+import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.security.UserActivityService.UserSessionSnapshot;
 import vn.edu.davs.backend.service.SettingsService;
 import jakarta.servlet.FilterChain;
@@ -21,8 +21,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
- * Enforces live account validity, role consistency, pending-terms/MFA onboarding guards,
- * and configurable idle session timeout on authenticated requests.
+ * Enforces the configurable idle session timeout (default 30 minutes from {@link SettingsService})
+ * by checking and refreshing {@code users.last_activity_at} on authenticated requests.
  */
 @Component
 public class LastActivityFilter extends OncePerRequestFilter {
@@ -32,47 +32,26 @@ public class LastActivityFilter extends OncePerRequestFilter {
     private final SettingsService settingsService;
     private final UserActivityService userActivityService;
     private final SecurityErrorResponseWriter errorResponseWriter;
-    private final SecurityProperties securityProperties;
     private final Clock clock;
-
-    public LastActivityFilter(
-            SettingsService settingsService,
-            UserActivityService userActivityService,
-            SecurityErrorResponseWriter errorResponseWriter
-    ) {
-        this(settingsService, userActivityService, errorResponseWriter, null, Clock.systemUTC());
-    }
-
-    public LastActivityFilter(
-            SettingsService settingsService,
-            UserActivityService userActivityService,
-            SecurityErrorResponseWriter errorResponseWriter,
-            Clock clock
-    ) {
-        this(settingsService, userActivityService, errorResponseWriter, null, clock);
-    }
 
     @Autowired
     public LastActivityFilter(
             SettingsService settingsService,
             UserActivityService userActivityService,
-            SecurityErrorResponseWriter errorResponseWriter,
-            SecurityProperties securityProperties
+            SecurityErrorResponseWriter errorResponseWriter
     ) {
-        this(settingsService, userActivityService, errorResponseWriter, securityProperties, Clock.systemUTC());
+        this(settingsService, userActivityService, errorResponseWriter, Clock.systemUTC());
     }
 
     public LastActivityFilter(
             SettingsService settingsService,
             UserActivityService userActivityService,
             SecurityErrorResponseWriter errorResponseWriter,
-            SecurityProperties securityProperties,
             Clock clock
     ) {
         this.settingsService = settingsService;
         this.userActivityService = userActivityService;
         this.errorResponseWriter = errorResponseWriter;
-        this.securityProperties = securityProperties;
         this.clock = clock;
     }
 
@@ -88,77 +67,31 @@ public class LastActivityFilter extends OncePerRequestFilter {
                 && authentication.getPrincipal() instanceof DavsUser user) {
 
             Optional<UserSessionSnapshot> snapshotOpt = userActivityService.findSessionSnapshot(user.getId());
-            if (snapshotOpt.isEmpty()) {
-                // Fail-closed: soft-deleted user or missing snapshot must not retain API access
-                SecurityContextHolder.clearContext();
-                errorResponseWriter.writeError(request, response, ErrorCode.ERR_AUTH_05);
-                return;
-            }
+            if (snapshotOpt.isPresent()) {
+                UserSessionSnapshot snapshot = snapshotOpt.get();
+                if ("DISABLED".equalsIgnoreCase(snapshot.status())
+                        || "LOCKED".equalsIgnoreCase(snapshot.status())) {
+                    SecurityContextHolder.clearContext();
+                    errorResponseWriter.writeError(request, response, ErrorCode.ERR_AUTH_05);
+                    return;
+                }
 
-            UserSessionSnapshot snapshot = snapshotOpt.get();
-            if ("DISABLED".equalsIgnoreCase(snapshot.status())
-                    || "LOCKED".equalsIgnoreCase(snapshot.status())
-                    || "UNINVITED".equalsIgnoreCase(snapshot.status())) {
-                SecurityContextHolder.clearContext();
-                errorResponseWriter.writeError(request, response, ErrorCode.ERR_AUTH_05);
-                return;
-            }
+                Instant now = clock.instant();
+                Duration sessionTimeout = settingsService.getSessionTimeout();
+                Instant lastActivity = snapshot.lastActivityAt();
 
-            if (snapshot.siteRole() != null && snapshot.siteRole() != user.getSiteRole()) {
-                // Role changed since token issuance -> force re-auth/refresh to obtain fresh claims
-                SecurityContextHolder.clearContext();
-                errorResponseWriter.writeError(request, response, ErrorCode.ERR_AUTH_05);
-                return;
-            }
+                if (lastActivity != null && lastActivity.plus(sessionTimeout).isBefore(now)) {
+                    SecurityContextHolder.clearContext();
+                    errorResponseWriter.writeError(request, response, ErrorCode.ERR_AUTH_05);
+                    return;
+                }
 
-            String requestUri = request.getRequestURI() != null ? request.getRequestURI() : "";
-            if ("PENDING".equalsIgnoreCase(snapshot.status()) && !isPendingAllowedPath(requestUri)) {
-                SecurityContextHolder.clearContext();
-                errorResponseWriter.writeError(request, response, ErrorCode.ERR_AUTH_04);
-                return;
-            }
-
-            if (securityProperties != null
-                    && securityProperties.getMfa().isEnabled()
-                    && securityProperties.getMfa().isRequired()
-                    && Boolean.FALSE.equals(snapshot.mfaEnabled())
-                    && !isMfaOnboardingAllowedPath(requestUri)) {
-                SecurityContextHolder.clearContext();
-                errorResponseWriter.writeError(request, response, ErrorCode.ERR_AUTH_04);
-                return;
-            }
-
-            Instant now = clock.instant();
-            Duration sessionTimeout = settingsService.getSessionTimeout();
-            Instant lastActivity = snapshot.lastActivityAt();
-
-            if (lastActivity != null && lastActivity.plus(sessionTimeout).isBefore(now)) {
-                SecurityContextHolder.clearContext();
-                errorResponseWriter.writeError(request, response, ErrorCode.ERR_AUTH_05);
-                return;
-            }
-
-            if (lastActivity == null || lastActivity.plusSeconds(TOUCH_THROTTLE_SECONDS).isBefore(now)) {
-                userActivityService.touchLastActivity(user.getId(), now);
+                if (lastActivity == null || lastActivity.plusSeconds(TOUCH_THROTTLE_SECONDS).isBefore(now)) {
+                    userActivityService.touchLastActivity(user.getId(), now);
+                }
             }
         }
 
         filterChain.doFilter(request, response);
-    }
-
-    private static boolean isPendingAllowedPath(String uri) {
-        return uri.equals("/api/v1/auth/accept-terms")
-                || uri.equals("/api/v1/auth/logout")
-                || uri.equals("/api/v1/auth/me")
-                || uri.equals("/api/v1/auth/change-password")
-                || uri.startsWith("/api/v1/auth/mfa/");
-    }
-
-    private static boolean isMfaOnboardingAllowedPath(String uri) {
-        return uri.startsWith("/api/v1/auth/mfa/")
-                || uri.equals("/api/v1/auth/logout")
-                || uri.equals("/api/v1/auth/me")
-                || uri.equals("/api/v1/auth/accept-terms")
-                || uri.equals("/api/v1/auth/change-password");
     }
 }

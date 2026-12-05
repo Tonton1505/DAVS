@@ -1,6 +1,4 @@
-import type { AxiosResponse } from "axios";
-import client, { isOfflineOrMockError } from "../lib/axios/client";
-import { offlineDemoStore } from "./offline-demo.store";
+import client from "../lib/axios/client";
 
 export interface ExportLimitsDto {
   maxRows: number;
@@ -13,6 +11,8 @@ export interface ExportRequest {
   workbookId?: string | null;
   format: "CSV" | "EXCEL" | "PDF" | "PNG";
   scope: "view" | "all_sheets" | "full_data";
+  orientation?: string | null;
+  pageSize?: string | null;
   paperOrientation?: string | null;
   paperSize?: string | null;
   customParameters?: Record<string, unknown>;
@@ -20,33 +20,14 @@ export interface ExportRequest {
 
 export const exportService = {
   getLimits: async () => {
-    try {
-      const res = await client.get<ExportLimitsDto>("/v1/exports/limits");
-      return res.data;
-    } catch (err) {
-      if (isOfflineOrMockError(err)) return offlineDemoStore.getExportLimits();
-      throw err;
-    }
+    const res = await client.get<ExportLimitsDto>("/v1/exports/limits");
+    return res.data;
   },
 
   download: async (data: ExportRequest) => {
-    try {
-      const res = await client.post("/v1/exports", data, {
-        responseType: "blob",
-      });
-      return res;
-    } catch (err) {
-      if (isOfflineOrMockError(err)) {
-        const built = offlineDemoStore.buildExportResponse(data);
-        return {
-          data: built.data,
-          status: 200,
-          statusText: "OK",
-          headers: built.headers,
-          config: {} as AxiosResponse["config"],
-        } as AxiosResponse<Blob>;
-      }
-      throw err;
-    }
+    const res = await client.post("/v1/exports", data, {
+      responseType: "blob",
+    });
+    return res;
   },
 };

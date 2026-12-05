@@ -1,5 +1,4 @@
-import client, { isOfflineOrMockError } from "../lib/axios/client";
-import { offlineDemoStore } from "./offline-demo.store";
+import client from "../lib/axios/client";
 import { API } from "../common/constants/api-endpoints";
 import type { User } from "../common/constants/types";
 import type { BackendSiteRole } from "./auth.service";
@@ -23,28 +22,8 @@ export interface CreateUsersResponse {
   createdCount: number;
   skippedCount: number;
   uninvitedCount: number;
-  created: {
-    id: string;
-    email: string;
-    status: string;
-    activationUrl?: string | null;
-    activationExpiresAt?: string | null;
-  }[];
+  created: { id: string; email: string; status: string }[];
   skipped: { email: string; code: string; message: string }[];
-}
-
-export interface UserInviteResponse extends UserManagementDto {
-  emailSent: boolean;
-  activationUrl: string | null;
-  activationExpiresAt: string | null;
-}
-
-export interface TempPasswordResponse {
-  userId: string;
-  email: string;
-  status: string;
-  temporaryPassword: string;
-  mustChangePassword: boolean;
 }
 
 export interface ImportJobResponse {
@@ -99,13 +78,8 @@ export const userService = {
   },
 
   async listLicenses(): Promise<LicensePoolDto[]> {
-    try {
-      const { data } = await client.get<LicensePoolDto[]>("/v1/users/licenses");
-      return data;
-    } catch (err) {
-      if (isOfflineOrMockError(err)) return offlineDemoStore.listLicenses();
-      throw err;
-    }
+    const { data } = await client.get<LicensePoolDto[]>("/v1/users/licenses");
+    return data;
   },
 
   async createUsers(payload: CreateUsersPayload): Promise<CreateUsersResponse> {
@@ -144,13 +118,8 @@ export const userService = {
     return data;
   },
 
-  async resendInvite(userId: string): Promise<UserInviteResponse> {
-    const { data } = await client.post<UserInviteResponse>(`/v1/users/${userId}/resend-invite`);
-    return data;
-  },
-
-  async issueTempPassword(userId: string): Promise<TempPasswordResponse> {
-    const { data } = await client.post<TempPasswordResponse>(`/v1/users/${userId}/temp-password`);
+  async resendInvite(userId: string): Promise<UserManagementDto> {
+    const { data } = await client.post<UserManagementDto>(`/v1/users/${userId}/resend-invite`);
     return data;
   },
 

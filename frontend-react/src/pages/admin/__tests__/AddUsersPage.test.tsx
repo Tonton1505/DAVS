@@ -9,7 +9,6 @@ vi.mock("../../../services/user.service", () => ({
     list: vi.fn(),
     listLicenses: vi.fn(),
     createUsers: vi.fn(),
-    issueTempPassword: vi.fn(),
     importUsers: vi.fn(),
     getImportStatus: vi.fn(),
     downloadImportErrors: vi.fn(),
@@ -111,53 +110,5 @@ describe("AddUsersPage (UC02)", () => {
     fireEvent.change(fileInput, { target: { files: [badFile] } });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/định dạng \.csv/i);
-  });
-
-  it("BUG-USR-02: displays fallback activation link and temp password issuance when SMTP fails", async () => {
-    vi.mocked(userService.createUsers).mockResolvedValue({
-      createdCount: 1,
-      skippedCount: 0,
-      uninvitedCount: 1,
-      created: [
-        {
-          id: "u-uninvited",
-          email: "viewer.e2e@davs.local",
-          status: "UNINVITED",
-          activationUrl: "https://davs-sooty.vercel.app/accept-invite?token=one-time-tok",
-          activationExpiresAt: "2026-12-08T00:00:00Z",
-        },
-      ],
-      skipped: [],
-    });
-    vi.mocked(userService.issueTempPassword).mockResolvedValue({
-      userId: "u-uninvited",
-      email: "viewer.e2e@davs.local",
-      status: "ACTIVE",
-      temporaryPassword: "TempPass@987654",
-      mustChangePassword: true,
-    });
-
-    render(
-      <MemoryRouter>
-        <AddUsersPage />
-      </MemoryRouter>,
-    );
-
-    await waitFor(() => expect(userService.listLicenses).toHaveBeenCalled());
-
-    fireEvent.change(screen.getByRole("textbox", { name: /Tên tài khoản/i }), {
-      target: { value: "viewer.e2e@davs.local" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Thêm người dùng" }));
-
-    const urlInput = (await screen.findByLabelText(
-      "Liên kết kích hoạt của viewer.e2e@davs.local",
-    )) as HTMLInputElement;
-    expect(urlInput.value).toBe("https://davs-sooty.vercel.app/accept-invite?token=one-time-tok");
-
-    fireEvent.click(screen.getByRole("button", { name: /Tạo mật khẩu tạm/i }));
-    expect(await screen.findByTestId("temp-password-viewer.e2e@davs.local")).toHaveTextContent(
-      "TempPass@987654",
-    );
   });
 });

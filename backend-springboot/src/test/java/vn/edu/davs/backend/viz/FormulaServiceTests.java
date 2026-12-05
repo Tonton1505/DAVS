@@ -1,5 +1,7 @@
 package vn.edu.davs.backend.viz;
 
+
+import vn.edu.davs.backend.service.impl.FormulaServiceImpl;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -11,7 +13,7 @@ import vn.edu.davs.backend.dao.VizRepository;
 import vn.edu.davs.backend.dto.FormulaValidateResponse;
 import vn.edu.davs.backend.dto.SaveCalculatedFieldRequest;
 import vn.edu.davs.backend.enu.ErrorCode;
-import vn.edu.davs.backend.exception.DavsException;
+import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.service.FormulaService;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,7 +27,7 @@ class FormulaServiceTests {
     @BeforeEach
     void setUp() {
         vizRepository = mock(VizRepository.class);
-        formulaService = new FormulaService(vizRepository);
+        formulaService = new FormulaServiceImpl(vizRepository);
     }
 
     @Test

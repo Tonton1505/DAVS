@@ -3,7 +3,7 @@ package vn.edu.davs.backend.storage;
 import vn.edu.davs.backend.service.FileNameSanitizer;
 import vn.edu.davs.backend.service.MagicBytesValidator;
 
-import vn.edu.davs.backend.exception.DavsException;
+import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.enu.ErrorCode;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
@@ -34,7 +34,7 @@ class StorageValidationTests {
 
         assertThatCode(() -> validator.validate("sales.csv", csvBytes)).doesNotThrowAnyException();
         assertThatCode(() -> validator.validate("chart.png", pngHeader)).doesNotThrowAnyException();
-        assertThatCode(() -> validator.validate("book.xlsx", zipHeader)).doesNotThrowAnyException();
+        assertThatCode(() -> validator.validate("book.twbx", zipHeader)).doesNotThrowAnyException();
 
         // Spoofed EXE renamed to .csv
         assertThatThrownBy(() -> validator.validate("fake.csv", exeHeader))

@@ -1,7 +1,9 @@
 package vn.edu.davs.backend.project;
 
-import vn.edu.davs.backend.dao.WorkbookDao;
-import vn.edu.davs.backend.dao.ProjectDao;
+
+import vn.edu.davs.backend.service.impl.WorkbookServiceImpl;
+import vn.edu.davs.backend.dao.IProjectDao;
+import vn.edu.davs.backend.dao.IWorkbookDao;
 import vn.edu.davs.backend.dto.ProjectDto;
 import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
 import vn.edu.davs.backend.dto.WorkbookDto;
@@ -10,7 +12,7 @@ import vn.edu.davs.backend.enu.Bucket;
 import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.enu.SettingKey;
 import vn.edu.davs.backend.enu.SiteRole;
-import vn.edu.davs.backend.exception.DavsException;
+import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.model.DavsUser;
 import vn.edu.davs.backend.model.StoredObject;
 import vn.edu.davs.backend.service.AuditService;
@@ -44,8 +46,8 @@ import static org.mockito.Mockito.when;
  */
 class WorkbookAndVersionTests {
 
-    private WorkbookDao workbookRepository;
-    private ProjectDao projectRepository;
+    private IWorkbookDao workbookRepository;
+    private IProjectDao projectRepository;
     private ProjectService projectService;
     private PermissionService permissionService;
     private StorageService storageService;
@@ -61,8 +63,8 @@ class WorkbookAndVersionTests {
 
     @BeforeEach
     void setUp() {
-        workbookRepository = mock(WorkbookDao.class);
-        projectRepository = mock(ProjectDao.class);
+        workbookRepository = mock(IWorkbookDao.class);
+        projectRepository = mock(IProjectDao.class);
         projectService = mock(ProjectService.class);
         permissionService = mock(PermissionService.class);
         storageService = mock(StorageService.class);
@@ -71,7 +73,7 @@ class WorkbookAndVersionTests {
 
         when(settingsService.getInt(SettingKey.WORKBOOK_MAX_VERSIONS)).thenReturn(25);
 
-        workbookService = new WorkbookService(
+        workbookService = new WorkbookServiceImpl(
                 workbookRepository,
                 projectRepository,
                 projectService,
@@ -107,9 +109,9 @@ class WorkbookAndVersionTests {
     void uc08UploadWorkbookValidatesFormatPermissionDuplicateAndVirusScan() {
         MockMultipartFile invalidExt = new MockMultipartFile(
                 "file",
-                "report.exe",
+                "malware.exe",
                 "application/octet-stream",
-                "MZ".getBytes(StandardCharsets.UTF_8)
+                new byte[] {'M', 'Z', (byte) 0x90, 0x00}
         );
 
         // [5a] Invalid extension -> ERR-PRJ-04
@@ -127,11 +129,11 @@ class WorkbookAndVersionTests {
                 .isEqualTo(ErrorCode.ERR_PRJ_04);
 
         // Missing PUBLISH permission -> ERR-PRJ-03
-        MockMultipartFile validExcel = new MockMultipartFile(
+        MockMultipartFile validTwb = new MockMultipartFile(
                 "file",
-                "sales.xlsx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                new byte[]{'P', 'K', 0x03, 0x04, 0x14, 0x00}
+                "sales.twb",
+                "application/xml",
+                "<?xml version='1.0'?><workbook/>".getBytes(StandardCharsets.UTF_8)
         );
         assertThatThrownBy(() -> workbookService.uploadWorkbook(
                 projectId,
@@ -139,7 +141,7 @@ class WorkbookAndVersionTests {
                 "Desc",
                 false,
                 null,
-                validExcel,
+                validTwb,
                 viewer
         ))
                 .isInstanceOf(DavsException.class)
@@ -148,7 +150,7 @@ class WorkbookAndVersionTests {
 
         // [7a] Existing workbook without overwrite -> 409 ERR-PRJ-06
         UUID existingWbId = UUID.randomUUID();
-        WorkbookDao.WorkbookRow existingRow = new WorkbookDao.WorkbookRow(
+        IWorkbookDao.WorkbookRow existingRow = new IWorkbookDao.WorkbookRow(
                 existingWbId,
                 projectId,
                 "Default",
@@ -160,7 +162,7 @@ class WorkbookAndVersionTests {
                 "IMPORTED",
                 false,
                 128L,
-                "sales.xlsx",
+                "sales.twb",
                 Instant.now(),
                 Instant.now()
         );
@@ -173,7 +175,7 @@ class WorkbookAndVersionTests {
                 "Desc",
                 false,
                 null,
-                validExcel,
+                validTwb,
                 creator
         ))
                 .isInstanceOf(DavsException.class)
@@ -189,7 +191,7 @@ class WorkbookAndVersionTests {
                 "Desc",
                 true,
                 "Overwrite",
-                validExcel,
+                validTwb,
                 creator
         ))
                 .isInstanceOf(DavsException.class)
@@ -199,94 +201,15 @@ class WorkbookAndVersionTests {
     }
 
     @Test
-    void uc08UploadExcelWorkbookSucceeds() {
-        byte[] xlsxBytes = new byte[]{'P', 'K', 0x03, 0x04, 0x14, 0x00};
-        MockMultipartFile excelFile = new MockMultipartFile(
-                "file",
-                "sales_data.xlsx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                xlsxBytes
-        );
-        UUID wbId = UUID.randomUUID();
-        WorkbookDao.WorkbookRow savedRow = new WorkbookDao.WorkbookRow(
-                wbId,
-                projectId,
-                "Default",
-                "sales_data",
-                "Excel sales",
-                1,
-                creatorId,
-                "Creator",
-                "IMPORTED",
-                false,
-                (long) xlsxBytes.length,
-                "sales_data.xlsx",
-                Instant.now(),
-                Instant.now()
-        );
-
-        when(workbookRepository.findActiveByProjectAndName(projectId, "sales_data"))
-                .thenReturn(Optional.empty());
-        when(storageService.put(eq(Bucket.WORKBOOKS), anyString(), anyString(), any(), any(), anyLong()))
-                .thenReturn(new StoredObject(
-                        Bucket.WORKBOOKS,
-                        "projects/" + projectId + "/sales_data.xlsx",
-                        "sales_data.xlsx",
-                        xlsxBytes.length,
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                ));
-        when(workbookRepository.insertWorkbook(
-                eq(projectId),
-                eq("sales_data"),
-                eq("Excel sales"),
-                eq(creatorId),
-                anyString(),
-                eq(false)
-        )).thenReturn(wbId);
-        when(workbookRepository.findById(wbId)).thenReturn(Optional.of(savedRow));
-        when(workbookRepository.toDto(savedRow)).thenReturn(new WorkbookDto(
-                wbId,
-                projectId,
-                "Default",
-                "sales_data",
-                "Excel sales",
-                1,
-                creatorId,
-                "Creator",
-                "IMPORTED",
-                false,
-                (long) xlsxBytes.length,
-                "sales_data.xlsx",
-                List.of(),
-                Instant.now(),
-                Instant.now()
-        ));
-
-        WorkbookDto result = workbookService.uploadWorkbook(
-                projectId,
-                null,
-                "Excel sales",
-                false,
-                "Upload Excel",
-                excelFile,
-                creator
-        );
-
-        assertThat(result.name()).isEqualTo("sales_data");
-        assertThat(result.fileName()).isEqualTo("sales_data.xlsx");
-        assertThat(result.currentVersion()).isEqualTo(1);
-    }
-
-    @Test
     void uc08UploadOverwriteIncrementsVersionAndPrunesOldestExceedingMaxVersions() {
-        MockMultipartFile validExcel = new MockMultipartFile(
+        MockMultipartFile validTwb = new MockMultipartFile(
                 "file",
-                "sales_v2.xlsx",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                new byte[]{'P', 'K', 0x03, 0x04, 0x14, 0x00}
+                "sales_v2.twb",
+                "application/xml",
+                "<?xml version='1.0'?><workbook/>".getBytes(StandardCharsets.UTF_8)
         );
         UUID wbId = UUID.randomUUID();
-        WorkbookDao.WorkbookRow v25Row = new WorkbookDao.WorkbookRow(
+        IWorkbookDao.WorkbookRow v25Row = new IWorkbookDao.WorkbookRow(
                 wbId,
                 projectId,
                 "Default",
@@ -298,11 +221,11 @@ class WorkbookAndVersionTests {
                 "IMPORTED",
                 false,
                 256L,
-                "sales_v2.xlsx",
+                "sales_v2.twb",
                 Instant.now(),
                 Instant.now()
         );
-        WorkbookDao.WorkbookRow v26Row = new WorkbookDao.WorkbookRow(
+        IWorkbookDao.WorkbookRow v26Row = new IWorkbookDao.WorkbookRow(
                 wbId,
                 projectId,
                 "Default",
@@ -314,7 +237,7 @@ class WorkbookAndVersionTests {
                 "IMPORTED",
                 false,
                 256L,
-                "sales_v2.xlsx",
+                "sales_v2.twb",
                 Instant.now(),
                 Instant.now()
         );
@@ -324,19 +247,19 @@ class WorkbookAndVersionTests {
         when(storageService.put(eq(Bucket.WORKBOOKS), anyString(), anyString(), any(), any(), anyLong()))
                 .thenReturn(new StoredObject(
                         Bucket.WORKBOOKS,
-                        "projects/" + projectId + "/obj-26.xlsx",
-                        "sales_v2.xlsx",
+                        "projects/" + projectId + "/obj-26.twb",
+                        "sales_v2.twb",
                         256L,
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        "application/xml"
                 ));
 
         UUID v1VersionId = UUID.randomUUID();
-        WorkbookDao.VersionRow oldestV1 = new WorkbookDao.VersionRow(
+        IWorkbookDao.VersionRow oldestV1 = new IWorkbookDao.VersionRow(
                 v1VersionId,
                 wbId,
                 1,
-                "projects/" + projectId + "/obj-1.xlsx",
-                "sales_v1.xlsx",
+                "projects/" + projectId + "/obj-1.twb",
+                "sales_v1.twb",
                 100L,
                 "Initial",
                 creatorId,
@@ -365,7 +288,7 @@ class WorkbookAndVersionTests {
                 "IMPORTED",
                 false,
                 256L,
-                "sales_v2.xlsx",
+                "sales_v2.twb",
                 List.of(),
                 Instant.now(),
                 Instant.now()
@@ -377,7 +300,7 @@ class WorkbookAndVersionTests {
                 "Updated",
                 true,
                 "Version 26",
-                validExcel,
+                validTwb,
                 creator
         );
 
@@ -389,7 +312,7 @@ class WorkbookAndVersionTests {
     @Test
     void uc10RestoreDownloadAndDeleteVersionFlow() {
         UUID wbId = UUID.randomUUID();
-        WorkbookDao.WorkbookRow wbRow = new WorkbookDao.WorkbookRow(
+        IWorkbookDao.WorkbookRow wbRow = new IWorkbookDao.WorkbookRow(
                 wbId,
                 projectId,
                 "Default",
@@ -401,19 +324,19 @@ class WorkbookAndVersionTests {
                 "IMPORTED",
                 false,
                 512L,
-                "finance.xlsx",
+                "finance.twb",
                 Instant.now(),
                 Instant.now()
         );
         when(workbookRepository.findById(wbId)).thenReturn(Optional.of(wbRow));
 
         UUID v1Id = UUID.randomUUID();
-        WorkbookDao.VersionRow v1Row = new WorkbookDao.VersionRow(
+        IWorkbookDao.VersionRow v1Row = new IWorkbookDao.VersionRow(
                 v1Id,
                 wbId,
                 1,
-                "projects/obj-v1.xlsx",
-                "finance_v1.xlsx",
+                "projects/obj-v1.twb",
+                "finance_v1.twb",
                 400L,
                 "Initial",
                 creatorId,
@@ -422,12 +345,12 @@ class WorkbookAndVersionTests {
                 false,
                 false
         );
-        WorkbookDao.VersionRow purgedRow = new WorkbookDao.VersionRow(
+        IWorkbookDao.VersionRow purgedRow = new IWorkbookDao.VersionRow(
                 UUID.randomUUID(),
                 wbId,
                 0,
-                "projects/obj-v0.xlsx",
-                "finance_v0.xlsx",
+                "projects/obj-v0.twb",
+                "finance_v0.twb",
                 300L,
                 "Purged",
                 creatorId,
@@ -462,12 +385,12 @@ class WorkbookAndVersionTests {
 
         // BUS-PRJ-17: Restoring v1 when current is v2 creates v3 without deleting v1 or v2
         when(workbookRepository.findVersion(wbId, 1, 2)).thenReturn(Optional.of(v1Row));
-        WorkbookDao.VersionRow v3Row = new WorkbookDao.VersionRow(
+        IWorkbookDao.VersionRow v3Row = new IWorkbookDao.VersionRow(
                 UUID.randomUUID(),
                 wbId,
                 3,
-                "projects/obj-v1.xlsx",
-                "finance_v1.xlsx",
+                "projects/obj-v1.twb",
+                "finance_v1.twb",
                 400L,
                 "Khôi phục từ v1",
                 creatorId,
@@ -489,10 +412,10 @@ class WorkbookAndVersionTests {
         verify(workbookRepository).updateCurrentVersion(wbId, 3, false);
 
         // [3a] Download version
-        when(storageService.get(Bucket.WORKBOOKS, "projects/obj-v1.xlsx"))
+        when(storageService.get(Bucket.WORKBOOKS, "projects/obj-v1.twb"))
                 .thenReturn(new ByteArrayInputStream("<workbook/>".getBytes(StandardCharsets.UTF_8)));
         WorkbookService.DownloadedVersion dl = workbookService.downloadVersion(wbId, 1, creator);
-        assertThat(dl.fileName()).isEqualTo("finance_v1.xlsx");
+        assertThat(dl.fileName()).isEqualTo("finance_v1.twb");
         assertThat(dl.content()).isNotEmpty();
 
         // [3b] Cannot delete current version (v2)

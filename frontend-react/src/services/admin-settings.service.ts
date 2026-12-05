@@ -3,7 +3,7 @@ import client from "../lib/axios/client";
 export interface SystemSettingDto {
   key: string;
   value: string;
-  valueType: "STRING" | "INT" | "LONG" | "BOOLEAN" | "JSON";
+  valueType: "STRING" | "INT" | "BOOLEAN" | "JSON";
   description: string | null;
   updatedAt: string;
   updatedBy: string | null;

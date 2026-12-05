@@ -1,11 +1,13 @@
 package vn.edu.davs.backend.viewer;
 
+
+import vn.edu.davs.backend.service.impl.CustomViewServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import vn.edu.davs.backend.exception.DavsException;
-import vn.edu.davs.backend.dao.CustomViewDao;
-import vn.edu.davs.backend.dao.DashboardDao;
-import vn.edu.davs.backend.dao.WorkbookDao;
-import vn.edu.davs.backend.dao.ProjectDao;
+import vn.edu.davs.backend.common.exception.DavsException;
+import vn.edu.davs.backend.dao.ICustomViewDao;
+import vn.edu.davs.backend.dao.IDashboardDao;
+import vn.edu.davs.backend.dao.IProjectDao;
+import vn.edu.davs.backend.dao.IWorkbookDao;
 import vn.edu.davs.backend.dto.CreateCustomViewRequest;
 import vn.edu.davs.backend.dto.CustomViewDto;
 import vn.edu.davs.backend.dto.DashboardDto;
@@ -43,13 +45,13 @@ import static org.mockito.Mockito.when;
 class CustomViewAndSaveAsTests {
 
     @Mock
-    private CustomViewDao customViewRepository;
+    private ICustomViewDao customViewRepository;
     @Mock
-    private DashboardDao dashboardRepository;
+    private IDashboardDao dashboardRepository;
     @Mock
-    private WorkbookDao workbookRepository;
+    private IWorkbookDao workbookRepository;
     @Mock
-    private ProjectDao projectRepository;
+    private IProjectDao projectRepository;
     @Mock
     private PermissionService permissionService;
     @Mock
@@ -64,7 +66,7 @@ class CustomViewAndSaveAsTests {
 
     @BeforeEach
     void setUp() {
-        customViewService = new CustomViewService(
+        customViewService = new CustomViewServiceImpl(
                 customViewRepository,
                 dashboardRepository,
                 workbookRepository,
@@ -152,9 +154,9 @@ class CustomViewAndSaveAsTests {
         );
         when(permissionService.can(eq(author), eq(Capability.PUBLISH), any(ResourceRef.class))).thenReturn(true);
 
-        WorkbookDao.WorkbookRow source = new WorkbookDao.WorkbookRow(
+        IWorkbookDao.WorkbookRow source = new IWorkbookDao.WorkbookRow(
                 sourceWbId, UUID.randomUUID(), "Project", "Source", "Desc", 1, author.getId(), "Author",
-                "IMPORTED", false, 1024L, "source.xlsx", Instant.now(), Instant.now()
+                "IMPORTED", false, 1024L, "source.twbx", Instant.now(), Instant.now()
         );
         when(workbookRepository.findById(sourceWbId)).thenReturn(Optional.of(source));
         when(workbookRepository.findActiveByProjectAndName(targetProjId, "Workbook Copy")).thenReturn(Optional.empty());
@@ -163,15 +165,15 @@ class CustomViewAndSaveAsTests {
                 eq(author.getId()), anyString(), eq(false)))
                 .thenReturn(copyWbId);
 
-        WorkbookDao.WorkbookRow copyRow = new WorkbookDao.WorkbookRow(
+        IWorkbookDao.WorkbookRow copyRow = new IWorkbookDao.WorkbookRow(
                 copyWbId, targetProjId, "Project", "Workbook Copy", "Mô tả copy", 1, author.getId(), "Author",
-                "IMPORTED", false, 1024L, "copy.xlsx", Instant.now(), Instant.now()
+                "IMPORTED", false, 1024L, "copy.twbx", Instant.now(), Instant.now()
         );
         when(workbookRepository.findById(copyWbId)).thenReturn(Optional.of(copyRow));
 
         WorkbookDto copyDto = new WorkbookDto(
                 copyWbId, targetProjId, "Project", "Workbook Copy", "Mô tả copy", 1, author.getId(),
-                "Author", "IMPORTED", false, 1024L, "copy.xlsx", List.of(), Instant.now(), Instant.now()
+                "Author", "IMPORTED", false, 1024L, "copy.twbx", List.of(), Instant.now(), Instant.now()
         );
         when(workbookRepository.toDto(copyRow)).thenReturn(copyDto);
 

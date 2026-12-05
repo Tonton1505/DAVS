@@ -12,7 +12,6 @@ import { useAuthStore } from "./stores/auth.store";
 import { roleCan, routeAccess } from "./common/permission-config/role-permissions";
 import { MESSAGES } from "./common/constants/messages";
 import LoginPage from "./pages/auth/LoginPage";
-import AcceptInvitePage from "./pages/auth/AcceptInvitePage";
 import HomePage from "./pages/viewer/HomePage";
 import DashboardViewPage from "./pages/viewer/DashboardViewPage";
 import ExplorePage from "./pages/explorer/ExplorePage";
@@ -40,10 +39,7 @@ import ComponentsDemoPage from "./pages/dev/ComponentsDemoPage";
 function Guard() {
   const role = useAuthStore((s) => s.role),
     loc = useLocation();
-  if (!role) {
-    const redirectParam = loc.pathname && loc.pathname !== "/" ? `?redirect=${encodeURIComponent(loc.pathname + loc.search)}` : "";
-    return <Navigate to={`/login${redirectParam}`} replace />;
-  }
+  if (!role) return <Navigate to="/login" replace />;
   const rule = routeAccess.find(([re]) => re.test(loc.pathname));
   if (rule && !roleCan(role, rule[1])) return <Navigate to="/403" replace />;
   return <Outlet />;
@@ -70,8 +66,6 @@ function ErrorPage({ code }: { code: "403" | "404" }) {
 
 const router = createBrowserRouter([
   { path: "/login", Component: LoginPage },
-  { path: "/login/oidc/callback", Component: LoginPage },
-  { path: "/accept-invite", Component: AcceptInvitePage },
   { path: "/dev/components", Component: ComponentsDemoPage },
   { path: "/dev/canvas", Component: CanvasDemoPage },
   {
@@ -86,7 +80,6 @@ const router = createBrowserRouter([
           { path: "projects/:id", Component: ProjectsPage },
           { path: "projects/:id/permissions", Component: ProjectPermissionsPage },
           { path: "dashboards/:id", Component: DashboardViewPage },
-          { path: "view/:dashboardId", Component: DashboardViewPage },
           { path: "dashboards/:id/design", Component: DashboardDesignerPage },
           { path: "explore", Component: ExplorePage },
           { path: "explore/:sourceId", Component: AdHocAnalysisPage },

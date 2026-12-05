@@ -35,10 +35,6 @@ public enum ErrorCode {
             "ERR-AUTH-05",
             HttpStatus.UNAUTHORIZED,
             "Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại."),
-    ERR_AUTH_06(
-            "ERR-AUTH-06",
-            HttpStatus.BAD_REQUEST,
-            "Liên kết kích hoạt không hợp lệ, đã được sử dụng hoặc đã hết hạn."),
 
     // --- Users & Roles (UC02, UC03) ---
     ERR_USR_01(
@@ -65,11 +61,6 @@ public enum ErrorCode {
             "ERR-USR-06",
             HttpStatus.UNPROCESSABLE_ENTITY,
             "Vai trò của người dùng không đủ để sở hữu nội dung này."),
-    ERR_USR_LAST_ADMIN(
-            "ERR-USR-LAST-ADMIN",
-            HttpStatus.CONFLICT,
-            "Hệ thống phải có ít nhất 01 Quản trị viên đang hoạt động."
-                    + " Không thể vô hiệu hóa, hạ vai trò hoặc xóa quản trị viên cuối cùng."),
 
     // --- Groups (UC04) ---
     ERR_GRP_01(
@@ -93,7 +84,7 @@ public enum ErrorCode {
     ERR_PRJ_04(
             "ERR-PRJ-04",
             HttpStatus.BAD_REQUEST,
-            "Chỉ hỗ trợ tệp .xlsx, .xls hoặc .csv."),
+            "Định dạng tệp không được hỗ trợ (.twb, .twbx, .pdf, .xlsx, .xls, .docx, .pptx, .csv, .json, .xml, .zip, ảnh)."),
     ERR_PRJ_05(
             "ERR-PRJ-05",
             HttpStatus.PAYLOAD_TOO_LARGE,

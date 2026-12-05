@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import {
   Button,
@@ -14,12 +14,9 @@ import {
   type AuditLogResponse,
   type SystemSettingDto,
 } from "../../services/admin-settings.service";
-import { extractApiError } from "../../lib/axios/client";
 import ConnectedAppsTab from "./ConnectedAppsTab";
 import IntegrationsTab from "./IntegrationsTab";
 import RowSecurityTab from "./RowSecurityTab";
-
-const AUDIT_PAGE_SIZE = 25;
 
 export default function SettingsPage() {
   const location = useLocation();
@@ -36,23 +33,6 @@ export default function SettingsPage() {
 
   const [auditLogs, setAuditLogs] = useState<AuditLogResponse[]>([]);
   const [auditLoading, setAuditLoading] = useState(true);
-  const [auditPage, setAuditPage] = useState(0);
-  const [auditTotal, setAuditTotal] = useState(0);
-
-  const loadAuditLogs = useCallback(async (pageIndex: number) => {
-    setAuditLoading(true);
-    try {
-      const page = await adminSettingsService.listAuditLogs(pageIndex, AUDIT_PAGE_SIZE);
-      setAuditLogs(page.content ?? []);
-      setAuditTotal(page.totalElements ?? 0);
-      setAuditPage(page.page ?? pageIndex);
-    } catch {
-      setAuditLogs([]);
-      setAuditTotal(0);
-    } finally {
-      setAuditLoading(false);
-    }
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,18 +53,12 @@ export default function SettingsPage() {
       });
 
     adminSettingsService
-      .listAuditLogs(0, AUDIT_PAGE_SIZE)
+      .listAuditLogs(0, 25)
       .then((page) => {
-        if (!cancelled) {
-          setAuditLogs(page.content ?? []);
-          setAuditTotal(page.totalElements ?? 0);
-        }
+        if (!cancelled) setAuditLogs(page.content ?? []);
       })
       .catch(() => {
-        if (!cancelled) {
-          setAuditLogs([]);
-          setAuditTotal(0);
-        }
+        if (!cancelled) setAuditLogs([]);
       })
       .finally(() => {
         if (!cancelled) setAuditLoading(false);
@@ -102,12 +76,8 @@ export default function SettingsPage() {
       const updated = await adminSettingsService.updateSettings(draft);
       setSettings(updated);
       setSaveNotice({ type: "success", text: "Đã lưu cấu hình hệ thống." });
-    } catch (err) {
-      const parsed = extractApiError(err);
-      setSaveNotice({
-        type: "error",
-        text: parsed?.message || "Không thể lưu cấu hình hệ thống.",
-      });
+    } catch {
+      setSaveNotice({ type: "error", text: "Không thể lưu cấu hình hệ thống." });
     } finally {
       setSaving(false);
     }
@@ -116,14 +86,7 @@ export default function SettingsPage() {
   return (
     <>
       <PageHeader title="Cài đặt" eyebrow="Quản trị" />
-      <Tabs
-        defaultValue={initialTab}
-        onValueChange={(value) => {
-          if (value === "audit") {
-            void loadAuditLogs(auditPage);
-          }
-        }}
-      >
+      <Tabs defaultValue={initialTab}>
         <TabsList>
           <TabsTrigger value="general">Chung</TabsTrigger>
           <TabsTrigger value="integrations">Tích hợp</TabsTrigger>
@@ -185,13 +148,7 @@ export default function SettingsPage() {
         <TabsContent value="rls" className="pt-6">
           <RowSecurityTab />
         </TabsContent>
-        <TabsContent value="audit" className="pt-6 space-y-3">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>Tổng cộng {auditTotal} sự kiện kiểm toán</span>
-            <Button type="button" onClick={() => void loadAuditLogs(auditPage)} disabled={auditLoading}>
-              Làm mới
-            </Button>
-          </div>
+        <TabsContent value="audit" className="pt-6">
           <div className="overflow-hidden rounded-xl border">
             <table className="w-full text-left text-sm">
               <thead className="bg-muted">
@@ -232,27 +189,6 @@ export default function SettingsPage() {
               </tbody>
             </table>
           </div>
-          {auditTotal > AUDIT_PAGE_SIZE && (
-            <div className="flex items-center justify-end gap-2 text-xs">
-              <Button
-                type="button"
-                disabled={auditPage <= 0 || auditLoading}
-                onClick={() => void loadAuditLogs(auditPage - 1)}
-              >
-                Trang trước
-              </Button>
-              <span>
-                Trang {auditPage + 1} / {Math.max(1, Math.ceil(auditTotal / AUDIT_PAGE_SIZE))}
-              </span>
-              <Button
-                type="button"
-                disabled={(auditPage + 1) * AUDIT_PAGE_SIZE >= auditTotal || auditLoading}
-                onClick={() => void loadAuditLogs(auditPage + 1)}
-              >
-                Trang sau
-              </Button>
-            </div>
-          )}
         </TabsContent>
       </Tabs>
     </>

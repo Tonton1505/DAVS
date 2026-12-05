@@ -1,5 +1,7 @@
 package vn.edu.davs.backend.viz;
 
+
+import vn.edu.davs.backend.service.impl.DashboardServiceImpl;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -12,7 +14,7 @@ import vn.edu.davs.backend.dto.DashboardDto;
 import vn.edu.davs.backend.dto.DashboardTileDto;
 import vn.edu.davs.backend.dto.SaveDashboardRequest;
 import vn.edu.davs.backend.enu.ErrorCode;
-import vn.edu.davs.backend.exception.DavsException;
+import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.service.DashboardService;
 import java.time.Instant;
 import java.util.List;
@@ -29,7 +31,7 @@ class DashboardServiceTests {
     @BeforeEach
     void setUp() {
         vizRepository = mock(VizRepository.class);
-        dashboardService = new DashboardService(vizRepository);
+        dashboardService = new DashboardServiceImpl(vizRepository);
     }
 
     @Test

@@ -8,10 +8,6 @@ import vn.edu.davs.backend.enu.SiteRole;
 public record UpdateGroupRequest(
         String name,
         String description,
-        SiteRole minRole,
-        Boolean clearMinRole
+        SiteRole minRole
 ) {
-    public UpdateGroupRequest(String name, String description, SiteRole minRole) {
-        this(name, description, minRole, null);
-    }
 }

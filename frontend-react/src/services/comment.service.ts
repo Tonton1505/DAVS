@@ -1,6 +1,5 @@
-import client, { isOfflineOrMockError } from "../lib/axios/client";
+import client from "../lib/axios/client";
 import type { Comment } from "../common/constants/types";
-import { offlineDemoStore } from "./offline-demo.store";
 
 export interface CommentDto {
   id: string;
@@ -15,8 +14,6 @@ export interface CommentDto {
   snapshotUrl: string | null;
   canEdit: boolean;
   canDelete: boolean;
-  editable?: boolean;
-  deletable?: boolean;
   createdAt: string;
   updatedAt: string;
   replies: CommentDto[];
@@ -39,30 +36,17 @@ export interface CreateReplyRequest {
   mentions?: string[];
 }
 
-function normalizeComment(raw: CommentDto): CommentDto {
-  return {
-    ...raw,
-    canEdit: raw.canEdit ?? raw.editable ?? false,
-    canDelete: raw.canDelete ?? raw.deletable ?? false,
-    replies: Array.isArray(raw.replies) ? raw.replies.map(normalizeComment) : [],
-  };
-}
-
 export const commentService = {
   list: async (): Promise<Comment[]> => {
     try {
-      const list = await commentService.listByResource(
-        "DASHBOARD",
-        "00000000-0000-0000-0000-000000000501",
+      const res = await client.get<CommentDto[]>(
+        "/v1/resources/DASHBOARD/00000000-0000-0000-0000-000000000501/comments"
       );
-      return list.map((c) => ({
+      return res.data.map((c) => ({
         id: c.id,
         author: c.authorName || c.authorEmail,
         body: c.text,
-        time: new Date(c.createdAt).toLocaleTimeString("vi-VN", {
-          hour: "2-digit",
-          minute: "2-digit",
-        }),
+        time: new Date(c.createdAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
         mine: c.canEdit,
         snapshot: !!c.snapshotUrl,
       }));
@@ -72,67 +56,25 @@ export const commentService = {
   },
 
   listByResource: async (resourceType: string, resourceId: string) => {
-    try {
-      const res = await client.get<CommentDto[]>(
-        `/v1/resources/${resourceType}/${resourceId}/comments`,
-      );
-      return res.data.map(normalizeComment);
-    } catch (err) {
-      if (isOfflineOrMockError(err)) {
-        return offlineDemoStore.listComments(resourceType, resourceId);
-      }
-      throw err;
-    }
+    const res = await client.get<CommentDto[]>(`/v1/resources/${resourceType}/${resourceId}/comments`);
+    return res.data;
   },
 
   create: async (resourceType: string, resourceId: string, data: CreateCommentRequest) => {
-    try {
-      const res = await client.post<CommentDto>(
-        `/v1/resources/${resourceType}/${resourceId}/comments`,
-        data,
-      );
-      return normalizeComment(res.data);
-    } catch (err) {
-      if (isOfflineOrMockError(err)) {
-        return offlineDemoStore.createComment(resourceType, resourceId, data);
-      }
-      throw err;
-    }
+    const res = await client.post<CommentDto>(`/v1/resources/${resourceType}/${resourceId}/comments`, data);
+    return res.data;
   },
 
   update: async (commentId: string, data: UpdateCommentRequest) => {
-    try {
-      await client.put(`/v1/comments/${commentId}`, data);
-    } catch (err) {
-      if (isOfflineOrMockError(err)) {
-        offlineDemoStore.updateComment(commentId, data.text);
-        return;
-      }
-      throw err;
-    }
+    await client.put(`/v1/comments/${commentId}`, data);
   },
 
   delete: async (commentId: string) => {
-    try {
-      await client.delete(`/v1/comments/${commentId}`);
-    } catch (err) {
-      if (isOfflineOrMockError(err)) {
-        offlineDemoStore.deleteComment(commentId);
-        return;
-      }
-      throw err;
-    }
+    await client.delete(`/v1/comments/${commentId}`);
   },
 
   reply: async (commentId: string, data: CreateReplyRequest) => {
-    try {
-      const res = await client.post<CommentDto>(`/v1/comments/${commentId}/replies`, data);
-      return normalizeComment(res.data);
-    } catch (err) {
-      if (isOfflineOrMockError(err)) {
-        return offlineDemoStore.replyComment(commentId, data);
-      }
-      throw err;
-    }
+    const res = await client.post<CommentDto>(`/v1/comments/${commentId}/replies`, data);
+    return res.data;
   },
 };

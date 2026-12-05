@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Copy, KeyRound, Mail, Plus, Search, Shield, Trash2, UserCheck, UserX } from "lucide-react";
+import { AlertCircle, Mail, Plus, Search, Shield, Trash2, UserCheck, UserX } from "lucide-react";
 import { useNavigate } from "react-router";
 import {
   Badge,
@@ -18,8 +18,6 @@ import type { BackendSiteRole } from "../../services/auth.service";
 import {
   userService,
   type LicensePoolDto,
-  type TempPasswordResponse,
-  type UserInviteResponse,
   type UserManagementDto,
 } from "../../services/user.service";
 import { useUIStore } from "../../stores/ui.store";
@@ -57,11 +55,8 @@ export default function UsersPage() {
   const [batchRole, setBatchRole] = useState<BackendSiteRole>("EXPLORER");
 
   const [deleteTarget, setDeleteTarget] = useState<UserManagementDto | null>(null);
-  const [ownerCandidates, setOwnerCandidates] = useState<UserManagementDto[]>([]);
   const [newOwnerId, setNewOwnerId] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const [inviteFallback, setInviteFallback] = useState<UserInviteResponse | null>(null);
-  const [tempPasswordModal, setTempPasswordModal] = useState<TempPasswordResponse | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -104,14 +99,13 @@ export default function UsersPage() {
   };
 
   const eligibleOwners = useMemo(() => {
-    const source = ownerCandidates.length > 0 ? ownerCandidates : users;
-    return source.filter(
+    return users.filter(
       (u) =>
         u.id !== deleteTarget?.id &&
         u.status !== "DISABLED" &&
         (u.siteRole === "SITE_ADMIN" || u.siteRole === "CREATOR"),
     );
-  }, [ownerCandidates, users, deleteTarget]);
+  }, [users, deleteTarget]);
 
   const handleRoleChange = async (userId: string, newRole: BackendSiteRole) => {
     setApiError("");
@@ -159,13 +153,8 @@ export default function UsersPage() {
   const handleResendInvite = async (user: UserManagementDto) => {
     setApiError("");
     try {
-      const res = await userService.resendInvite(user.id);
-      if (res && !res.emailSent && res.activationUrl) {
-        setInviteFallback(res);
-        toast(`Chưa gửi được email tới ${user.email}. Đã tạo liên kết kích hoạt dự phòng.`);
-      } else {
-        toast(`Đã gửi lại lời mời tới ${user.email}`);
-      }
+      await userService.resendInvite(user.id);
+      toast(`Đã gửi lại lời mời tới ${user.email}`);
       await loadData();
     } catch (err) {
       const parsed = extractApiError(err);
@@ -173,44 +162,16 @@ export default function UsersPage() {
     }
   };
 
-  const handleIssueTempPassword = async (user: UserManagementDto) => {
-    setApiError("");
-    try {
-      const res = await userService.issueTempPassword(user.id);
-      setTempPasswordModal(res);
-      toast(`Đã tạo mật khẩu tạm cho ${user.email}`);
-      await loadData();
-    } catch (err) {
-      const parsed = extractApiError(err);
-      setApiError(parsed?.message || "Không thể tạo mật khẩu tạm.");
-    }
-  };
-
-  const openDeleteModal = async (user: UserManagementDto) => {
+  const openDeleteModal = (user: UserManagementDto) => {
     setApiError("");
     setDeleteTarget(user);
-    const localEligible = users.find(
+    const firstEligible = users.find(
       (u) =>
         u.id !== user.id &&
         u.status !== "DISABLED" &&
         (u.siteRole === "SITE_ADMIN" || u.siteRole === "CREATOR"),
     );
-    setNewOwnerId(localEligible?.id ?? "");
-    try {
-      const [adminsRes, creatorsRes] = await Promise.all([
-        userService.searchUsers({ role: "SITE_ADMIN", page: 0, size: 100 }),
-        userService.searchUsers({ role: "CREATOR", page: 0, size: 100 }),
-      ]);
-      const combined = [...(adminsRes.content ?? []), ...(creatorsRes.content ?? [])].filter(
-        (u) => u.id !== user.id && u.status !== "DISABLED",
-      );
-      setOwnerCandidates(combined);
-      if (combined.length > 0 && !combined.some((u) => u.id === localEligible?.id)) {
-        setNewOwnerId(combined[0].id);
-      }
-    } catch {
-      // Fallback to currently loaded table rows if dedicated query fails
-    }
+    setNewOwnerId(firstEligible?.id ?? "");
   };
 
   const confirmDeleteUser = async () => {
@@ -438,19 +399,6 @@ export default function UsersPage() {
                     Mời lại
                   </Button>
                 )}
-                {x.status !== "DISABLED" && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-8 px-2 text-xs"
-                    aria-label={`Tạo mật khẩu tạm cho ${x.email}`}
-                    title="Cấp mật khẩu tạm một lần"
-                    onClick={() => handleIssueTempPassword(x)}
-                  >
-                    <KeyRound className="size-3.5" />
-                    Mật khẩu tạm
-                  </Button>
-                )}
                 <Button
                   type="button"
                   variant="ghost"
@@ -533,94 +481,6 @@ export default function UsersPage() {
                 onClick={confirmDeleteUser}
               >
                 Xác nhận xóa
-              </Button>
-            </div>
-          </div>
-        )}
-      </Dialog>
-
-      <Dialog
-        open={!!inviteFallback}
-        onOpenChange={(open) => !open && setInviteFallback(null)}
-        title="Liên kết kích hoạt dự phòng"
-        description={
-          inviteFallback
-            ? `Hệ thống SMTP chưa gửi được email tới ${inviteFallback.email}. Hãy sao chép liên kết dùng một lần dưới đây để gửi trực tiếp cho người dùng.`
-            : undefined
-        }
-      >
-        {inviteFallback && (
-          <div className="space-y-4">
-            <div>
-              <Label htmlFor="fallback-invite-url">Liên kết kích hoạt</Label>
-              <Input
-                id="fallback-invite-url"
-                readOnly
-                value={inviteFallback.activationUrl ?? ""}
-                className="font-mono text-xs"
-              />
-              {inviteFallback.activationExpiresAt && (
-                <div className="mt-1 text-xs text-muted-foreground">
-                  Hết hạn lúc:{" "}
-                  {new Date(inviteFallback.activationExpiresAt).toLocaleString("vi-VN")}
-                </div>
-              )}
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button type="button" onClick={() => setInviteFallback(null)}>
-                Đóng
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(inviteFallback.activationUrl ?? "");
-                  toast(`Đã sao chép liên kết kích hoạt cho ${inviteFallback.email}`);
-                }}
-              >
-                <Copy className="size-4" />
-                Sao chép liên kết
-              </Button>
-            </div>
-          </div>
-        )}
-      </Dialog>
-
-      <Dialog
-        open={!!tempPasswordModal}
-        onOpenChange={(open) => !open && setTempPasswordModal(null)}
-        title="Mật khẩu tạm thời"
-        description={
-          tempPasswordModal
-            ? `Mật khẩu tạm cho ${tempPasswordModal.email}. Người dùng bắt buộc đổi mật khẩu ở lần đăng nhập đầu tiên.`
-            : undefined
-        }
-      >
-        {tempPasswordModal && (
-          <div className="space-y-4">
-            <div>
-              <Label htmlFor="issued-temp-password">Mật khẩu tạm (chỉ hiển thị một lần)</Label>
-              <Input
-                id="issued-temp-password"
-                readOnly
-                value={tempPasswordModal.temporaryPassword}
-                className="font-mono text-sm font-semibold"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button type="button" onClick={() => setTempPasswordModal(null)}>
-                Đóng
-              </Button>
-              <Button
-                type="button"
-                variant="primary"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(tempPasswordModal.temporaryPassword);
-                  toast(`Đã sao chép mật khẩu tạm cho ${tempPasswordModal.email}`);
-                }}
-              >
-                <Copy className="size-4" />
-                Sao chép mật khẩu
               </Button>
             </div>
           </div>

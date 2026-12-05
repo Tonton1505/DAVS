@@ -99,13 +99,11 @@ public class AuthRateLimitFilter extends OncePerRequestFilter {
         filterChain.doFilter(request, response);
     }
 
-    private String resolveClientIp(HttpServletRequest request) {
-        if (securityProperties.getRateLimit().isTrustForwardedHeaders()) {
-            String forwardedFor = request.getHeader("X-Forwarded-For");
-            if (forwardedFor != null && !forwardedFor.isBlank()) {
-                int commaIdx = forwardedFor.indexOf(',');
-                return (commaIdx > 0 ? forwardedFor.substring(0, commaIdx) : forwardedFor).trim();
-            }
+    private static String resolveClientIp(HttpServletRequest request) {
+        String forwardedFor = request.getHeader("X-Forwarded-For");
+        if (forwardedFor != null && !forwardedFor.isBlank()) {
+            int commaIdx = forwardedFor.indexOf(',');
+            return (commaIdx > 0 ? forwardedFor.substring(0, commaIdx) : forwardedFor).trim();
         }
         String remoteAddr = request.getRemoteAddr();
         return remoteAddr != null ? remoteAddr : "unknown";

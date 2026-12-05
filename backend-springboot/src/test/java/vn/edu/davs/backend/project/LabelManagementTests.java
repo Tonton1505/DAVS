@@ -1,13 +1,15 @@
 package vn.edu.davs.backend.project;
 
-import vn.edu.davs.backend.dao.LabelDao;
+
+import vn.edu.davs.backend.service.impl.LabelServiceImpl;
+import vn.edu.davs.backend.dao.ILabelDao;
 import vn.edu.davs.backend.dto.CreateLabelRequest;
 import vn.edu.davs.backend.dto.LabelCategoryDto;
 import vn.edu.davs.backend.dto.LabelDto;
 import vn.edu.davs.backend.dto.LabelTargetRequest;
 import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.enu.SiteRole;
-import vn.edu.davs.backend.exception.DavsException;
+import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.model.DavsUser;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.LabelService;
@@ -31,7 +33,7 @@ import static org.mockito.Mockito.when;
  */
 class LabelManagementTests {
 
-    private LabelDao labelRepository;
+    private ILabelDao labelRepository;
     private AuditService auditService;
     private LabelService labelService;
 
@@ -43,9 +45,9 @@ class LabelManagementTests {
 
     @BeforeEach
     void setUp() {
-        labelRepository = mock(LabelDao.class);
+        labelRepository = mock(ILabelDao.class);
         auditService = mock(AuditService.class);
-        labelService = new LabelService(labelRepository, auditService);
+        labelService = new LabelServiceImpl(labelRepository, auditService);
 
         categoryId = UUID.randomUUID();
         creatorId = UUID.randomUUID();

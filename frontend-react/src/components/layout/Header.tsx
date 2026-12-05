@@ -5,7 +5,6 @@ import { Button, IconButton, Input } from "../ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { useNotificationStore } from "../../stores/notification.store";
 import { useUIStore } from "../../stores/ui.store";
-import { authApi } from "../../services/auth.service";
 import { ROLE_LABELS } from "../../common/constants/app-constants";
 
 export default function Header() {
@@ -74,12 +73,18 @@ export default function Header() {
           {notice && (
             <div className="absolute right-0 top-11 w-80 rounded-xl border bg-white p-2 shadow-lg">
               <div className="px-3 py-2 font-semibold">Thông báo</div>
-              {items.slice(0, 5).map((n) => (
-                <div key={n.id} className="rounded-lg px-3 py-2 hover:bg-muted">
-                  <div className="text-sm font-medium">{n.title}</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">{n.detail}</div>
+              {items.length === 0 ? (
+                <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                  Chưa có thông báo mới.
                 </div>
-              ))}
+              ) : (
+                items.slice(0, 5).map((n) => (
+                  <div key={n.id} className="rounded-lg px-3 py-2 hover:bg-muted">
+                    <div className="text-sm font-medium">{n.title}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{n.detail}</div>
+                  </div>
+                ))
+              )}
             </div>
           )}
         </div>
@@ -116,15 +121,9 @@ export default function Header() {
                 Đổi vai trò demo
               </button>
               <button
-                onClick={async () => {
-                  try {
-                    await authApi.logout();
-                  } catch {
-                    // Best-effort server token revocation; clear client session regardless
-                  } finally {
-                    logout();
-                    nav("/login");
-                  }
+                onClick={() => {
+                  logout();
+                  nav("/login");
                 }}
                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-muted"
               >

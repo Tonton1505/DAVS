@@ -1,16 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router";
-import { Button, Card, Input, Label } from "../../components/ui";
+import { Button, Card, Dialog, Input, Label } from "../../components/ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { MESSAGES } from "../../common/constants/messages";
 import { extractApiError } from "../../lib/axios/client";
-import {
-  authApi,
-  mapSiteRoleToUiRole,
-  type AuthTokenResponse,
-  type SsoConfigResponse,
-} from "../../services/auth.service";
+import { authApi, mapSiteRoleToUiRole, type AuthTokenResponse } from "../../services/auth.service";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -29,12 +24,30 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [pendingActivation, setPendingActivation] = useState<AuthTokenResponse | null>(null);
   const [accepted, setAccepted] = useState(false);
-  const [pendingPasswordChange, setPendingPasswordChange] = useState<AuthTokenResponse | null>(null);
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [pendingMfaToken, setPendingMfaToken] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState("");
-  const [ssoConfig, setSsoConfig] = useState<SsoConfigResponse | null>(null);
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotError, setForgotError] = useState("");
+  const [forgotSubmitted, setForgotSubmitted] = useState(false);
+
+  const openForgotPassword = () => {
+    setForgotEmail(email.trim());
+    setForgotError("");
+    setForgotSubmitted(false);
+    setForgotOpen(true);
+  };
+
+  const handleForgotSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = forgotEmail.trim();
+    if (!EMAIL_REGEX.test(trimmed) || trimmed.length > 254) {
+      setForgotError("Email không đúng định dạng (tối đa 254 ký tự).");
+      return;
+    }
+    setForgotError("");
+    setForgotSubmitted(true);
+  };
 
   const finishLogin = (authResponse: AuthTokenResponse) => {
     const uiRole = mapSiteRoleToUiRole(authResponse.user.siteRole);
@@ -59,28 +72,12 @@ export default function LoginPage() {
       setPendingActivation(response);
       return;
     }
-    if (response.mustChangePassword && response.accessToken) {
-      setTokens(response.accessToken);
-      setNewPassword("");
-      setConfirmNewPassword("");
-      setPendingPasswordChange(response);
-      return;
-    }
     finishLogin(response);
   };
 
   useEffect(() => {
-    let mounted = true;
-    Promise.resolve(authApi.getSsoConfig?.())
-      .then((cfg) => {
-        if (mounted && cfg) setSsoConfig(cfg);
-      })
-      .catch(() => {
-        // Ignore if SSO config endpoint is unavailable in isolated unit tests
-      });
-    return () => {
-      mounted = false;
-    };
+    // Pre-warm Render backend on login page load so cold-starts finish faster
+    fetch("/actuator/health").catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -173,51 +170,14 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const updatedUser = await authApi.acceptTerms(accepted);
-      const nextResponse = {
+      finishLogin({
         ...pendingActivation,
         requiresTermsAcceptance: false,
-        user: updatedUser,
-      };
-      setPendingActivation(null);
-      if (nextResponse.mustChangePassword) {
-        setNewPassword("");
-        setConfirmNewPassword("");
-        setPendingPasswordChange(nextResponse);
-      } else {
-        finishLogin(nextResponse);
-      }
-    } catch (err) {
-      const apiError = extractApiError(err);
-      setError(apiError?.message || MESSAGES.authTerms);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleChangeInitialPassword = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!pendingPasswordChange) return;
-    if (newPassword.length < 8 || newPassword.length > 64) {
-      setError("Mật khẩu mới phải từ 8 đến 64 ký tự.");
-      return;
-    }
-    if (newPassword !== confirmNewPassword) {
-      setError("Mật khẩu xác nhận không khớp.");
-      return;
-    }
-    setError("");
-    setLoading(true);
-    try {
-      const updatedUser = await authApi.changePassword(password, newPassword);
-      setPendingPasswordChange(null);
-      finishLogin({
-        ...pendingPasswordChange,
-        mustChangePassword: false,
         user: updatedUser,
       });
     } catch (err) {
       const apiError = extractApiError(err);
-      setError(apiError?.message || "Không thể đổi mật khẩu.");
+      setError(apiError?.message || MESSAGES.authTerms);
     } finally {
       setLoading(false);
     }
@@ -247,19 +207,6 @@ export default function LoginPage() {
       const apiError = extractApiError(err);
       setError(apiError?.message || "Mã xác thực MFA không đúng.");
     } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleOidcLogin = async () => {
-    setError("");
-    setLoading(true);
-    try {
-      const { authorizationUrl } = await authApi.getOidcAuthorizeUrl();
-      window.location.assign(authorizationUrl);
-    } catch (err) {
-      const apiError = extractApiError(err);
-      setError(apiError?.message || "Không thể khởi tạo đăng nhập SSO.");
       setLoading(false);
     }
   };
@@ -373,75 +320,6 @@ export default function LoginPage() {
     );
   }
 
-  if (pendingPasswordChange) {
-    return (
-      <div
-        role="dialog"
-        aria-labelledby="change-pwd-title"
-        className="flex min-h-screen items-center justify-center bg-muted p-4"
-      >
-        <Card className="w-full max-w-md p-8">
-          <h1 id="change-pwd-title" className="text-center text-xl font-semibold">
-            Đổi mật khẩu lần đầu
-          </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Vui lòng đặt mật khẩu mới để bảo vệ tài khoản của bạn.
-          </p>
-          {error && (
-            <div
-              role="alert"
-              className="mt-4 rounded-lg border border-primary-border bg-primary-tint p-3 text-sm text-primary"
-            >
-              {error}
-            </div>
-          )}
-          <form onSubmit={handleChangeInitialPassword} className="mt-5 space-y-4" noValidate>
-            <div>
-              <Label htmlFor="first-new-password" required>
-                Mật khẩu mới
-              </Label>
-              <Input
-                id="first-new-password"
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                maxLength={64}
-              />
-            </div>
-            <div>
-              <Label htmlFor="first-confirm-password" required>
-                Xác nhận mật khẩu mới
-              </Label>
-              <Input
-                id="first-confirm-password"
-                type="password"
-                value={confirmNewPassword}
-                onChange={(e) => setConfirmNewPassword(e.target.value)}
-                maxLength={64}
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                onClick={() => {
-                  clearSession();
-                  setPendingPasswordChange(null);
-                  setError("");
-                }}
-              >
-                Hủy
-              </Button>
-              <Button type="submit" variant="primary" disabled={loading}>
-                {loading && <LoaderCircle className="size-4 animate-spin-slow" />}
-                Cập nhật mật khẩu
-              </Button>
-            </div>
-          </form>
-        </Card>
-      </div>
-    );
-  }
-
   return (
     <div
       className="relative flex min-h-screen items-center justify-center bg-cover bg-center bg-no-repeat p-4"
@@ -508,73 +386,156 @@ export default function LoginPage() {
               </button>
             </div>
           </div>
-          <label className="mt-4 flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
-              className="accent-primary"
-            />
-            Ghi nhớ đăng nhập
-          </label>
+          <div className="mt-4 flex items-center justify-between gap-2 text-sm">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                className="accent-primary"
+              />
+              Ghi nhớ đăng nhập
+            </label>
+            <a
+              href="#forgot-password"
+              onClick={(e) => {
+                e.preventDefault();
+                openForgotPassword();
+              }}
+              className="rounded font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Quên mật khẩu?
+            </a>
+          </div>
           <Button type="submit" variant="primary" className="mt-6 w-full" disabled={loading}>
             {loading && <LoaderCircle className="size-4 animate-spin-slow" />}Đăng nhập
           </Button>
         </form>
-        <Button
-          type="button"
-          className="mt-2 w-full"
-          disabled={loading || ssoConfig?.oidcEnabled === false}
-          onClick={handleOidcLogin}
-        >
-          {ssoConfig?.providerName ? `Đăng nhập bằng ${ssoConfig.providerName}` : "Đăng nhập bằng SSO"}
-        </Button>
 
-        {import.meta.env.DEV && (
-          <div className="mt-6">
-            <div className="relative flex items-center py-2">
-              <div className="grow border-t border-border" />
-              <span className="mx-3 shrink text-xs text-muted-foreground">Tài khoản Demo (Dev)</span>
-              <div className="grow border-t border-border" />
-            </div>
+        <div className="mt-6">
+          <div className="relative flex items-center py-2">
+            <div className="grow border-t border-border" />
+            <span className="mx-3 shrink text-xs text-muted-foreground">Tài khoản Demo</span>
+            <div className="grow border-t border-border" />
+          </div>
+          <Button
+            type="button"
+            className="mt-3 w-full"
+            disabled={loading}
+            onClick={async () => {
+              const demoEmail = import.meta.env.VITE_DEMO_ADMIN_EMAIL || "admin@davs.local";
+              const devPass = import.meta.env.VITE_DEMO_ADMIN_PASSWORD || "Admin@123456!ChangeMe";
+              setEmail(demoEmail);
+              setPassword(devPass);
+              setError("");
+              setLoading(true);
+              try {
+                const response = await authApi.login({
+                  email: demoEmail,
+                  password: devPass,
+                  rememberMe: false,
+                });
+                handleAuthResponse(response);
+              } catch (err) {
+                const apiError = extractApiError(err);
+                setError(apiError?.message || MESSAGES.authInvalid);
+              } finally {
+                setLoading(false);
+              }
+            }}
+          >
+            Đăng nhập bằng tài khoản Admin
+          </Button>
+          {(window.location.hostname === "localhost" ||
+            window.location.hostname === "127.0.0.1") && (
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-              {(
-                [
-                  { label: "Admin", email: import.meta.env.VITE_DEMO_ADMIN_EMAIL || "admin@davs.local" },
-                  { label: "Creator", email: "creator@davs.local" },
-                  { label: "Explorer", email: "explorer@davs.local" },
-                  { label: "Viewer", email: "viewer@davs.local" },
-                ] as const
-              ).map((demo) => (
-                <button
-                  key={demo.label}
-                  type="button"
-                  disabled={loading}
-                  className="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-muted disabled:opacity-50"
-                  onClick={() => {
-                    const roleMap: Record<string, "admin" | "creator" | "explorer" | "viewer"> = {
-                      Admin: "admin",
-                      Creator: "creator",
-                      Explorer: "explorer",
-                      Viewer: "viewer",
-                    };
-                    setEmail(demo.email);
-                    setSession({
-                      accessToken: "mock-dev-token",
-                      role: roleMap[demo.label] || "viewer",
-                      name: `${demo.label} (Demo)`,
-                    });
-                    const redirectTo = params.get("redirect") || "/";
-                    nav(redirectTo.startsWith("/") ? redirectTo : "/");
-                  }}
-                >
-                  {demo.label}
-                </button>
-              ))}
+              <a
+                href="http://localhost:9001"
+                target="_blank"
+                rel="noreferrer"
+                title="Copy user/pass và mở MinIO Console"
+                className="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-muted"
+                onClick={() => {
+                  navigator.clipboard?.writeText("davs_minio_admin / davs_minio_secret_change_me");
+                }}
+              >
+                MinIO
+              </a>
+              <button
+                type="button"
+                title="Copy chuỗi kết nối PostgreSQL"
+                className="rounded-full border border-border bg-background px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-muted"
+                onClick={() => {
+                  navigator.clipboard?.writeText(
+                    "postgresql://davs:davs_secret_password_change_me@localhost:5432/davs",
+                  );
+                }}
+              >
+                PostgreSQL
+              </button>
+            </div>
+          )}
+        </div>
+      </Card>
+      <Dialog
+        open={forgotOpen}
+        onOpenChange={setForgotOpen}
+        title="Quên mật khẩu"
+        description="Khôi phục quyền truy cập tài khoản DAVS."
+        className="max-w-md"
+      >
+        {forgotSubmitted ? (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-border bg-muted p-4 text-sm leading-6 text-ink">
+              Yêu cầu đặt lại mật khẩu cho <strong>{forgotEmail.trim()}</strong> đã được ghi nhận.
+              Tài khoản nội bộ do Quản trị viên hệ thống quản lý; vui lòng kiểm tra email kích hoạt
+              hoặc liên hệ Quản trị viên để được cấp lại mật khẩu.
+            </div>
+            <div className="flex justify-end">
+              <Button type="button" variant="primary" onClick={() => setForgotOpen(false)}>
+                Quay lại đăng nhập
+              </Button>
             </div>
           </div>
+        ) : (
+          <form onSubmit={handleForgotSubmit} noValidate className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Nhập email tài khoản của bạn để nhận hướng dẫn đặt lại mật khẩu hoặc liên hệ Quản trị
+              viên hệ thống.
+            </p>
+            {forgotError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-primary-border bg-primary-tint p-3 text-sm text-primary"
+              >
+                {forgotError}
+              </div>
+            )}
+            <div>
+              <Label htmlFor="forgot-email" required>
+                Email khôi phục
+              </Label>
+              <Input
+                id="forgot-email"
+                type="email"
+                autoComplete="email"
+                maxLength={254}
+                placeholder="an.nguyen@congty.vn"
+                value={forgotEmail}
+                onChange={(e) => setForgotEmail(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" onClick={() => setForgotOpen(false)}>
+                Hủy
+              </Button>
+              <Button type="submit" variant="primary">
+                Gửi yêu cầu
+              </Button>
+            </div>
+          </form>
         )}
-      </Card>
+      </Dialog>
     </div>
   );
 }

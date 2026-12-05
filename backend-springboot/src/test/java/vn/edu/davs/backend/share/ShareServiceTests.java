@@ -1,5 +1,7 @@
 package vn.edu.davs.backend.share;
 
+
+import vn.edu.davs.backend.service.impl.ShareServiceImpl;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -16,7 +18,7 @@ import vn.edu.davs.backend.dto.ShareResponse;
 import vn.edu.davs.backend.enu.EmailTemplate;
 import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.enu.SiteRole;
-import vn.edu.davs.backend.exception.DavsException;
+import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.model.DavsUser;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.NotificationService;
@@ -49,7 +51,7 @@ class ShareServiceTests {
         permissionService = mock(PermissionService.class);
         notificationService = mock(NotificationService.class);
         auditService = mock(AuditService.class);
-        shareService = new ShareService(jdbcTemplate, permissionService, notificationService, auditService);
+        shareService = new ShareServiceImpl(jdbcTemplate, permissionService, notificationService, auditService);
 
         creatorUser = DavsUser.of(
                 UUID.randomUUID(),

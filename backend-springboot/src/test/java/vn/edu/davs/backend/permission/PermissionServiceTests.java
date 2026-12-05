@@ -1,5 +1,7 @@
 package vn.edu.davs.backend.permission;
 
+
+import vn.edu.davs.backend.service.impl.PermissionServiceImpl;
 import vn.edu.davs.backend.dao.GroupMembershipProvider;
 import vn.edu.davs.backend.dao.PermissionRuleStore;
 import vn.edu.davs.backend.dao.ResourceMetadataResolver;
@@ -13,7 +15,7 @@ import vn.edu.davs.backend.model.ResourceMetadata;
 import vn.edu.davs.backend.model.ResourceRef;
 import vn.edu.davs.backend.service.PermissionService;
 
-import vn.edu.davs.backend.exception.DavsException;
+import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.model.DavsUser;
 import vn.edu.davs.backend.enu.SiteRole;
@@ -58,7 +60,7 @@ class PermissionServiceTests {
         groupProvider = new InMemoryGroupProvider();
         metadataStore = new InMemoryMetadataStore();
 
-        permissionService = new PermissionService(
+        permissionService = new PermissionServiceImpl(
                 ruleStore,
                 groupProvider,
                 List.of(

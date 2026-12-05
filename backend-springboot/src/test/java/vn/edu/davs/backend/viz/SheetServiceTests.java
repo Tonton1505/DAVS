@@ -1,5 +1,7 @@
 package vn.edu.davs.backend.viz;
 
+
+import vn.edu.davs.backend.service.impl.SheetServiceImpl;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -13,7 +15,7 @@ import vn.edu.davs.backend.dto.SheetDto;
 import vn.edu.davs.backend.dto.TooltipConfigDto;
 import vn.edu.davs.backend.enu.ChartType;
 import vn.edu.davs.backend.enu.ErrorCode;
-import vn.edu.davs.backend.exception.DavsException;
+import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.service.SheetService;
 import java.time.Instant;
 import java.util.List;
@@ -31,7 +33,7 @@ class SheetServiceTests {
     @BeforeEach
     void setUp() {
         vizRepository = mock(VizRepository.class);
-        sheetService = new SheetService(vizRepository);
+        sheetService = new SheetServiceImpl(vizRepository);
     }
 
     @Test

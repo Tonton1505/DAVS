@@ -1,6 +1,5 @@
 package vn.edu.davs.backend.dto;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -14,16 +13,7 @@ public record CreateUsersResponse(
         List<CreatedUserItem> created,
         List<SkippedUserItem> skipped
 ) {
-    public record CreatedUserItem(
-            UUID id,
-            String email,
-            String status,
-            String activationUrl,
-            Instant activationExpiresAt
-    ) {
-        public CreatedUserItem(UUID id, String email, String status) {
-            this(id, email, status, null, null);
-        }
+    public record CreatedUserItem(UUID id, String email, String status) {
     }
 
     public record SkippedUserItem(String email, String code, String message) {
