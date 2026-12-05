@@ -494,11 +494,13 @@ export default function DashboardViewPage() {
                 Bình luận
               </Button>
             )}
-            {dashboardView?.canWebEdit && (
+            {role !== "viewer" && dashboardView?.canWebEdit && (
               <Button
                 variant="primary"
                 className="hidden md:flex"
-                onClick={() => nav("/dashboards/tong-quan/design")}
+                onClick={() =>
+                  nav(`/explore/${dashboardView?.workbookId || activeDashboardId}`)
+                }
               >
                 <Edit3 className="size-4" />
                 Chỉnh sửa

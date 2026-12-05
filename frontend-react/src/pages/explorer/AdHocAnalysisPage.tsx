@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Redo2, Save, Undo2 } from "lucide-react";
+import { useParams } from "react-router";
 import {
   Bar,
   BarChart,
@@ -14,6 +15,14 @@ import { Button, FieldPill, Input, Label, Select } from "../../components/ui";
 import type { Field } from "../../common/constants/types";
 import { useBuilderStore } from "../../stores/builder.store";
 import { useUIStore } from "../../stores/ui.store";
+import { customViewService } from "../../services/custom-view.service";
+import { projectService, type ProjectDto } from "../../services/project.service";
+import { DEFAULT_WORKBOOK_ID } from "../../services/viz.service";
+import { extractApiError } from "../../lib/axios/client";
+
+const DEFAULT_DASHBOARD_ID = "00000000-0000-0000-0000-000000000501";
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const fields: Field[] = [
   { name: "Ngày đặt hàng", kind: "dimension" },
   { name: "Vùng", kind: "dimension" },
@@ -21,25 +30,118 @@ const fields: Field[] = [
   { name: "Doanh số", kind: "measure" },
   { name: "Lợi nhuận", kind: "measure" },
 ];
-const data = [82, 96, 105, 118, 126, 138, 148, 156, 172, 188, 205, 240].map((v, i) => ({
+
+const baseData = [82, 96, 105, 118, 126, 138, 148, 156, 172, 188, 205, 240].map((v, i) => ({
   m: `T${i + 1}`,
   v,
 }));
+
 export default function AdHocAnalysisPage() {
-  const { columns, rows, drop, undo, redo } = useBuilderStore(),
-    [save, setSave] = useState(false),
-    toast = useUIStore((s) => s.toast);
+  const { sourceId } = useParams<{ sourceId?: string }>();
+  const resolvedSourceWorkbookId =
+    sourceId && UUID_REGEX.test(sourceId) ? sourceId : DEFAULT_WORKBOOK_ID;
+
+  const { columns, rows, drop, undo, redo } = useBuilderStore();
+  const [saveMode, setSaveMode] = useState<"custom_view" | "workbook" | null>(null);
+  const [saveName, setSaveName] = useState("Phân tích doanh số mới");
+  const [targetProjectId, setTargetProjectId] = useState("");
+  const [projects, setProjects] = useState<ProjectDto[]>([]);
+  const [isDefault, setIsDefault] = useState(false);
+  const [isShared, setIsShared] = useState(false);
+  const [regionFilter, setRegionFilter] = useState("Tất cả vùng được phép");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const toast = useUIStore((s) => s.toast);
+
+  useEffect(() => {
+    if (saveMode !== "workbook") return;
+    let cancelled = false;
+    projectService
+      .list()
+      .then((list) => {
+        if (!cancelled) {
+          setProjects(list);
+          if (list.length > 0) {
+            setTargetProjectId((prev) => prev || list[0].id);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setProjects([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [saveMode]);
+
+  const data = baseData.map((row) => ({
+    ...row,
+    v:
+      regionFilter === "Miền Nam"
+        ? Math.round(row.v * 0.72)
+        : regionFilter === "Miền Bắc"
+          ? Math.round(row.v * 0.63)
+          : row.v,
+  }));
+
   const receive = (e: React.DragEvent, s: "columns" | "rows") => {
     e.preventDefault();
     drop(s, JSON.parse(e.dataTransfer.getData("field")));
   };
+
+  const handleConfirmSave = async () => {
+    const trimmed = saveName.trim();
+    if (!trimmed) {
+      setSaveError("Vui lòng nhập tên hợp lệ trước khi lưu.");
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    try {
+      if (saveMode === "custom_view") {
+        await customViewService.create(DEFAULT_DASHBOARD_ID, {
+          dashboardId: DEFAULT_DASHBOARD_ID,
+          name: trimmed,
+          filters: { region: regionFilter },
+          parameters: { columns: columns.map((c) => c.name), rows: rows.map((r) => r.name) },
+          isDefault,
+          isShared,
+        });
+        toast(`Đã lưu chế độ xem tùy chỉnh "${trimmed}" thành công!`);
+      } else if (saveMode === "workbook") {
+        if (!targetProjectId) {
+          setSaveError("Vui lòng chọn dự án đích (yêu cầu quyền PUBLISH).");
+          setSaving(false);
+          return;
+        }
+        await customViewService.saveAsWorkbook({
+          sourceWorkbookId: resolvedSourceWorkbookId,
+          targetProjectId,
+          newName: trimmed,
+        });
+        toast(`Đã lưu bản sao workbook "${trimmed}" thành công!`);
+      }
+      setSaveMode(null);
+    } catch (err: unknown) {
+      const apiErr = extractApiError(err);
+      const msg = apiErr?.code
+        ? `${apiErr.code}: ${apiErr.message}`
+        : apiErr?.message || "Không thể lưu phân tích. Vui lòng thử lại.";
+      setSaveError(msg);
+      toast(msg, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="-m-6">
       <div className="flex items-center justify-between border-b bg-white p-4">
         <div>
-          <b>Phân tích · Doanh số_2026</b>
+          <b>Phân tích Web Edit (SCR-20) · Doanh số_2026</b>
           <div className="text-xs text-muted-foreground">
-            Bạn chỉ thấy dữ liệu thuộc vùng được phép
+            Khám phá trên nguồn đã xuất bản (không sửa đổi nguồn gốc · BUS-VIZ-17)
           </div>
         </div>
         <div className="flex gap-2">
@@ -51,8 +153,21 @@ export default function AdHocAnalysisPage() {
             <Redo2 className="size-4" />
             Làm lại
           </Button>
-          <Button onClick={() => setSave(true)}>Lưu chế độ xem tùy chỉnh</Button>
-          <Button variant="primary" onClick={() => setSave(true)}>
+          <Button
+            onClick={() => {
+              setSaveError(null);
+              setSaveMode("custom_view");
+            }}
+          >
+            Lưu chế độ xem tùy chỉnh
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              setSaveError(null);
+              setSaveMode("workbook");
+            }}
+          >
             <Save className="size-4" />
             Lưu thành workbook mới
           </Button>
@@ -72,8 +187,13 @@ export default function AdHocAnalysisPage() {
           </div>
           <div className="mt-6">
             <Label>Bộ lọc Vùng</Label>
-            <Select className="w-full">
+            <Select
+              className="w-full"
+              value={regionFilter}
+              onChange={(e) => setRegionFilter(e.target.value)}
+            >
               <option>Tất cả vùng được phép</option>
+              <option>Miền Bắc</option>
               <option>Miền Nam</option>
             </Select>
           </div>
@@ -98,33 +218,75 @@ export default function AdHocAnalysisPage() {
           </div>
         </main>
       </div>
-      {save && (
+      {saveMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30">
-          <div className="w-full max-w-md rounded-xl bg-white p-6">
-            <div className="text-lg font-semibold">Lưu chế độ xem</div>
-            <div className="mt-4">
-              <Label>Tên workbook / Custom View</Label>
-              <Input defaultValue="Phân tích doanh số mới" />
+          <div className="w-full max-w-md rounded-xl bg-white p-6 shadow-xl">
+            <div className="text-lg font-semibold">
+              {saveMode === "workbook"
+                ? "Lưu thành workbook mới (Save-As)"
+                : "Lưu chế độ xem tùy chỉnh (Custom View)"}
             </div>
             <div className="mt-4">
-              <Label>Dự án lưu</Label>
-              <Select className="w-full">
-                <option>Sandbox cá nhân</option>
-                <option>Báo cáo bán hàng Q4</option>
-              </Select>
+              <Label required>
+                {saveMode === "workbook" ? "Tên workbook mới" : "Tên chế độ xem tùy chỉnh"}
+              </Label>
+              <Input
+                value={saveName}
+                onChange={(e) => {
+                  setSaveName(e.target.value);
+                  setSaveError(null);
+                }}
+              />
             </div>
-            <label className="mt-4 flex gap-2">
-              <input type="checkbox" className="accent-primary" />
-              Đặt làm mặc định
-            </label>
+            {saveMode === "workbook" && (
+              <div className="mt-4">
+                <Label required>Dự án lưu (yêu cầu quyền PUBLISH)</Label>
+                <Select
+                  className="w-full"
+                  value={targetProjectId}
+                  onChange={(e) => setTargetProjectId(e.target.value)}
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+            {saveMode === "custom_view" && (
+              <div className="mt-4 space-y-2 text-xs">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={isDefault}
+                    onChange={(e) => setIsDefault(e.target.checked)}
+                    className="accent-primary"
+                  />
+                  Đặt làm mặc định
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={isShared}
+                    onChange={(e) => setIsShared(e.target.checked)}
+                    className="accent-primary"
+                  />
+                  Chia sẻ view này (BUS-VIZ-18)
+                </label>
+              </div>
+            )}
+            {saveError && (
+              <div role="alert" className="mt-3 text-xs font-medium text-red-600">
+                {saveError}
+              </div>
+            )}
             <div className="mt-6 flex justify-end gap-2">
-              <Button onClick={() => setSave(false)}>Hủy</Button>
+              <Button onClick={() => setSaveMode(null)}>Hủy</Button>
               <Button
                 variant="primary"
-                onClick={() => {
-                  toast("Đã lưu chế độ xem tùy chỉnh");
-                  setSave(false);
-                }}
+                loading={saving}
+                onClick={() => void handleConfirmSave()}
               >
                 Lưu
               </Button>
@@ -135,6 +297,7 @@ export default function AdHocAnalysisPage() {
     </div>
   );
 }
+
 function Shelf({
   label,
   fields,

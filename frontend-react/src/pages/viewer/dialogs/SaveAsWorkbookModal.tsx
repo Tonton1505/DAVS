@@ -3,6 +3,7 @@ import { Copy } from "lucide-react";
 import { Button, Dialog, Input, Label, Select } from "../../../components/ui";
 import { customViewService } from "../../../services/custom-view.service";
 import { projectService, type ProjectDto } from "../../../services/project.service";
+import { extractApiError } from "../../../lib/axios/client";
 
 interface SaveAsWorkbookModalProps {
   open: boolean;
@@ -65,7 +66,10 @@ export default function SaveAsWorkbookModal({
       onOpenChange(false);
       onSuccess?.();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Không thể lưu bản sao workbook";
+      const apiErr = extractApiError(err);
+      const msg = apiErr?.code
+        ? `${apiErr.code}: ${apiErr.message}`
+        : apiErr?.message || "Không thể lưu bản sao workbook. Vui lòng thử lại.";
       setError(msg);
     } finally {
       setLoading(false);
@@ -116,7 +120,11 @@ export default function SaveAsWorkbookModal({
             placeholder="Ghi chú bản sao…"
           />
         </div>
-        {error && <div className="text-xs text-red-600 font-medium">{error}</div>}
+        {error && (
+          <div role="alert" className="text-xs text-red-600 font-medium">
+            {error}
+          </div>
+        )}
       </div>
       <div className="mt-6 flex justify-end gap-2">
         <Button onClick={() => onOpenChange(false)}>Hủy</Button>

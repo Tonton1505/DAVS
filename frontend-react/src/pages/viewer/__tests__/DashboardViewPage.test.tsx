@@ -247,4 +247,39 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
       expect(screen.getByRole("slider")).toBeDisabled();
     });
   });
+
+  it("navigates Chỉnh sửa to SCR-20 Web Edit (/explore/{workbookId}) and shows Vietnamese ERR-PRJ-06 in Save-As", async () => {
+    vi.mocked(customViewService.saveAsWorkbook).mockRejectedValue({
+      response: {
+        data: {
+          code: "ERR-PRJ-06",
+          message: "Workbook cùng tên đã tồn tại trong dự án đích. Vui lòng chọn tên khác.",
+        },
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardViewPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Chỉnh sửa")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Chỉnh sửa"));
+    expect(mockNavigate).toHaveBeenCalledWith("/explore/wb-1");
+
+    fireEvent.click(screen.getByText("Lưu bản riêng"));
+    await waitFor(() => {
+      expect(screen.getByText("Lưu bản sao")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Lưu bản sao"));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/ERR-PRJ-06/i);
+      expect(screen.getByRole("alert")).toHaveTextContent(/Workbook cùng tên đã tồn tại/i);
+    });
+  });
 });
