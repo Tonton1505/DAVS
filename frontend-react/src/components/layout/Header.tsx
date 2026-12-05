@@ -73,12 +73,18 @@ export default function Header() {
           {notice && (
             <div className="absolute right-0 top-11 w-80 rounded-xl border bg-white p-2 shadow-lg">
               <div className="px-3 py-2 font-semibold">Thông báo</div>
-              {items.slice(0, 5).map((n) => (
-                <div key={n.id} className="rounded-lg px-3 py-2 hover:bg-muted">
-                  <div className="text-sm font-medium">{n.title}</div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">{n.detail}</div>
+              {items.length === 0 ? (
+                <div className="px-3 py-4 text-center text-xs text-muted-foreground">
+                  Chưa có thông báo mới.
                 </div>
-              ))}
+              ) : (
+                items.slice(0, 5).map((n) => (
+                  <div key={n.id} className="rounded-lg px-3 py-2 hover:bg-muted">
+                    <div className="text-sm font-medium">{n.title}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">{n.detail}</div>
+                  </div>
+                ))
+              )}
             </div>
           )}
         </div>
