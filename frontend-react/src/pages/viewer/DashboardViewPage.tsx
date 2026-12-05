@@ -73,6 +73,7 @@ export default function DashboardViewPage() {
   const toast = useUIStore((s) => s.toast);
 
   const [dashboardView, setDashboardView] = useState<DashboardViewDto | null>(null);
+  const [queriedRows, setQueriedRows] = useState<Record<string, unknown>[] | null>(null);
   const [dashboardActions, setDashboardActions] = useState<DashboardActionDto[]>([]);
   const [highlightedActionName, setHighlightedActionName] = useState<string | null>(null);
   const [loadedDashboardId, setLoadedDashboardId] = useState<string | null>(null);
@@ -104,7 +105,10 @@ export default function DashboardViewPage() {
     ]);
   }, [region, top, selected, tabularCategory, tabularSearch]);
 
+  const canFilter = dashboardView?.canFilter !== false;
+
   const handleResetFilters = useCallback(() => {
+    if (!canFilter) return;
     pushFilterSnapshot();
     setSelected(null);
     setRegion("Tất cả vùng");
@@ -112,9 +116,10 @@ export default function DashboardViewPage() {
     setTabularCategory("ALL");
     setTabularSearch("");
     setActiveCustomView(null);
-  }, [pushFilterSnapshot]);
+  }, [canFilter, pushFilterSnapshot]);
 
   const handleUndoFilters = useCallback(() => {
+    if (!canFilter) return;
     setFilterHistory((prev) => {
       if (prev.length === 0) return prev;
       const last = prev[prev.length - 1];
@@ -125,7 +130,7 @@ export default function DashboardViewPage() {
       setTabularSearch(last.tabularSearch);
       return prev.slice(0, -1);
     });
-  }, []);
+  }, [canFilter]);
 
   // Modals & Panels
   const [share, setShare] = useState(false);
@@ -224,6 +229,30 @@ export default function DashboardViewPage() {
     };
   }, [activeDashboardId, role, applyCustomView, reloadNonce]);
 
+  // Query RLS-filtered data from /api/v1/dashboards/query (BUS-VIZ-15, NFR-SEC-04)
+  useEffect(() => {
+    if (activeDashboardId !== DEFAULT_DASHBOARD_ID) return;
+    if (typeof dashboardService.query !== "function") return;
+    let ignore = false;
+    dashboardService
+      .query({
+        dashboardId: activeDashboardId,
+        filters: { region },
+        parameters: { topProducts: top, top },
+      })
+      .then((res) => {
+        if (!ignore && res && Array.isArray(res.data)) {
+          setQueriedRows(res.data);
+        }
+      })
+      .catch(() => {
+        // Keep previous or fallback data if offline/mocked without query result
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [activeDashboardId, region, top, reloadNonce]);
+
   const customTooltip = useMemo<TooltipConfigDto | null>(() => {
     const wbId = dashboardView?.workbookId || DEFAULT_WORKBOOK_ID;
     try {
@@ -294,6 +323,7 @@ export default function DashboardViewPage() {
         return;
       }
       if (type === "FILTER") {
+        if (!canFilter) return;
         const nextIdx = selected != null ? null : 11;
         setSelected(nextIdx);
         toast(
@@ -303,7 +333,7 @@ export default function DashboardViewPage() {
         );
       }
     },
-    [dashboardView, region, selected, toast],
+    [canFilter, dashboardView, region, selected, toast],
   );
 
   const update = (fn: () => void) => {
@@ -313,23 +343,51 @@ export default function DashboardViewPage() {
     setTimeout(() => setLoading(false), 450);
   };
 
-  const sales = useMemo(
-    () =>
-      base.map((v, i) => ({
-        month: months[i],
-        value: Math.round(v * (region === "Miền Nam" ? 0.72 : region === "Miền Bắc" ? 0.63 : 1)),
-      })),
-    [region],
+  const sales = useMemo(() => {
+    if (queriedRows !== null) {
+      return queriedRows.map((row, i) => ({
+        month: String(row.month ?? months[i] ?? `M${i + 1}`),
+        value: Number(row.value ?? 0),
+        region: String(row.region ?? row.Vung ?? ""),
+      }));
+    }
+    return base.map((v, i) => ({
+      month: months[i],
+      value: Math.round(v * (region === "Miền Nam" ? 0.72 : region === "Miền Bắc" ? 0.63 : 1)),
+      region,
+    }));
+  }, [queriedRows, region]);
+
+  const totalSales = useMemo(
+    () => sales.reduce((acc, row) => acc + (Number.isFinite(row.value) ? row.value : 0), 0),
+    [sales],
   );
 
+  const visibleRegions = useMemo(() => {
+    const uniq = Array.from(new Set(sales.map((r) => r.region).filter(Boolean)));
+    return uniq.length > 0 ? uniq : ["Miền Bắc", "Miền Trung", "Miền Nam", "Tây Nguyên"];
+  }, [sales]);
+
   const productData = useMemo(() => {
+    if (queriedRows !== null && queriedRows.length === 0) {
+      return [];
+    }
+    const baseSum = base.reduce((a, b) => a + b, 0);
+    const rlsRatio = queriedRows !== null && baseSum > 0 ? totalSales / baseSum : 1;
     const monthFactor = selected != null ? 0.65 + (selected / 12) * 0.55 : 1;
-    const regionFactor = region === "Miền Nam" ? 0.85 : region === "Miền Bắc" ? 0.92 : 1;
+    const regionFactor =
+      queriedRows !== null
+        ? 1
+        : region === "Miền Nam"
+          ? 0.85
+          : region === "Miền Bắc"
+            ? 0.92
+            : 1;
     return products.slice(0, top).map((name, i) => ({
       name,
-      value: Math.round((210 - i * 14) * monthFactor * regionFactor),
+      value: Math.round((210 - i * 14) * rlsRatio * monthFactor * regionFactor),
     }));
-  }, [top, selected, region]);
+  }, [queriedRows, totalSales, top, selected, region]);
 
   const formatChartTooltip = useCallback(
     (v: unknown, label?: string) => {
@@ -465,7 +523,7 @@ export default function DashboardViewPage() {
           <Button
             variant="ghost"
             className="text-white hover:bg-white/10"
-            disabled={filterHistory.length === 0}
+            disabled={!canFilter || filterHistory.length === 0}
             onClick={handleUndoFilters}
           >
             <Undo2 className="size-4" />
@@ -474,6 +532,7 @@ export default function DashboardViewPage() {
           <Button
             variant="ghost"
             className="text-white hover:bg-white/10"
+            disabled={!canFilter}
             onClick={handleResetFilters}
           >
             <RotateCcw className="size-4" />
@@ -803,8 +862,12 @@ export default function DashboardViewPage() {
                   <button
                     key={act.id}
                     type="button"
+                    disabled={
+                      !canFilter &&
+                      (act.actionType || act.type || "").toUpperCase() === "FILTER"
+                    }
                     onClick={() => executeDashboardAction(act)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 transition-colors ${
+                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                       isActive
                         ? "border-primary bg-primary-tint text-primary font-medium"
                         : "bg-muted/40 text-ink hover:border-ink"
@@ -819,8 +882,9 @@ export default function DashboardViewPage() {
               {selected != null && (
                 <button
                   type="button"
-                  onClick={() => setSelected(null)}
-                  className="ml-auto text-primary hover:underline"
+                  disabled={!canFilter}
+                  onClick={() => canFilter && setSelected(null)}
+                  className="ml-auto text-primary hover:underline disabled:opacity-40"
                 >
                   Đang lọc: {months[selected]} (Xóa lọc)
                 </button>
@@ -830,14 +894,14 @@ export default function DashboardViewPage() {
         <div className="grid gap-4 md:grid-cols-2">
           <ChartCard
             title="Doanh số theo tháng"
-            subtitle="Nhấp vào cột để lọc dashboard"
+            subtitle={`Tổng: ${totalSales} triệu (${sales.length} bản ghi) · Nhấp vào cột để lọc`}
             loading={loading}
           >
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={sales}
                 onClick={(e) => {
-                  if (dashboardView && !dashboardView.canInteract) return;
+                  if (!canFilter || (dashboardView && !dashboardView.canInteract)) return;
                   if (e?.activeTooltipIndex != null) {
                     update(() => setSelected(Number(e.activeTooltipIndex)));
                   }
@@ -895,7 +959,7 @@ export default function DashboardViewPage() {
                 <circle cx="150" cy="94" r="7" fill="#C62828" />
               </svg>
               <div className="absolute bottom-0 text-xs text-muted-foreground">
-                Miền Bắc · Miền Trung · Miền Nam · Tây Nguyên
+                {visibleRegions.join(" · ")}
               </div>
             </div>
           </ChartCard>
