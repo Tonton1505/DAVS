@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Download,
+  ExternalLink,
   RotateCcw,
   Trash2,
 } from "lucide-react";
@@ -207,6 +208,17 @@ export default function VersionHistoryPage() {
             <span>›</span>
             <span>Lịch sử phiên bản</span>
           </div>
+        }
+        actions={
+          workbookId ? (
+            <Button
+              variant="primary"
+              onClick={() => nav(`/dashboards/${workbookId}`)}
+            >
+              <ExternalLink className="size-4" />
+              Xem Dashboard
+            </Button>
+          ) : undefined
         }
       />
 
