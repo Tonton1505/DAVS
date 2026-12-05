@@ -160,9 +160,11 @@ class CustomViewAndSaveAsTests {
         );
         when(workbookRepository.findById(sourceWbId)).thenReturn(Optional.of(source));
         when(workbookRepository.findActiveByProjectAndName(targetProjId, "Workbook Copy")).thenReturn(Optional.empty());
+        String originalDef = "{\"previewType\":\"TABULAR\",\"totalRows\":42}";
+        when(workbookRepository.findDefinitionById(sourceWbId)).thenReturn(Optional.of(originalDef));
 
         when(workbookRepository.insertWorkbook(eq(targetProjId), eq("Workbook Copy"), anyString(),
-                eq(author.getId()), anyString(), eq(false)))
+                eq(author.getId()), eq(originalDef), eq(false)))
                 .thenReturn(copyWbId);
 
         IWorkbookDao.WorkbookRow copyRow = new IWorkbookDao.WorkbookRow(
@@ -181,5 +183,27 @@ class CustomViewAndSaveAsTests {
 
         assertThat(res).isNotNull();
         assertThat(res.name()).isEqualTo("Workbook Copy");
+        verify(workbookRepository).insertWorkbook(
+                eq(targetProjId), eq("Workbook Copy"), anyString(), eq(author.getId()), eq(originalDef), eq(false));
+    }
+
+    @Test
+    void saveAsWorkbookDuplicateNameThrowsErrPrj06() {
+        UUID sourceWbId = UUID.randomUUID();
+        UUID targetProjId = UUID.randomUUID();
+        SaveAsWorkbookRequest req = new SaveAsWorkbookRequest(
+                sourceWbId, targetProjId, "Trùng tên", "Mô tả"
+        );
+        when(permissionService.can(eq(author), eq(Capability.PUBLISH), any(ResourceRef.class))).thenReturn(true);
+        IWorkbookDao.WorkbookRow source = new IWorkbookDao.WorkbookRow(
+                sourceWbId, UUID.randomUUID(), "Project", "Source", "Desc", 1, author.getId(), "Author",
+                "IMPORTED", false, 1024L, "source.twbx", Instant.now(), Instant.now()
+        );
+        when(workbookRepository.findById(sourceWbId)).thenReturn(Optional.of(source));
+        when(workbookRepository.findActiveByProjectAndName(targetProjId, "Trùng tên")).thenReturn(Optional.of(source));
+
+        assertThatThrownBy(() -> customViewService.saveAsWorkbook(req, author))
+                .isInstanceOf(DavsException.class)
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.ERR_PRJ_06);
     }
 }

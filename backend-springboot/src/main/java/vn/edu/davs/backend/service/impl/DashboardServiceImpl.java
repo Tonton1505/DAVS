@@ -161,6 +161,9 @@ public class DashboardServiceImpl implements DashboardService {
             throw new DavsException(ErrorCode.ERR_VIZ_05);
         }
 
+        // Validate UC18 actions (BUS-VIZ-12, ERR-VIZ-07) before persisting
+        DashboardActionServiceImpl.validateActions(request.actions());
+
         // BUS-VIZ-08: Warning if tiles > 10 (allowed to proceed, but logged/noted)
         return vizRepository.createDashboard(workbookId, request);
     }
@@ -176,6 +179,9 @@ public class DashboardServiceImpl implements DashboardService {
         if (vizRepository.existsDashboardName(existing.workbookId(), name, id)) {
             throw new DavsException(ErrorCode.ERR_VIZ_05);
         }
+
+        // Validate UC18 actions (BUS-VIZ-12, ERR-VIZ-07) before persisting
+        DashboardActionServiceImpl.validateActions(request.actions());
 
         return vizRepository.updateDashboard(id, request);
     }
