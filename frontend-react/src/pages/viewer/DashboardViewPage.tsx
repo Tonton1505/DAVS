@@ -62,6 +62,9 @@ export default function DashboardViewPage() {
   const role = useAuthStore((s) => s.role);
 
   const [dashboardView, setDashboardView] = useState<DashboardViewDto | null>(null);
+  const [loadedDashboardId, setLoadedDashboardId] = useState<string | null>(null);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [customViews, setCustomViews] = useState<CustomViewDto[]>([]);
   const [activeCustomView, setActiveCustomView] = useState<CustomViewDto | null>(null);
 
@@ -151,25 +154,40 @@ export default function DashboardViewPage() {
     dashboardService
       .getView(activeDashboardId)
       .then((view) => {
-        if (!ignore) setDashboardView(view);
-      })
-      .catch(() => {
         if (!ignore) {
-          setDashboardView({
-            id: activeDashboardId,
-            workbookId: "00000000-0000-0000-0000-000000000201",
-            workbookName: "Báo cáo bán hàng Q4",
-            name: "Tổng quan kinh doanh",
-            description: "Báo cáo bán hàng công ty",
-            definition: "{}",
-            dataAsOf: new Date().toISOString(),
-            canView: true,
-            canInteract: true,
-            canFilter: true,
-            canDownload: true,
-            canComment: true,
-            canWebEdit: role === "creator" || role === "admin",
-          });
+          setDashboardView(view);
+          setViewError(null);
+          setLoadedDashboardId(activeDashboardId);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!ignore) {
+          if (activeDashboardId === DEFAULT_DASHBOARD_ID) {
+            setDashboardView({
+              id: activeDashboardId,
+              workbookId: "00000000-0000-0000-0000-000000000201",
+              workbookName: "Báo cáo bán hàng Q4",
+              name: "Tổng quan kinh doanh",
+              description: "Báo cáo bán hàng công ty",
+              definition: "{}",
+              dataAsOf: new Date().toISOString(),
+              canView: true,
+              canInteract: true,
+              canFilter: true,
+              canDownload: true,
+              canComment: true,
+              canWebEdit: role === "creator" || role === "admin",
+            });
+            setViewError(null);
+          } else {
+            setDashboardView(null);
+            const message =
+              err instanceof Error && err.message
+                ? err.message
+                : "Không thể tải dữ liệu biểu đồ của tài liệu này.";
+            setViewError(message);
+          }
+          setLoadedDashboardId(activeDashboardId);
         }
       });
 
@@ -191,7 +209,7 @@ export default function DashboardViewPage() {
     return () => {
       ignore = true;
     };
-  }, [activeDashboardId, role, applyCustomView]);
+  }, [activeDashboardId, role, applyCustomView, reloadNonce]);
 
   const update = (fn: () => void) => {
     if (dashboardView && !dashboardView.canFilter) return;
@@ -241,10 +259,16 @@ export default function DashboardViewPage() {
     }
   }, [rawDef]);
 
-  const isCustomWorkbook = Boolean(parsedDef);
+  const isDefaultSampleDashboard = activeDashboardId === DEFAULT_DASHBOARD_ID;
+  const isViewLoading = loadedDashboardId !== activeDashboardId;
+  const isCustomWorkbook = Boolean(parsedDef) || !isDefaultSampleDashboard;
   const wbDisplayName = dashboardView?.workbookName;
   const bannerSubtitle = useMemo(() => {
-    if (!parsedDef) return "Công ty ABC · Đơn vị: triệu đồng";
+    if (!parsedDef) {
+      return isDefaultSampleDashboard
+        ? "Công ty ABC · Đơn vị: triệu đồng"
+        : `${wbDisplayName || "Tài liệu tải lên"} · Dữ liệu riêng của tài liệu`;
+    }
     if (parsedDef.previewType === "TABULAR") {
       return `${parsedDef.fileName || wbDisplayName || "Dữ liệu"} · ${parsedDef.totalRows ?? 0} dòng · ${parsedDef.columns?.length ?? 0} cột`;
     }
@@ -253,7 +277,7 @@ export default function DashboardViewPage() {
     }
     const mb = parsedDef.sizeBytes != null ? ` · ${(parsedDef.sizeBytes / (1024 * 1024)).toFixed(2)} MB` : "";
     return `${parsedDef.fileName || wbDisplayName || "Tệp tải lên"}${mb}`;
-  }, [parsedDef, wbDisplayName]);
+  }, [parsedDef, wbDisplayName, isDefaultSampleDashboard]);
 
   const content = (
     <>
@@ -337,7 +361,36 @@ export default function DashboardViewPage() {
           </Button>
         </div>
       </div>
-      {isCustomWorkbook && parsedDef?.previewType === "TABULAR" ? (
+      {!isDefaultSampleDashboard && isViewLoading ? (
+        <Card className="p-8 text-center text-sm text-muted-foreground">
+          Đang tải dữ liệu và biểu đồ của tài liệu...
+        </Card>
+      ) : !isDefaultSampleDashboard && viewError ? (
+        <Card className="p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-semibold text-ink">
+                Không thể tải dữ liệu biểu đồ của tài liệu
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">{viewError}</p>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => nav("/projects")}>
+                Quay lại Dự án
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  setLoadedDashboardId(null);
+                  setReloadNonce((n) => n + 1);
+                }}
+              >
+                Thử lại
+              </Button>
+            </div>
+          </div>
+        </Card>
+      ) : isCustomWorkbook && parsedDef?.previewType === "TABULAR" ? (
         (() => {
           const canFilter = dashboardView?.canFilter ?? true;
           const allSeries = parsedDef.primarySeries || [];
@@ -581,18 +634,27 @@ export default function DashboardViewPage() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-lg font-semibold text-ink">
-                {dashboardView?.name || parsedDef?.fileName}
+                {dashboardView?.name || parsedDef?.fileName || "Tài liệu tải lên"}
               </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Tệp đã lưu: <span className="font-medium text-ink">{parsedDef?.fileName}</span>
-                {parsedDef?.sizeBytes != null &&
-                  ` (${(parsedDef.sizeBytes / (1024 * 1024)).toFixed(2)} MB)`}
-              </p>
+              {parsedDef?.fileName ? (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Tệp đã lưu: <span className="font-medium text-ink">{parsedDef.fileName}</span>
+                  {parsedDef.sizeBytes != null &&
+                    ` (${(parsedDef.sizeBytes / (1024 * 1024)).toFixed(2)} MB)`}
+                </p>
+              ) : (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Tài liệu này chưa có dữ liệu dạng bảng (.xlsx, .csv, .tsv, .json) để tự động sinh biểu đồ.
+                </p>
+              )}
               {dashboardView?.description && (
                 <p className="mt-2 text-sm text-muted-foreground">{dashboardView.description}</p>
               )}
             </div>
             <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => nav("/projects")}>
+                Quay lại Dự án
+              </Button>
               <Button
                 variant="primary"
                 onClick={() => nav(`/workbooks/${dashboardView?.workbookId || activeDashboardId}/versions`)}
