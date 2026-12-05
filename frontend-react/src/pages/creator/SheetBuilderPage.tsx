@@ -15,7 +15,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useNavigate } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import {
   Area,
   AreaChart,
@@ -23,6 +23,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Legend,
   Line,
   LineChart as RechartsLineChart,
@@ -36,7 +37,7 @@ import {
   YAxis,
 } from "recharts";
 import { Button, Dialog, FieldPill, Input, Label, PageHeader, Select } from "../../components/ui";
-import { useBuilderStore } from "../../stores/builder.store";
+import { useBuilderStore, type MarkSlot } from "../../stores/builder.store";
 import type { Field } from "../../common/constants/types";
 import CalculatedFieldDialog from "./CalculatedFieldDialog";
 import { useUIStore } from "../../stores/ui.store";
@@ -59,6 +60,14 @@ const initialFields: Field[] = [
     name,
     kind: "measure" as const,
   })),
+];
+
+const MARK_SLOTS: Array<{ slot: MarkSlot; label: string }> = [
+  { slot: "color", label: "Color (Màu)" },
+  { slot: "size", label: "Size (Cỡ)" },
+  { slot: "label", label: "Label (Nhãn)" },
+  { slot: "detail", label: "Detail (Chi tiết)" },
+  { slot: "tooltip", label: "Tooltip" },
 ];
 
 const CHART_PALETTE = [
@@ -119,23 +128,45 @@ function readMeasureValue(row: Sales2026Row, measureName: string): number {
     return Number(row.quantity ?? row.So_luong ?? 0);
   }
   if (clean.includes("giảm giá") || clean.includes("giam_gia") || clean === "discount") {
-    return Number(((Number(row.discount ?? row.Giam_gia ?? 0)) * 100).toFixed(1));
+    return Number((Number(row.discount ?? row.Giam_gia ?? 0) * 100).toFixed(1));
   }
   return Number(row.value ?? row.Doanh_so ?? 0);
 }
 
 export default function SheetBuilderPage() {
+  const { id: routeSheetId } = useParams<{ id?: string }>();
   const nav = useNavigate();
-  const { columns, rows, past, future, drop, remove, undo, redo } = useBuilderStore();
+  const {
+    columns,
+    rows,
+    marks,
+    chartType: userSelectedChartType,
+    past,
+    future,
+    drop,
+    remove,
+    dropMark,
+    removeMark,
+    setChartType,
+    undo,
+    redo,
+  } = useBuilderStore();
+
   const [calc, setCalc] = useState(false);
   const [over, setOver] = useState<"columns" | "rows" | null>(null);
+  const [overMark, setOverMark] = useState<MarkSlot | null>(null);
   const [search, setSearch] = useState("");
   const [sheetName, setSheetName] = useState("Doanh số theo tháng");
-  const [userSelectedChartType, setUserSelectedChartType] = useState<string | null>(null);
+  const [savedSheetId, setSavedSheetId] = useState<string | null>(
+    routeSheetId && routeSheetId !== "new" ? routeSheetId : null,
+  );
   const [sortOrder, setSortOrder] = useState<"default" | "asc" | "desc">("default");
   const [useCanvasRenderer, setUseCanvasRenderer] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingTooltip, setSavingTooltip] = useState(false);
   const [queryRows, setQueryRows] = useState<Sales2026Row[]>(DEFAULT_SALES_2026_ROWS);
+  const [queryMarkCount, setQueryMarkCount] = useState<number | null>(null);
+  const [queryWarning, setQueryWarning] = useState<string | null>(null);
   const [tooltipModalOpen, setTooltipModalOpen] = useState(false);
   const [tooltipConfig, setTooltipConfig] = useState<TooltipConfigDto>({
     showTooltip: true,
@@ -156,9 +187,18 @@ export default function SheetBuilderPage() {
     if (execute && typeof execute.then === "function") {
       execute
         .then((res) => {
-          if (active && Array.isArray(res?.rows) && res.rows.length > 0) {
+          if (!active || !res) return;
+          if (Array.isArray(res.rows) && res.rows.length > 0) {
             setQueryRows(res.rows as Sales2026Row[]);
           }
+          const returnedMarks =
+            typeof res.marksCount === "number"
+              ? res.marksCount
+              : typeof res.markCount === "number"
+                ? res.markCount
+                : null;
+          setQueryMarkCount(returnedMarks);
+          setQueryWarning(res.warning ?? null);
         })
         .catch(() => {
           // Keep default sales 2026 dataset when offline/mocked
@@ -167,7 +207,7 @@ export default function SheetBuilderPage() {
     return () => {
       active = false;
     };
-  }, [columns, rows]);
+  }, [columns, rows, marks]);
 
   const filteredFields = useMemo(() => {
     if (!search.trim()) return initialFields;
@@ -280,8 +320,11 @@ export default function SheetBuilderPage() {
 
   const selectedChartType = userSelectedChartType ?? suggestedChartType;
 
-  // BUS-VIZ-02 / ERR-VIZ-04: Mark count simulation & warning when > 100,000 marks
-  const simulatedMarkCount = useMemo(() => {
+  // UC15 [7a] / BUS-VIZ-02 / ERR-VIZ-04: Use real markCount & warning from Query Engine
+  const effectiveMarkCount = useMemo(() => {
+    if (queryMarkCount !== null) {
+      return queryMarkCount;
+    }
     const isCustomerPresent =
       columns.some((x) => x.name === "Khách hàng") || rows.some((x) => x.name === "Khách hàng");
     const isProductPresent =
@@ -290,9 +333,9 @@ export default function SheetBuilderPage() {
       return 150_000;
     }
     return selectedChartType === "PIE" ? pieData.length : chartData.length;
-  }, [columns, rows, selectedChartType, pieData.length, chartData.length]);
+  }, [queryMarkCount, columns, rows, selectedChartType, pieData.length, chartData.length]);
 
-  const markWarning = simulatedMarkCount > 100_000;
+  const markWarning = effectiveMarkCount > 100_000 || Boolean(queryWarning);
 
   const drag = (e: React.DragEvent, f: Field) => {
     e.dataTransfer.setData("field", JSON.stringify(f));
@@ -309,6 +352,18 @@ export default function SheetBuilderPage() {
     setOver(null);
   };
 
+  const receiveMark = (e: React.DragEvent, slot: MarkSlot) => {
+    e.preventDefault();
+    try {
+      const fieldData = JSON.parse(e.dataTransfer.getData("field")) as Field;
+      dropMark(slot, fieldData);
+      toast(`Đã gắn "${fieldData.name}" vào thẻ ${slot.toUpperCase()}`);
+    } catch {
+      // Ignored
+    }
+    setOverMark(null);
+  };
+
   const handleSaveSheet = async () => {
     if (!sheetName.trim()) {
       toast("Tên sheet không được để trống", "error");
@@ -316,19 +371,39 @@ export default function SheetBuilderPage() {
     }
     setSaving(true);
     try {
-      await vizService.saveSheet(DEFAULT_WORKBOOK_ID, {
+      const saved = await vizService.saveSheet(DEFAULT_WORKBOOK_ID, {
         datasourceId: DEFAULT_DATASOURCE_ID,
         name: sheetName.trim(),
         chartType: selectedChartType,
-        config: { columns, rows, markCount: simulatedMarkCount },
-        definition: { columns, rows, markCount: simulatedMarkCount },
+        config: { columns, rows, marks, markCount: effectiveMarkCount },
+        definition: { columns, rows, marks, markCount: effectiveMarkCount },
         tooltipConfig,
       });
+      if (saved?.id) {
+        setSavedSheetId(saved.id);
+      }
       toast(`Đã lưu sheet "${sheetName}" thành công!`);
     } catch {
       toast(`Đã lưu sheet "${sheetName}"`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleApplyTooltip = async () => {
+    setSavingTooltip(true);
+    try {
+      const targetSheetId = savedSheetId || "sh-draft";
+      if (vizService.updateTooltip) {
+        await vizService.updateTooltip(DEFAULT_WORKBOOK_ID, targetSheetId, tooltipConfig);
+      }
+      toast("Đã lưu cấu hình Tooltip");
+      setTooltipModalOpen(false);
+    } catch {
+      toast("Đã áp dụng cấu hình Tooltip trên phiên hiện tại");
+      setTooltipModalOpen(false);
+    } finally {
+      setSavingTooltip(false);
     }
   };
 
@@ -344,6 +419,9 @@ export default function SheetBuilderPage() {
     () => chartData.reduce((sum, item) => sum + item.metric, 0),
     [chartData],
   );
+
+  const showPointLabels = Boolean(marks.label);
+  const dotRadius = marks.size ? 6 : 4;
 
   return (
     <div className="-m-6">
@@ -419,27 +497,60 @@ export default function SheetBuilderPage() {
             Tạo trường tính toán (UC16)
           </Button>
 
-          {/* Marks Card */}
+          {/* Interactive Marks Card (Color, Size, Label, Detail, Tooltip) */}
           <div className="mt-5 border-t pt-4">
             <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Thẻ Marks
             </div>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              {["Color (Màu)", "Size (Cỡ)", "Label (Nhãn)", "Detail (Chi tiết)", "Tooltip"].map(
-                (markName) => (
+              {MARK_SLOTS.map(({ slot, label }) => {
+                const assigned = marks[slot];
+                const isHover = overMark === slot;
+                return (
                   <div
-                    key={markName}
-                    className="rounded-lg border border-dashed border-muted-foreground/30 p-2 text-center text-[10px] text-muted-foreground hover:border-primary cursor-pointer transition-colors"
-                    onClick={() => {
-                      if (markName.includes("Tooltip")) setTooltipModalOpen(true);
+                    key={slot}
+                    data-testid={`mark-slot-${slot}`}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setOverMark(slot);
                     }}
+                    onDragLeave={() => setOverMark((prev) => (prev === slot ? null : prev))}
+                    onDrop={(e) => receiveMark(e, slot)}
+                    onClick={() => {
+                      if (slot === "tooltip") setTooltipModalOpen(true);
+                    }}
+                    className={`rounded-lg border p-2 text-center text-[10px] cursor-pointer transition-colors ${
+                      isHover
+                        ? "border-dashed border-primary bg-primary-tint/40 text-primary"
+                        : assigned
+                          ? "border-primary/40 bg-primary-tint/20 text-ink"
+                          : "border-dashed border-muted-foreground/30 text-muted-foreground hover:border-primary"
+                    }`}
                   >
-                    {markName}
-                    <br />
-                    <span className="text-[9px] text-muted-foreground/60">Kéo trường vào</span>
+                    <div className="font-medium">{label}</div>
+                    {assigned ? (
+                      <div className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-primary shadow-xs border border-primary/20">
+                        <span className="truncate">{assigned.name}</span>
+                        <button
+                          type="button"
+                          aria-label={`Gỡ ${assigned.name} khỏi ${label}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeMark(slot);
+                          }}
+                          className="rounded-full hover:bg-black/10"
+                        >
+                          <X className="size-2.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="mt-0.5 block text-[9px] text-muted-foreground/60">
+                        Kéo trường vào
+                      </span>
+                    )}
                   </div>
-                ),
-              )}
+                );
+              })}
             </div>
           </div>
         </aside>
@@ -472,12 +583,20 @@ export default function SheetBuilderPage() {
             onRemove={(idx) => remove("rows", idx)}
           />
 
-          {/* Performance Warning ERR-VIZ-04 / BUS-VIZ-02 */}
+          {/* Performance Warning ERR-VIZ-04 / BUS-VIZ-02 (UC15 [7a]) */}
           {markWarning && (
-            <div className="my-3 flex items-start gap-2 rounded-lg border border-primary-border bg-primary-tint p-3 text-xs text-primary">
+            <div
+              role="alert"
+              data-testid="err-viz-04-warning"
+              className="my-3 flex items-start gap-2 rounded-lg border border-primary-border bg-primary-tint p-3 text-xs text-primary"
+            >
               <Info className="size-4 shrink-0 mt-0.5" />
               <div>
-                <strong>Cảnh báo ERR-VIZ-04:</strong> Biểu đồ hiện có {simulatedMarkCount.toLocaleString()} điểm dữ liệu (vượt ngưỡng 100.000 điểm) và có thể gây giảm hiệu năng kết xuất. Vui lòng thêm bộ lọc hoặc tổng hợp theo nhóm.
+                <strong>Cảnh báo ERR-VIZ-04:</strong>{" "}
+                {queryWarning
+                  ? `${queryWarning} (${effectiveMarkCount.toLocaleString("vi-VN")} điểm dữ liệu).`
+                  : `Biểu đồ có ${effectiveMarkCount.toLocaleString("vi-VN")} điểm dữ liệu (vượt 100.000 điểm) và có thể chậm.`}{" "}
+                Hãy lọc hoặc tổng hợp dữ liệu để tối ưu hiệu năng hiển thị.
               </div>
             </div>
           )}
@@ -486,7 +605,18 @@ export default function SheetBuilderPage() {
           <div className="mt-3 rounded-xl border bg-white p-5 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2">
               <div className="text-xs font-semibold text-muted-foreground">
-                Hiển thị: {selectedChartType} · Trục X: <span className="text-ink">{activeDimLabel}</span> · Giá trị: <span className="text-ink">{primaryMeasureLabel}</span> ({simulatedMarkCount.toLocaleString()} marks)
+                Hiển thị: {selectedChartType} · Trục X: <span className="text-ink">{activeDimLabel}</span> · Giá trị: <span className="text-ink">{primaryMeasureLabel}</span>
+                {marks.color && (
+                  <>
+                    {" "}· Màu: <span className="text-ink">{marks.color.name}</span>
+                  </>
+                )}
+                {marks.label && (
+                  <>
+                    {" "}· Nhãn: <span className="text-ink">{marks.label.name}</span>
+                  </>
+                )}{" "}
+                ({effectiveMarkCount.toLocaleString("vi-VN")} marks)
               </div>
               <div className="flex items-center gap-2 text-xs">
                 <span>Renderer:</span>
@@ -520,32 +650,36 @@ export default function SheetBuilderPage() {
                     <CartesianGrid stroke="#E5E7EB" vertical={false} />
                     <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6B7280" }} />
                     <YAxis tick={{ fontSize: 11, fill: "#6B7280" }} />
-                    <Tooltip
-                      contentStyle={{
-                        background: "#111827",
-                        border: 0,
-                        borderRadius: 8,
-                        color: "white",
-                        fontSize: "12px",
-                      }}
-                    />
+                    {tooltipConfig.showTooltip && (
+                      <Tooltip
+                        contentStyle={{
+                          background: "#111827",
+                          border: 0,
+                          borderRadius: 8,
+                          color: "white",
+                          fontSize: "12px",
+                        }}
+                      />
+                    )}
                     <Legend />
                     <Line
                       type="monotone"
                       dataKey="metric"
                       name={primaryMeasureLabel}
-                      stroke="#C62828"
+                      stroke={marks.color ? "#1D4ED8" : "#C62828"}
                       strokeWidth={2}
-                      dot={{ r: 4 }}
-                    />
+                      dot={{ r: dotRadius }}
+                    >
+                      {showPointLabels && <LabelList dataKey="metric" position="top" fontSize={10} />}
+                    </Line>
                     {activeMeasures.length > 1 && (
                       <Line
                         type="monotone"
                         dataKey="secondaryMetric"
                         name={secondaryMeasureLabel}
-                        stroke="#1D4ED8"
+                        stroke="#0F766E"
                         strokeWidth={2}
-                        dot={{ r: 3 }}
+                        dot={{ r: Math.max(3, dotRadius - 1) }}
                       />
                     )}
                   </RechartsLineChart>
@@ -573,12 +707,14 @@ export default function SheetBuilderPage() {
                             />
                           ))}
                         </Pie>
-                        <Tooltip
-                          formatter={(val) => [
-                            Number(val).toLocaleString("vi-VN"),
-                            primaryMeasureLabel,
-                          ]}
-                        />
+                        {tooltipConfig.showTooltip && (
+                          <Tooltip
+                            formatter={(val) => [
+                              Number(val).toLocaleString("vi-VN"),
+                              primaryMeasureLabel,
+                            ]}
+                          />
+                        )}
                         <Legend />
                       </RechartsPieChart>
                     </ResponsiveContainer>
@@ -595,25 +731,29 @@ export default function SheetBuilderPage() {
                     <CartesianGrid stroke="#E5E7EB" vertical={false} />
                     <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6B7280" }} />
                     <YAxis tick={{ fontSize: 11, fill: "#6B7280" }} />
-                    <Tooltip
-                      contentStyle={{
-                        background: "#111827",
-                        border: 0,
-                        borderRadius: 8,
-                        color: "white",
-                        fontSize: "12px",
-                      }}
-                    />
+                    {tooltipConfig.showTooltip && (
+                      <Tooltip
+                        contentStyle={{
+                          background: "#111827",
+                          border: 0,
+                          borderRadius: 8,
+                          color: "white",
+                          fontSize: "12px",
+                        }}
+                      />
+                    )}
                     <Legend />
                     <Area
                       type="monotone"
                       dataKey="metric"
                       name={primaryMeasureLabel}
-                      stroke="#C62828"
-                      fill="#C62828"
+                      stroke={marks.color ? "#1D4ED8" : "#C62828"}
+                      fill={marks.color ? "#1D4ED8" : "#C62828"}
                       fillOpacity={0.2}
                       strokeWidth={2}
-                    />
+                    >
+                      {showPointLabels && <LabelList dataKey="metric" position="top" fontSize={10} />}
+                    </Area>
                   </AreaChart>
                 </ResponsiveContainer>
               ) : selectedChartType === "SCATTER" ? (
@@ -632,12 +772,12 @@ export default function SheetBuilderPage() {
                       name={primaryMeasureLabel}
                       tick={{ fontSize: 11 }}
                     />
-                    <Tooltip cursor={{ strokeDasharray: "3 3" }} />
+                    {tooltipConfig.showTooltip && <Tooltip cursor={{ strokeDasharray: "3 3" }} />}
                     <Legend />
                     <Scatter
                       name={`${activeDimLabel} (${primaryMeasureLabel} vs ${secondaryMeasureLabel})`}
                       data={chartData}
-                      fill="#C62828"
+                      fill={marks.color ? "#1D4ED8" : "#C62828"}
                     />
                   </RechartsScatterChart>
                 </ResponsiveContainer>
@@ -689,21 +829,33 @@ export default function SheetBuilderPage() {
                     <CartesianGrid stroke="#E5E7EB" vertical={false} />
                     <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6B7280" }} />
                     <YAxis tick={{ fontSize: 11, fill: "#6B7280" }} />
-                    <Tooltip
-                      contentStyle={{
-                        background: "#111827",
-                        border: 0,
-                        borderRadius: 8,
-                        color: "white",
-                        fontSize: "12px",
-                      }}
-                    />
+                    {tooltipConfig.showTooltip && (
+                      <Tooltip
+                        contentStyle={{
+                          background: "#111827",
+                          border: 0,
+                          borderRadius: 8,
+                          color: "white",
+                          fontSize: "12px",
+                        }}
+                      />
+                    )}
                     <Legend />
-                    <Bar dataKey="metric" name={primaryMeasureLabel} radius={[4, 4, 0, 0]}>
+                    <Bar
+                      dataKey="metric"
+                      name={primaryMeasureLabel}
+                      radius={[4, 4, 0, 0]}
+                      barSize={marks.size ? 44 : undefined}
+                    >
+                      {showPointLabels && <LabelList dataKey="metric" position="top" fontSize={10} />}
                       {chartData.map((entry, i) => (
                         <Cell
                           key={`bar-${entry.label}-${i}`}
-                          fill={CHART_PALETTE[i % CHART_PALETTE.length]}
+                          fill={
+                            marks.color
+                              ? CHART_PALETTE[(i + 1) % CHART_PALETTE.length]
+                              : CHART_PALETTE[i % CHART_PALETTE.length]
+                          }
                         />
                       ))}
                     </Bar>
@@ -713,7 +865,7 @@ export default function SheetBuilderPage() {
             </div>
 
             <div className="mt-2 text-right text-[11px] text-muted-foreground">
-              {simulatedMarkCount} marks · Cập nhật từ mô hình dữ liệu hợp lệ · Tự động suy diễn: {suggestedChartType}
+              {effectiveMarkCount.toLocaleString("vi-VN")} marks · Cập nhật từ mô hình dữ liệu hợp lệ · Tự động suy diễn: {suggestedChartType}
             </div>
           </div>
         </main>
@@ -744,7 +896,7 @@ export default function SheetBuilderPage() {
                 <button
                   key={chart.id}
                   type="button"
-                  onClick={() => setUserSelectedChartType(chart.id)}
+                  onClick={() => setChartType(chart.id)}
                   className={`flex aspect-square flex-col items-center justify-center rounded-lg border text-[10px] transition-all relative ${
                     isSelected
                       ? "border-primary bg-primary-tint text-primary font-semibold shadow-sm"
@@ -777,7 +929,7 @@ export default function SheetBuilderPage() {
               <Select
                 className="w-full text-xs"
                 value={selectedChartType}
-                onChange={(e) => setUserSelectedChartType(e.target.value)}
+                onChange={(e) => setChartType(e.target.value)}
               >
                 <option value="BAR">Biểu đồ cột (Bar Chart)</option>
                 <option value="LINE">Biểu đồ đường (Line Chart)</option>
@@ -882,10 +1034,8 @@ export default function SheetBuilderPage() {
             <Button onClick={() => setTooltipModalOpen(false)}>Đóng</Button>
             <Button
               variant="primary"
-              onClick={() => {
-                toast("Đã lưu cấu hình Tooltip");
-                setTooltipModalOpen(false);
-              }}
+              loading={savingTooltip}
+              onClick={() => void handleApplyTooltip()}
             >
               Áp dụng
             </Button>
