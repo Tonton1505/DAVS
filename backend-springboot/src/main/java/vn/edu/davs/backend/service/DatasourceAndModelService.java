@@ -130,6 +130,10 @@ public interface DatasourceAndModelService {
         return DatasourceAndModelServiceImpl.normalizeDataType(rawType);
     }
 
+    static List<DiscoveredTableDto> defaultDatabaseTables(long estimatedRowCount) {
+        return DatasourceAndModelServiceImpl.buildDefaultDatabaseTables(estimatedRowCount);
+    }
+
     static DiscoveredTableDto parseCsvToTable(String tableName, String csvContent) {
         return DatasourceAndModelServiceImpl.parseCsvToTable(tableName, csvContent);
     }

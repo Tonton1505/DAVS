@@ -72,6 +72,14 @@ public final class WorkbookDataExtractor {
         }
     }
 
+    public static TabularData extractXlsxTabular(byte[] bytes) throws Exception {
+        return parseXlsx(bytes);
+    }
+
+    public static TabularData extractDelimitedTabular(byte[] bytes, char delimiter) throws Exception {
+        return parseDelimited(bytes, delimiter);
+    }
+
     private static void populateTabular(Map<String, Object> root, TabularData data) {
         if (data == null || data.columns.isEmpty()) {
             root.put("previewType", "FILE");
@@ -194,8 +202,12 @@ public final class WorkbookDataExtractor {
             }
             headerLine = headerLine.replace("\uFEFF", "");
             char effectiveDelimiter = delimiter;
-            if (delimiter == ',' && !headerLine.contains(",") && headerLine.contains(";")) {
-                effectiveDelimiter = ';';
+            if (delimiter == ',' && !headerLine.contains(",")) {
+                if (headerLine.contains("\t")) {
+                    effectiveDelimiter = '\t';
+                } else if (headerLine.contains(";")) {
+                    effectiveDelimiter = ';';
+                }
             }
             List<String> headers = splitCsvLine(headerLine, effectiveDelimiter);
             for (int i = 0; i < headers.size(); i++) {
@@ -221,14 +233,19 @@ public final class WorkbookDataExtractor {
         return new TabularData(columns, rows, totalRows);
     }
 
-    private static List<String> splitCsvLine(String line, char delimiter) {
+    public static List<String> splitCsvLine(String line, char delimiter) {
         List<String> tokens = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         boolean inQuotes = false;
         for (int i = 0; i < line.length(); i++) {
             char ch = line.charAt(i);
             if (ch == '"') {
-                inQuotes = !inQuotes;
+                if (inQuotes && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                    current.append('"');
+                    i++;
+                } else {
+                    inQuotes = !inQuotes;
+                }
             } else if (ch == delimiter && !inQuotes) {
                 tokens.add(current.toString());
                 current.setLength(0);
@@ -455,7 +472,7 @@ public final class WorkbookDataExtractor {
         return factory;
     }
 
-    private record TabularData(List<String> columns, List<Map<String, Object>> rows, int totalRows) {
+    public record TabularData(List<String> columns, List<Map<String, Object>> rows, int totalRows) {
     }
 
     private record TableauMeta(List<String> sheets, List<String> dashboards, List<String> datasources) {

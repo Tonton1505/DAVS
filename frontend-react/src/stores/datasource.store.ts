@@ -1,14 +1,21 @@
 import { create } from "zustand";
 import type { DataSource } from "../common/constants/types";
 import { datasourceService } from "../services/datasource.service";
+import { formatApiErrorMessage } from "../utils/semantic-types";
 
-type State = { items: DataSource[]; loading: boolean; load: () => Promise<void> };
+type State = {
+  items: DataSource[];
+  loading: boolean;
+  error: string | null;
+  load: () => Promise<void>;
+};
 
 export const useDatasourceStore = create<State>((set) => ({
   items: [],
   loading: false,
+  error: null,
   load: async () => {
-    set({ loading: true });
+    set({ loading: true, error: null });
     try {
       const list = await datasourceService.list();
       const mapped: DataSource[] = list.map((d) => ({
@@ -16,6 +23,7 @@ export const useDatasourceStore = create<State>((set) => ({
         name: d.name,
         type: d.connectorType,
         mode: d.mode === "EXTRACT" ? "Extract" : "Live",
+        suggestedMode: d.suggestedMode,
         refreshed: d.lastRefreshedAt
           ? new Date(d.lastRefreshedAt).toLocaleString("vi-VN")
           : "Chưa làm mới",
@@ -28,10 +36,20 @@ export const useDatasourceStore = create<State>((set) => ({
                 ? "Đang chạy"
                 : "Thành công",
         workbooks: d.dependentWorkbooksCount ?? 0,
+        rowCount: d.rowCount,
+        certified: Boolean(d.certified),
+        qualityWarning: d.qualityWarning ?? null,
+        sensitivity: d.sensitivity ?? null,
+        connection: d.connection ?? null,
+        schedule: d.schedule ?? null,
       }));
-      set({ items: mapped, loading: false });
-    } catch {
-      set({ items: [], loading: false });
+      set({ items: mapped, loading: false, error: null });
+    } catch (err) {
+      set({
+        items: [],
+        loading: false,
+        error: formatApiErrorMessage(err, "Không thể tải danh sách nguồn dữ liệu").message,
+      });
     }
   },
 }));

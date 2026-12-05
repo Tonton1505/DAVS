@@ -656,9 +656,9 @@ export async function parseExcelFile(file: File): Promise<ParsedExcelWorkbook> {
       }
     }
 
-    if (ext === "csv") {
+    if (ext === "csv" || ext === "txt") {
       const text = decodeTextWithBom(bytes);
-      const sheet = parseDelimitedText(text, "Dữ liệu CSV");
+      const sheet = parseDelimitedText(text, ext === "txt" ? "Dữ liệu TXT" : "Dữ liệu CSV");
       if (sheet) {
         return { fileName: file.name, sheets: [sheet] };
       }
@@ -824,7 +824,10 @@ export function buildValidXlsxBlob(
   rows: Array<Array<string | number>>,
 ): Blob {
   const safeSheet =
-    (sheetTitle || "Data").replace(/[\\/?*[\]:]/g, "_").trim().slice(0, 31) || "Data";
+    (sheetTitle || "Data")
+      .replace(/[\\/?*[\]:]/g, "_")
+      .trim()
+      .slice(0, 31) || "Data";
 
   const headerCells = headers
     .map(

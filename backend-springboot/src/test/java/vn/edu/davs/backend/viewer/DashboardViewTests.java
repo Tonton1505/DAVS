@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.dao.IDashboardDao;
 import vn.edu.davs.backend.dao.IWorkbookDao;
+import vn.edu.davs.backend.dto.AuditEvent;
 import vn.edu.davs.backend.dto.DashboardDto;
 import vn.edu.davs.backend.dto.DashboardViewDto;
 import vn.edu.davs.backend.dto.QueryRequest;
@@ -18,20 +19,25 @@ import vn.edu.davs.backend.model.ResourceRef;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.DashboardService;
 import vn.edu.davs.backend.service.PermissionService;
+import java.lang.reflect.Method;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -112,5 +118,50 @@ class DashboardViewTests {
         assertThat(result.totalRows()).isEqualTo(12);
         assertThat(result.appliedFilters()).containsEntry("region", "Miền Bắc");
         assertThat(result.dataAsOf()).isNotNull();
+    }
+
+    @Test
+    void getDashboardViewTransactionIsWritableForAuditLoggingAndSupportsWorkbooks() throws NoSuchMethodException {
+        Method interfaceMethod = DashboardService.class.getDeclaredMethod("getDashboardView", UUID.class, DavsUser.class);
+        Method implMethod = DashboardServiceImpl.class.getDeclaredMethod("getDashboardView", UUID.class, DavsUser.class);
+        Transactional ifaceTx = interfaceMethod.getAnnotation(Transactional.class);
+        Transactional implTx = implMethod.getAnnotation(Transactional.class);
+
+        assertThat(ifaceTx).isNotNull();
+        assertThat(ifaceTx.readOnly()).isFalse();
+        assertThat(implTx).isNotNull();
+        assertThat(implTx.readOnly()).isFalse();
+
+        DavsUser admin = DavsUser.of(UUID.randomUUID(), "admin@davs.local", "Site Admin", SiteRole.SITE_ADMIN);
+        UUID wbId = UUID.fromString("ed7a2861-5e27-48bd-85f5-1ed52608f015");
+        IWorkbookDao.WorkbookRow wbRow = new IWorkbookDao.WorkbookRow(
+                wbId, UUID.randomUUID(), "Default", "Online Retail", "Sales workbook",
+                2, admin.getId(), admin.getFullName(), "IMPORTED", false,
+                23715344L, "Online_Retail.xlsx", Instant.now(), Instant.now()
+        );
+        String wbDef = "{\"fileName\":\"Online_Retail.xlsx\",\"previewType\":\"TABULAR\","
+                + "\"columns\":[\"InvoiceNo\",\"Country\"],\"totalRows\":100,"
+                + "\"sampleRows\":[{\"InvoiceNo\":\"536365\",\"Country\":\"United Kingdom\"}],"
+                + "\"primarySeries\":[{\"name\":\"United Kingdom\",\"value\":6}]}";
+
+        when(dashboardRepository.findById(wbId)).thenReturn(Optional.empty());
+        when(dashboardRepository.findByWorkbookId(wbId)).thenReturn(List.of());
+        when(workbookRepository.findById(wbId)).thenReturn(Optional.of(wbRow));
+        when(workbookRepository.findDefinitionById(wbId)).thenReturn(Optional.of(wbDef));
+        when(permissionService.can(eq(admin), any(Capability.class), eq(ResourceRef.workbook(wbId)))).thenReturn(true);
+
+        DashboardViewDto view = dashboardService.getDashboardView(wbId, admin);
+
+        assertThat(view.id()).isEqualTo(wbId);
+        assertThat(view.workbookId()).isEqualTo(wbId);
+        assertThat(view.name()).isEqualTo("Online Retail");
+        assertThat(view.canDownload()).isTrue();
+        assertThat(view.definition()).contains("Online_Retail.xlsx");
+
+        ArgumentCaptor<AuditEvent> auditCaptor = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(auditService).log(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().action()).isEqualTo("DASHBOARD_VIEW");
+        assertThat(auditCaptor.getValue().resourceType()).isEqualTo("WORKBOOK");
+        assertThat(auditCaptor.getValue().resourceId()).isEqualTo(wbId.toString());
     }
 }
