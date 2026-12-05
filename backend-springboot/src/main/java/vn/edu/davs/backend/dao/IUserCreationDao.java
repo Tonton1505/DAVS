@@ -40,6 +40,23 @@ public interface IUserCreationDao {
     void insertInvitation(UUID userId, String tokenHash, Instant expiresAt, UUID createdBy);
 
 
+    Optional<InvitationRecord> findInvitationByTokenHash(String tokenHash);
+
+
+    void activateUserFromInvitation(UUID invitationId, UUID userId, String encodedPassword, Instant now);
+
+
+    record InvitationRecord(
+            UUID id,
+            UUID userId,
+            String email,
+            String userStatus,
+            Instant expiresAt,
+            Instant acceptedAt
+    ) {
+    }
+
+
     void createImportJobRecord(UUID jobId, AuthMethod authMethod, int totalRows, UUID createdBy);
 
 

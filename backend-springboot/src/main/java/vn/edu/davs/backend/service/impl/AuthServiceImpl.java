@@ -1,7 +1,9 @@
 package vn.edu.davs.backend.service.impl;
 
 import vn.edu.davs.backend.dao.IAuthDao;
+import vn.edu.davs.backend.dao.IUserCreationDao;
 import vn.edu.davs.backend.dto.AcceptTermsRequest;
+import vn.edu.davs.backend.dto.ActivateInviteRequest;
 import vn.edu.davs.backend.dto.AuthTokenResponse;
 import vn.edu.davs.backend.dto.AuthUserDto;
 import vn.edu.davs.backend.dto.LoginRequest;
@@ -25,7 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,7 +35,6 @@ import vn.edu.davs.backend.service.AuthService;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.SettingsService;
 
-@RequiredArgsConstructor
 @Service
 public class AuthServiceImpl implements AuthService {
 
@@ -62,6 +63,39 @@ public class AuthServiceImpl implements AuthService {
     private final SettingsService settingsService;
 
     private final AuditService auditService;
+
+    private final IUserCreationDao userCreationRepository;
+
+
+    public AuthServiceImpl(
+            IAuthDao authRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            SecurityProperties securityProperties,
+            SettingsService settingsService,
+            AuditService auditService
+    ) {
+        this(authRepository, passwordEncoder, jwtService, securityProperties, settingsService, auditService, null);
+    }
+
+    @Autowired
+    public AuthServiceImpl(
+            IAuthDao authRepository,
+            PasswordEncoder passwordEncoder,
+            JwtService jwtService,
+            SecurityProperties securityProperties,
+            SettingsService settingsService,
+            AuditService auditService,
+            IUserCreationDao userCreationRepository
+    ) {
+        this.authRepository = authRepository;
+        this.passwordEncoder = passwordEncoder;
+        this.jwtService = jwtService;
+        this.securityProperties = securityProperties;
+        this.settingsService = settingsService;
+        this.auditService = auditService;
+        this.userCreationRepository = userCreationRepository;
+    }
 
 
     @Transactional(noRollbackFor = DavsException.class)
@@ -185,6 +219,49 @@ public class AuthServiceImpl implements AuthService {
                         Map.of("status", after.status(), "termsAccepted", after.termsAccepted())
                 ));
         return after.toDto();
+    }
+
+
+    @Transactional
+    @Override
+    public AuthUserDto activateInvite(ActivateInviteRequest request) {
+        if (!request.acceptTerms()) {
+            throw new DavsException(ErrorCode.ERR_AUTH_02);
+        }
+        if (userCreationRepository == null || request.token() == null || request.token().isBlank()) {
+            throw new DavsException(ErrorCode.ERR_AUTH_05);
+        }
+
+        Instant now = Instant.now();
+        String tokenHash = sha256Hex(request.token().trim());
+        IUserCreationDao.InvitationRecord invitation = userCreationRepository.findInvitationByTokenHash(tokenHash)
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+
+        if (invitation.acceptedAt() != null || invitation.expiresAt().isBefore(now)) {
+            throw new DavsException(ErrorCode.ERR_AUTH_05);
+        }
+        if ("DISABLED".equalsIgnoreCase(invitation.userStatus())
+                || "LOCKED".equalsIgnoreCase(invitation.userStatus())) {
+            throw new DavsException(ErrorCode.ERR_AUTH_04);
+        }
+
+        String encodedPassword = passwordEncoder.encode(request.password());
+        userCreationRepository.activateUserFromInvitation(invitation.id(), invitation.userId(), encodedPassword, now);
+
+        AuthUserRecord activated = authRepository.findActiveUserById(invitation.userId())
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_AUTH_05));
+
+        auditService.log(AuditEvent.of(
+                        "AUTH_INVITE_ACTIVATED",
+                        activated.id(),
+                        activated.email(),
+                        "USER",
+                        activated.id().toString())
+                .withStates(
+                        Map.of("status", invitation.userStatus()),
+                        Map.of("status", activated.status(), "termsAccepted", activated.termsAccepted())
+                ));
+        return activated.toDto();
     }
 
 

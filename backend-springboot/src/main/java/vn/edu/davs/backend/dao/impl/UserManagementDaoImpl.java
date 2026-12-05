@@ -146,17 +146,18 @@ public class UserManagementDaoImpl implements IUserManagementDao {
 
     @Override
     public int countActiveSiteAdmins() {
-        Integer count = jdbcTemplate.queryForObject(
+        List<UUID> activeAdminIds = jdbcTemplate.queryForList(
                 """
-                SELECT COUNT(*)
+                SELECT id
                 FROM users
                 WHERE site_role = 'SITE_ADMIN'
                   AND status = 'ACTIVE'
                   AND deleted_at IS NULL
+                FOR UPDATE
                 """,
-                Integer.class
+                UUID.class
         );
-        return count != null ? count : 0;
+        return activeAdminIds != null ? activeAdminIds.size() : 0;
     }
 
     @Override

@@ -1,6 +1,7 @@
 package vn.edu.davs.backend.service;
 
 import vn.edu.davs.backend.dto.AcceptTermsRequest;
+import vn.edu.davs.backend.dto.ActivateInviteRequest;
 import vn.edu.davs.backend.dto.AuthTokenResponse;
 import vn.edu.davs.backend.dto.AuthUserDto;
 import vn.edu.davs.backend.dto.LoginRequest;
@@ -31,6 +32,10 @@ public interface AuthService {
 
     @Transactional
     AuthUserDto acceptTerms(UUID userId, AcceptTermsRequest request);
+
+
+    @Transactional
+    AuthUserDto activateInvite(ActivateInviteRequest request);
 
 
     @Transactional

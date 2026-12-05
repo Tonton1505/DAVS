@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertCircle, Mail, Plus, Search, Shield, Trash2, UserCheck, UserX } from "lucide-react";
+import {
+  AlertCircle,
+  Copy,
+  Link2,
+  Mail,
+  Plus,
+  Search,
+  Shield,
+  Trash2,
+  UserCheck,
+  UserX,
+} from "lucide-react";
 import { useNavigate } from "react-router";
 import {
   Badge,
@@ -17,6 +28,7 @@ import { extractApiError } from "../../lib/axios/client";
 import type { BackendSiteRole } from "../../services/auth.service";
 import {
   userService,
+  type ActivationLinkResponse,
   type LicensePoolDto,
   type UserManagementDto,
 } from "../../services/user.service";
@@ -57,6 +69,10 @@ export default function UsersPage() {
   const [deleteTarget, setDeleteTarget] = useState<UserManagementDto | null>(null);
   const [newOwnerId, setNewOwnerId] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [activationLinkTarget, setActivationLinkTarget] = useState<ActivationLinkResponse | null>(
+    null,
+  );
+  const [generatingLinkUserId, setGeneratingLinkUserId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -159,6 +175,29 @@ export default function UsersPage() {
     } catch (err) {
       const parsed = extractApiError(err);
       setApiError(parsed?.message || "Không thể gửi lại thư mời.");
+    }
+  };
+
+  const handleGenerateActivationLink = async (user: UserManagementDto) => {
+    setApiError("");
+    setGeneratingLinkUserId(user.id);
+    try {
+      const linkRes = await userService.generateActivationLink(user.id);
+      setActivationLinkTarget(linkRes);
+    } catch (err) {
+      const parsed = extractApiError(err);
+      setApiError(parsed?.message || "Không thể tạo liên kết kích hoạt.");
+    } finally {
+      setGeneratingLinkUserId(null);
+    }
+  };
+
+  const handleCopyLink = async (link: string) => {
+    try {
+      await navigator.clipboard?.writeText(link);
+      toast("Đã sao chép liên kết kích hoạt");
+    } catch {
+      toast("Vui lòng sao chép thủ công liên kết trong ô");
     }
   };
 
@@ -388,16 +427,29 @@ export default function UsersPage() {
             <Td>
               <div className="flex items-center gap-1">
                 {(x.status === "PENDING" || x.status === "UNINVITED") && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="h-8 px-2 text-xs"
-                    title="Gửi lại lời mời"
-                    onClick={() => handleResendInvite(x)}
-                  >
-                    <Mail className="size-3.5" />
-                    Mời lại
-                  </Button>
+                  <>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="h-8 px-2 text-xs"
+                      title="Gửi lại lời mời"
+                      onClick={() => handleResendInvite(x)}
+                    >
+                      <Mail className="size-3.5" />
+                      Mời lại
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="h-8 px-2 text-xs"
+                      title="Lấy liên kết kích hoạt dự phòng"
+                      loading={generatingLinkUserId === x.id}
+                      onClick={() => handleGenerateActivationLink(x)}
+                    >
+                      <Link2 className="size-3.5" />
+                      Lấy liên kết kích hoạt
+                    </Button>
+                  </>
                 )}
                 <Button
                   type="button"
@@ -481,6 +533,50 @@ export default function UsersPage() {
                 onClick={confirmDeleteUser}
               >
                 Xác nhận xóa
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={!!activationLinkTarget}
+        onOpenChange={(open) => !open && setActivationLinkTarget(null)}
+        title="Liên kết kích hoạt tài khoản"
+        description={
+          activationLinkTarget
+            ? `Gửi đường dẫn này cho ${activationLinkTarget.email} để đặt mật khẩu và kích hoạt tài khoản.`
+            : undefined
+        }
+      >
+        {activationLinkTarget && (
+          <div className="space-y-4">
+            <div>
+              <Label htmlFor="generated-activation-link">Liên kết kích hoạt</Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="generated-activation-link"
+                  readOnly
+                  value={activationLinkTarget.activationLink}
+                  className="text-xs"
+                />
+                <Button
+                  type="button"
+                  variant="primary"
+                  className="shrink-0"
+                  onClick={() => void handleCopyLink(activationLinkTarget.activationLink)}
+                >
+                  <Copy className="size-4" />
+                  Sao chép liên kết
+                </Button>
+              </div>
+              <div className="mt-1.5 text-xs text-muted-foreground">
+                Hết hạn vào: {new Date(activationLinkTarget.expiresAt).toLocaleString("vi-VN")}
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <Button type="button" onClick={() => setActivationLinkTarget(null)}>
+                Đóng
               </Button>
             </div>
           </div>

@@ -136,6 +136,57 @@ public class UserCreationDaoImpl implements IUserCreationDao {
     }
 
     @Override
+    public Optional<InvitationRecord> findInvitationByTokenHash(String tokenHash) {
+        String sql = """
+                SELECT i.id, i.user_id, u.email, u.status AS user_status, i.expires_at, i.accepted_at
+                FROM invitations i
+                JOIN users u ON u.id = i.user_id
+                WHERE i.token_hash = ? AND u.deleted_at IS NULL
+                """;
+        return jdbcTemplate.query(sql, (rs, rowNum) -> {
+            Timestamp accepted = rs.getTimestamp("accepted_at");
+            return new InvitationRecord(
+                    rs.getObject("id", UUID.class),
+                    rs.getObject("user_id", UUID.class),
+                    rs.getString("email"),
+                    rs.getString("user_status"),
+                    rs.getTimestamp("expires_at").toInstant(),
+                    accepted != null ? accepted.toInstant() : null
+            );
+        }, tokenHash).stream().findFirst();
+    }
+
+    @Override
+    public void activateUserFromInvitation(UUID invitationId, UUID userId, String encodedPassword, Instant now) {
+        Timestamp ts = Timestamp.from(now);
+        jdbcTemplate.update(
+                """
+                UPDATE invitations
+                SET accepted_at = COALESCE(accepted_at, ?)
+                WHERE id = ? OR (user_id = ? AND accepted_at IS NULL)
+                """,
+                ts,
+                invitationId,
+                userId
+        );
+        jdbcTemplate.update(
+                """
+                UPDATE users
+                SET password_hash = ?,
+                    status = 'ACTIVE',
+                    must_change_password = FALSE,
+                    terms_accepted_at = COALESCE(terms_accepted_at, ?),
+                    updated_at = ?
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                encodedPassword,
+                ts,
+                ts,
+                userId
+        );
+    }
+
+    @Override
     public void createImportJobRecord(UUID jobId, AuthMethod authMethod, int totalRows, UUID createdBy) {
         jdbcTemplate.update(
                 """

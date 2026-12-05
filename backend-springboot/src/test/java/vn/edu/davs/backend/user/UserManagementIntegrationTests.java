@@ -186,8 +186,8 @@ class UserManagementIntegrationTests {
         // BUS-USR-05: Cannot deactivate the last active SITE_ADMIN
         mockMvc.perform(post("/api/v1/users/" + adminId + "/deactivate")
                         .header("Authorization", "Bearer " + adminToken))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("ERR-USR-LAST-ADMIN"));
 
         // Create a user with known password, deactivate them, and verify login returns ERR-AUTH-04
         String userEmail = "active-" + UUID.randomUUID() + "@davs.local";

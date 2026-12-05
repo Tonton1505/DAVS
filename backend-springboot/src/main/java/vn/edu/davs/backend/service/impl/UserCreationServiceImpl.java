@@ -30,9 +30,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,7 +44,6 @@ import vn.edu.davs.backend.service.JobQueueService;
 import vn.edu.davs.backend.service.NotificationService;
 import vn.edu.davs.backend.service.SettingsService;
 
-@RequiredArgsConstructor
 @Service
 public class UserCreationServiceImpl implements UserCreationService {
 
@@ -67,6 +67,40 @@ public class UserCreationServiceImpl implements UserCreationService {
     private final SettingsService settingsService;
 
     private final JobQueueService jobQueueService;
+
+    private final String baseUrl;
+
+
+    public UserCreationServiceImpl(
+            IUserCreationDao repository,
+            PasswordEncoder passwordEncoder,
+            NotificationService notificationService,
+            AuditService auditService,
+            SettingsService settingsService,
+            JobQueueService jobQueueService
+    ) {
+        this(repository, passwordEncoder, notificationService, auditService,
+                settingsService, jobQueueService, "http://localhost:3000");
+    }
+
+    @Autowired
+    public UserCreationServiceImpl(
+            IUserCreationDao repository,
+            PasswordEncoder passwordEncoder,
+            NotificationService notificationService,
+            AuditService auditService,
+            SettingsService settingsService,
+            JobQueueService jobQueueService,
+            @Value("${davs.base-url:http://localhost:3000}") String baseUrl
+    ) {
+        this.repository = repository;
+        this.passwordEncoder = passwordEncoder;
+        this.notificationService = notificationService;
+        this.auditService = auditService;
+        this.settingsService = settingsService;
+        this.jobQueueService = jobQueueService;
+        this.baseUrl = baseUrl;
+    }
 
 
     @Transactional
@@ -122,7 +156,12 @@ public class UserCreationServiceImpl implements UserCreationService {
             if ("UNINVITED".equals(provisioned.status())) {
                 uninvitedCount++;
             }
-            created.add(new CreateUsersResponse.CreatedUserItem(provisioned.userId(), email, provisioned.status()));
+            created.add(new CreateUsersResponse.CreatedUserItem(
+                    provisioned.userId(),
+                    email,
+                    provisioned.status(),
+                    provisioned.activationLink()
+            ));
             auditService.log(AuditEvent.of(
                             "USER_CREATE",
                             actor.getId(),
@@ -237,8 +276,10 @@ public class UserCreationServiceImpl implements UserCreationService {
         String rawInviteToken = generateOpaqueToken();
         Instant expiresAt = Instant.now().plus(INVITATION_TTL_DAYS, ChronoUnit.DAYS);
         repository.insertInvitation(userId, sha256Hex(rawInviteToken), expiresAt, actorId);
+        String activationLink = buildActivationLink(rawInviteToken);
 
         String status = "PENDING";
+        String fallbackLink = null;
         try {
             notificationService.send(
                     EmailTemplate.INVITE,
@@ -247,16 +288,25 @@ public class UserCreationServiceImpl implements UserCreationService {
                             "email", email.trim(),
                             "role", role.name(),
                             "inviteToken", rawInviteToken,
+                            "inviteUrl", activationLink,
                             "expiresDays", INVITATION_TTL_DAYS
                     )
             );
         } catch (Exception ex) {
-            // [7a] Invite mail failed -> mark UNINVITED so admin can resend later in UC03
+            // [7a] Invite mail failed -> mark UNINVITED & provide fallback activation link
             LOG.warn("Failed to send invitation email to {}: {}", email, ex.getMessage());
             repository.updateUserStatus(userId, "UNINVITED");
             status = "UNINVITED";
+            fallbackLink = activationLink;
         }
-        return new ProvisionResult(userId, status);
+        return new ProvisionResult(userId, status, fallbackLink);
+    }
+
+    private String buildActivationLink(String rawInviteToken) {
+        String normalizedBase = (baseUrl == null || baseUrl.isBlank())
+                ? "http://localhost:3000"
+                : baseUrl.trim().replaceAll("/+$", "");
+        return normalizedBase + "/activate?token=" + rawInviteToken;
     }
 
 

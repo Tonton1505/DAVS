@@ -1,5 +1,6 @@
 package vn.edu.davs.backend.rest.impl;
 
+import vn.edu.davs.backend.dto.ActivationLinkResponse;
 import vn.edu.davs.backend.dto.BatchUpdateUserRoleRequest;
 import vn.edu.davs.backend.dto.PageResponse;
 import vn.edu.davs.backend.dto.UpdateUserRoleRequest;
@@ -98,6 +99,15 @@ public class UserManagementRestImpl implements UserManagementRest {
     ) {
         permissionService.requireRole(actor, SiteRole.SITE_ADMIN);
         return ResponseEntity.ok(userManagementService.resendInvite(id, actor));
+    }
+
+    @Override
+    public ResponseEntity<ActivationLinkResponse> generateActivationLink(
+            @AuthenticationPrincipal DavsUser actor,
+            @PathVariable UUID id
+    ) {
+        permissionService.requireRole(actor, SiteRole.SITE_ADMIN);
+        return ResponseEntity.ok(userManagementService.generateActivationLink(id, actor));
     }
 
     @Override

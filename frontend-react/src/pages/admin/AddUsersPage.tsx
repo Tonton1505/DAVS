@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, CheckCircle2, Download, FileSpreadsheet, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, Copy, Download, FileSpreadsheet, Link2, Upload } from "lucide-react";
 import { useNavigate } from "react-router";
 import {
   Button,
   Card,
+  Input,
   Label,
   PageHeader,
   Progress,
@@ -62,6 +63,8 @@ export default function AddUsersPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [manualResult, setManualResult] = useState<CreateUsersResponse | null>(null);
+  const [fallbackLinks, setFallbackLinks] = useState<Record<string, string>>({});
+  const [generatingLinkId, setGeneratingLinkId] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<ImportJobStatusResponse | null>(null);
   const [progress, setProgress] = useState(0);
 
@@ -131,6 +134,13 @@ export default function AddUsersPage() {
         usernames: parsedUsernames,
         role,
       });
+      const initialLinks: Record<string, string> = {};
+      for (const item of result.created) {
+        if (item.activationLink) {
+          initialLinks[item.id] = item.activationLink;
+        }
+      }
+      setFallbackLinks(initialLinks);
       setManualResult(result);
       toast(`Đã thêm ${result.createdCount} người dùng`);
       await refreshLicenses();
@@ -139,6 +149,30 @@ export default function AddUsersPage() {
       setApiError(parsed?.message || "Không thể thêm người dùng.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleGenerateFallbackLink = async (userId: string) => {
+    setApiError("");
+    setGeneratingLinkId(userId);
+    try {
+      const res = await userService.generateActivationLink(userId);
+      setFallbackLinks((prev) => ({ ...prev, [userId]: res.activationLink }));
+      toast(`Đã tạo liên kết cho ${res.email}`);
+    } catch (err) {
+      const parsed = extractApiError(err);
+      setApiError(parsed?.message || "Không thể tạo liên kết kích hoạt.");
+    } finally {
+      setGeneratingLinkId(null);
+    }
+  };
+
+  const handleCopyActivationLink = async (link: string) => {
+    try {
+      await navigator.clipboard?.writeText(link);
+      toast("Đã sao chép đường dẫn kích hoạt");
+    } catch {
+      toast("Vui lòng sao chép thủ công đường dẫn trong ô bên cạnh");
     }
   };
 
@@ -316,6 +350,58 @@ export default function AddUsersPage() {
                       <li key={item.email}>{item.message}</li>
                     ))}
                   </ul>
+                )}
+                {manualResult.created.some(
+                  (u) => u.status === "UNINVITED" || Boolean(fallbackLinks[u.id] || u.activationLink),
+                ) && (
+                  <div className="mt-3 space-y-2 border-t pt-3">
+                    <div className="text-xs font-medium text-ink">
+                      Gửi thủ công đường dẫn dưới đây để người dùng tự kích hoạt và thiết lập tài khoản:
+                    </div>
+                    {manualResult.created
+                      .filter(
+                        (u) =>
+                          u.status === "UNINVITED" || Boolean(fallbackLinks[u.id] || u.activationLink),
+                      )
+                      .map((u) => {
+                        const link = fallbackLinks[u.id] || u.activationLink || "";
+                        return (
+                          <div key={u.id} className="flex flex-col gap-1.5 rounded bg-white p-2.5">
+                            <div className="text-xs font-medium text-ink">{u.email}</div>
+                            {link ? (
+                              <div className="flex items-center gap-2">
+                                <Input
+                                  readOnly
+                                  aria-label={`Đường dẫn kích hoạt cho ${u.email}`}
+                                  value={link}
+                                  className="h-8 text-xs"
+                                />
+                                <Button
+                                  type="button"
+                                  className="h-8 shrink-0 px-2.5 text-xs"
+                                  onClick={() => void handleCopyActivationLink(link)}
+                                >
+                                  <Copy className="size-3.5" />
+                                  Sao chép liên kết kích hoạt
+                                </Button>
+                              </div>
+                            ) : (
+                              <div>
+                                <Button
+                                  type="button"
+                                  className="h-8 px-2.5 text-xs"
+                                  loading={generatingLinkId === u.id}
+                                  onClick={() => void handleGenerateFallbackLink(u.id)}
+                                >
+                                  <Link2 className="size-3.5" />
+                                  Tạo liên kết kích hoạt
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
                 )}
               </div>
             )}
