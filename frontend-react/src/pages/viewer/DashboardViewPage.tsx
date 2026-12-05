@@ -46,6 +46,7 @@ import {
 } from "../../services/viz.service";
 import { TOOLTIP_STORAGE_PREFIX } from "../creator/ActionsDrawer";
 import { useUIStore } from "../../stores/ui.store";
+import { useFavoriteStore } from "../../stores/favorite.store";
 
 const months = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"];
 const base = [82, 96, 105, 118, 126, 138, 148, 156, 172, 188, 205, 240];
@@ -71,6 +72,8 @@ export default function DashboardViewPage() {
   const nav = useNavigate();
   const role = useAuthStore((s) => s.role);
   const toast = useUIStore((s) => s.toast);
+  const favoriteIds = useFavoriteStore((s) => s.favoriteIds);
+  const toggleFavorite = useFavoriteStore((s) => s.toggleFavorite);
 
   const [dashboardView, setDashboardView] = useState<DashboardViewDto | null>(null);
   const [queriedRows, setQueriedRows] = useState<Record<string, unknown>[] | null>(null);
@@ -457,6 +460,20 @@ export default function DashboardViewPage() {
     return `${parsedDef.fileName || wbDisplayName || "Tệp tải lên"}${mb}`;
   }, [parsedDef, wbDisplayName, isDefaultSampleDashboard]);
 
+  const isFavorited =
+    favoriteIds.includes(activeDashboardId) ||
+    (Boolean(dashboardView?.workbookId) &&
+      favoriteIds.includes(dashboardView!.workbookId));
+
+  const handleToggleFavorite = () => {
+    const nextState = toggleFavorite([activeDashboardId, dashboardView?.workbookId]);
+    toast(
+      nextState
+        ? `Đã thêm "${dashboardView?.name || "tài liệu"}" vào mục Yêu thích`
+        : `Đã bỏ "${dashboardView?.name || "tài liệu"}" khỏi mục Yêu thích`,
+    );
+  };
+
   const content = (
     <>
       <PageHeader
@@ -472,9 +489,21 @@ export default function DashboardViewPage() {
               <Copy className="size-4" />
               Lưu bản riêng
             </Button>
-            <Button onClick={() => {}}>
-              <Star className="size-4" />
-              Yêu thích
+            <Button
+              aria-pressed={isFavorited}
+              className={
+                isFavorited
+                  ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                  : undefined
+              }
+              onClick={handleToggleFavorite}
+            >
+              <Star
+                className={
+                  isFavorited ? "size-4 fill-amber-400 text-amber-500" : "size-4"
+                }
+              />
+              {isFavorited ? "Đã yêu thích" : "Yêu thích"}
             </Button>
             {role !== "viewer" && (
               <Button onClick={() => setShare(true)}>
@@ -513,6 +542,12 @@ export default function DashboardViewPage() {
         <div>
           <div className="font-semibold flex items-center gap-2">
             <span>{dashboardView?.name || "Tổng quan kinh doanh 2026"}</span>
+            {isFavorited && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/60 bg-amber-400/20 px-2.5 py-0.5 text-xs font-medium text-amber-200">
+                <Star className="size-3.5 fill-amber-400 text-amber-400" />
+                Yêu thích
+              </span>
+            )}
             {activeCustomView && (
               <span className="rounded bg-white/20 px-2 py-0.5 text-xs text-white">
                 View: {activeCustomView.name}

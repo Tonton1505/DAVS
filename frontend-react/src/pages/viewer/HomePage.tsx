@@ -16,6 +16,7 @@ import { useNavigate } from "react-router";
 import { Button, Card, PageHeader, Progress, SkeletonRows } from "../../components/ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { useWorkbookStore } from "../../stores/workbook.store";
+import { useFavoriteStore } from "../../stores/favorite.store";
 import { projectService, type ProjectDto } from "../../services/project.service";
 import { formatPermissionMode } from "../../services/permission.service";
 import { userService, type LicensePoolDto } from "../../services/user.service";
@@ -66,6 +67,7 @@ export default function HomePage() {
   const nav = useNavigate();
   const { role, name } = useAuthStore();
   const { items, loading, load } = useWorkbookStore();
+  const favoriteIds = useFavoriteStore((s) => s.favoriteIds);
   const [licenses, setLicenses] = useState<LicensePoolDto[]>([]);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
@@ -234,7 +236,15 @@ export default function HomePage() {
                   <div className="p-4">
                     <div className="flex items-center justify-between gap-2 font-semibold">
                       <span className="truncate">{x.name}</span>
-                      {x.favorite && <Star className="size-4 shrink-0 fill-foreground" />}
+                      {(x.favorite || favoriteIds.includes(x.id)) && (
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800"
+                          title="Tài liệu yêu thích"
+                        >
+                          <Star className="size-3.5 fill-amber-400 text-amber-500" />
+                          Yêu thích
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">
                       {x.project} · {x.updated}

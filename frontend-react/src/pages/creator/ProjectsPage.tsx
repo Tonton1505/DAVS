@@ -14,6 +14,7 @@ import {
   Plus,
   Search,
   Shield,
+  Star,
   Trash2,
   Upload,
   UserCheck,
@@ -32,6 +33,7 @@ import {
 } from "../../components/ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { useUIStore } from "../../stores/ui.store";
+import { useFavoriteStore } from "../../stores/favorite.store";
 import {
   projectService,
   type ContentItemDto,
@@ -52,6 +54,7 @@ export default function ProjectsPage() {
   const nav = useNavigate();
   const role = useAuthStore((s) => s.role);
   const toast = useUIStore((s) => s.toast);
+  const favoriteIds = useFavoriteStore((s) => s.favoriteIds);
 
   const [loading, setLoading] = useState(true);
   const [content, setContent] = useState<ContentListResponse>({
@@ -468,7 +471,7 @@ export default function ProjectsPage() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <div
-                      className="font-semibold text-ink truncate cursor-pointer hover:underline"
+                      className="flex items-center gap-2 font-semibold text-ink cursor-pointer hover:underline"
                       onClick={() => {
                         if (isFolder) {
                           nav(`/projects/${item.id}`);
@@ -479,7 +482,16 @@ export default function ProjectsPage() {
                         }
                       }}
                     >
-                      {item.name}
+                      <span className="truncate">{item.name}</span>
+                      {!isFolder && favoriteIds.includes(item.id) && (
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 no-underline"
+                          title="Tài liệu yêu thích"
+                        >
+                          <Star className="size-3.5 fill-amber-400 text-amber-500" />
+                          Yêu thích
+                        </span>
+                      )}
                     </div>
                     {item.description && (
                       <div className="mt-0.5 truncate text-xs text-muted-foreground">
