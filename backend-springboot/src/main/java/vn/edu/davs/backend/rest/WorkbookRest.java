@@ -82,4 +82,11 @@ public interface WorkbookRest {
             @PathVariable("v") int versionNumber,
             @AuthenticationPrincipal DavsUser actor
     );
+
+
+    @DeleteMapping("/workbooks/{id}")
+    ResponseEntity<Void> deleteWorkbook(
+            @PathVariable("id") UUID workbookId,
+            @AuthenticationPrincipal DavsUser actor
+    );
 }

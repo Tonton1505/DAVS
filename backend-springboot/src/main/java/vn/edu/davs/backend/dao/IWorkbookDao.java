@@ -81,6 +81,10 @@ public interface IWorkbookDao {
     void deleteVersionRow(UUID versionId);
 
 
+    default void softDeleteWorkbook(UUID workbookId) {
+    }
+
+
     int countOtherVersionsUsingObjectKey(UUID workbookId, String objectKey, UUID excludeVersionId);
 
 
