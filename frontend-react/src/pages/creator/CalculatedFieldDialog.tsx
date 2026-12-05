@@ -11,7 +11,12 @@ import {
   TabsTrigger,
   Textarea,
 } from "../../components/ui";
-import { vizService } from "../../services/viz.service";
+import {
+  vizService,
+  type CalculatedFieldDto,
+  type ParameterDto,
+} from "../../services/viz.service";
+import { extractApiError } from "../../lib/api/error";
 import { useUIStore } from "../../stores/ui.store";
 
 interface CalculatedFieldDialogProps {
@@ -20,6 +25,8 @@ interface CalculatedFieldDialogProps {
   datasourceId?: string;
   workbookId?: string;
   onSuccess?: () => void;
+  onFieldCreated?: (field: CalculatedFieldDto) => void;
+  onParameterCreated?: (param: ParameterDto) => void;
 }
 
 export default function CalculatedFieldDialog({
@@ -28,6 +35,8 @@ export default function CalculatedFieldDialog({
   datasourceId = "ds-sales-demo",
   workbookId = "wb-default",
   onSuccess,
+  onFieldCreated,
+  onParameterCreated,
 }: CalculatedFieldDialogProps) {
   const [activeTab, setActiveTab] = useState<"field" | "parameter">("field");
   const toast = useUIStore((s) => s.toast);
@@ -41,6 +50,17 @@ export default function CalculatedFieldDialog({
   const [asyncFieldErrorMessage, setAsyncFieldErrorMessage] = useState<string | null>(null);
   const [errorPos, setErrorPos] = useState<number | null>(null);
   const [validating, setValidating] = useState(false);
+  const [fieldSaveError, setFieldSaveError] = useState<string | null>(null);
+  const [savingField, setSavingField] = useState(false);
+
+  // VAL-VIZ-06: Inline validation for Calculated Field name (1-128 chars, not blank/whitespace)
+  const trimmedFieldName = fieldName.trim();
+  const fieldNameError =
+    trimmedFieldName.length === 0
+      ? "Tên trường tính toán không được để trống hoặc chỉ gồm khoảng trắng (VAL-VIZ-06)."
+      : trimmedFieldName.length > 128
+        ? "Tên trường tính toán tối đa 128 ký tự (VAL-VIZ-06)."
+        : null;
 
   // Derived field validation state
   const fieldValid = !isFormulaEmpty && asyncFieldValid;
@@ -57,6 +77,14 @@ export default function CalculatedFieldDialog({
   const [rangeStep, setRangeStep] = useState("1");
   const [listValues, setListValues] = useState("5, 10, 20, 50");
   const [paramCurrentValue, setParamCurrentValue] = useState("10");
+  const [paramSaveError, setParamSaveError] = useState<string | null>(null);
+  const [savingParam, setSavingParam] = useState(false);
+
+  const trimmedParamName = paramName.trim();
+  const paramNameError =
+    trimmedParamName.length === 0
+      ? "Tên tham số không được để trống hoặc chỉ gồm khoảng trắng (VAL-VIZ-08)."
+      : null;
 
   // Derived parameter validation state
   const { paramValid, paramError } = useMemo(() => {
@@ -128,30 +156,39 @@ export default function CalculatedFieldDialog({
           );
           setErrorPos(res.errorPosition ?? null);
         }
-      } catch {
-        // Fallback client-side syntax checks (missing brackets, empty expression, etc.)
-        const openBrackets = (formula.match(/\[/g) || []).length;
-        const closeBrackets = (formula.match(/\]/g) || []).length;
-        const openParens = (formula.match(/\(/g) || []).length;
-        const closeParens = (formula.match(/\)/g) || []).length;
-
-        if (openBrackets !== closeBrackets || openParens !== closeParens) {
+      } catch (err) {
+        const apiErr = extractApiError(err);
+        if (apiErr && (apiErr.code || apiErr.message)) {
+          // Surface real server-side validation error (e.g. ERR-VIZ-01, ERR-VIZ-03, ERR-VIZ-06)
           setAsyncFieldValid(false);
-          setAsyncFieldErrorMessage("ERR-VIZ-01: Công thức thiếu ngoặc đóng/mở");
-          setErrorPos(formula.length);
-        } else if (
-          formula.trim().endsWith("/") ||
-          formula.trim().endsWith("+") ||
-          formula.trim().endsWith("-") ||
-          formula.trim().endsWith("*")
-        ) {
-          setAsyncFieldValid(false);
-          setAsyncFieldErrorMessage("ERR-VIZ-01: Công thức kết thúc bằng toán tử thiếu toán hạng");
-          setErrorPos(formula.length);
-        } else {
-          setAsyncFieldValid(true);
-          setAsyncFieldErrorMessage(null);
+          const prefix = apiErr.code ? `${apiErr.code}: ` : "";
+          setAsyncFieldErrorMessage(`${prefix}${apiErr.message}`);
           setErrorPos(null);
+        } else {
+          // Fallback client-side syntax checks only when network/offline
+          const openBrackets = (formula.match(/\[/g) || []).length;
+          const closeBrackets = (formula.match(/\]/g) || []).length;
+          const openParens = (formula.match(/\(/g) || []).length;
+          const closeParens = (formula.match(/\)/g) || []).length;
+
+          if (openBrackets !== closeBrackets || openParens !== closeParens) {
+            setAsyncFieldValid(false);
+            setAsyncFieldErrorMessage("ERR-VIZ-01: Công thức thiếu ngoặc đóng/mở");
+            setErrorPos(formula.length);
+          } else if (
+            formula.trim().endsWith("/") ||
+            formula.trim().endsWith("+") ||
+            formula.trim().endsWith("-") ||
+            formula.trim().endsWith("*")
+          ) {
+            setAsyncFieldValid(false);
+            setAsyncFieldErrorMessage("ERR-VIZ-01: Công thức kết thúc bằng toán tử thiếu toán hạng");
+            setErrorPos(formula.length);
+          } else {
+            setAsyncFieldValid(true);
+            setAsyncFieldErrorMessage(null);
+            setErrorPos(null);
+          }
         }
       } finally {
         setValidating(false);
@@ -162,23 +199,35 @@ export default function CalculatedFieldDialog({
   }, [formula, fieldName, datasourceId, open, activeTab]);
 
   const handleSaveField = async () => {
-    if (!fieldValid || !fieldName.trim()) return;
+    setFieldSaveError(null);
+    if (!fieldValid || fieldNameError) return;
+    setSavingField(true);
     try {
-      await vizService.saveCalculatedField(datasourceId, {
-        name: fieldName.trim(),
+      const saved = await vizService.saveCalculatedField(datasourceId, {
+        name: trimmedFieldName,
         formula: formula.trim(),
         returnType,
       });
-      toast(`Đã tạo trường tính toán "${fieldName}"`);
+      toast(`Đã tạo trường tính toán "${trimmedFieldName}"`);
+      onFieldCreated?.(saved);
       onSuccess?.();
       onOpenChange(false);
-    } catch {
-      toast("Lỗi lưu trường tính toán", "error");
+    } catch (err) {
+      const apiErr = extractApiError(err);
+      const msg = apiErr?.code
+        ? `${apiErr.code}: ${apiErr.message}`
+        : apiErr?.message || "Lỗi lưu trường tính toán";
+      setFieldSaveError(msg);
+      toast(msg, "error");
+    } finally {
+      setSavingField(false);
     }
   };
 
   const handleSaveParameter = async () => {
-    if (!paramValid || !paramName.trim()) return;
+    setParamSaveError(null);
+    if (!paramValid || paramNameError) return;
+    setSavingParam(true);
     try {
       const config: Record<string, unknown> =
         allowableType === "RANGE"
@@ -187,18 +236,26 @@ export default function CalculatedFieldDialog({
             ? { values: listValues.split(",").map((s) => s.trim()) }
             : {};
 
-      await vizService.saveParameter(workbookId, {
-        name: paramName.trim(),
+      const saved = await vizService.saveParameter(workbookId, {
+        name: trimmedParamName,
         dataType,
         allowableValuesType: allowableType,
         allowableValuesConfig: config,
         currentValue: paramCurrentValue.trim(),
       });
-      toast(`Đã tạo tham số "${paramName}"`);
+      toast(`Đã tạo tham số "${trimmedParamName}"`);
+      onParameterCreated?.(saved);
       onSuccess?.();
       onOpenChange(false);
-    } catch {
-      toast("Lỗi lưu tham số", "error");
+    } catch (err) {
+      const apiErr = extractApiError(err);
+      const msg = apiErr?.code
+        ? `${apiErr.code}: ${apiErr.message}`
+        : apiErr?.message || "Lỗi lưu tham số";
+      setParamSaveError(msg);
+      toast(msg, "error");
+    } finally {
+      setSavingParam(false);
     }
   };
 
@@ -226,9 +283,19 @@ export default function CalculatedFieldDialog({
               <Label required>Tên trường tính toán</Label>
               <Input
                 value={fieldName}
-                onChange={(e) => setFieldName(e.target.value)}
+                onChange={(e) => {
+                  setFieldName(e.target.value);
+                  setFieldSaveError(null);
+                }}
+                aria-invalid={Boolean(fieldNameError)}
+                className={fieldNameError ? "border-primary" : ""}
                 placeholder="Ví dụ: Tỷ suất lợi nhuận"
               />
+              {fieldNameError && (
+                <div role="alert" className="mt-1 text-xs text-primary">
+                  {fieldNameError}
+                </div>
+              )}
             </div>
             <div>
               <Label>Kiểu dữ liệu trả về</Label>
@@ -255,7 +322,10 @@ export default function CalculatedFieldDialog({
               <Textarea
                 className="mt-1 min-h-44 font-mono text-xs"
                 value={formula}
-                onChange={(e) => setFormula(e.target.value)}
+                onChange={(e) => {
+                  setFormula(e.target.value);
+                  setFieldSaveError(null);
+                }}
                 maxLength={8000}
                 placeholder="Ví dụ: SUM([Doanh số]) / SUM([Lợi nhuận])"
               />
@@ -316,12 +386,24 @@ export default function CalculatedFieldDialog({
             )}
           </div>
 
+          {/* Save API Error Banner (e.g., ERR-VIZ-05 duplicate name) */}
+          {fieldSaveError && (
+            <div
+              role="alert"
+              className="mt-2 flex items-center gap-2 rounded-lg border border-primary-border bg-primary-tint p-3 text-xs text-primary"
+            >
+              <AlertCircle className="size-4 shrink-0 text-primary" />
+              <span className="font-medium">{fieldSaveError}</span>
+            </div>
+          )}
+
           <div className="mt-5 flex justify-end gap-2">
             <Button onClick={() => onOpenChange(false)}>Hủy</Button>
             <Button
               variant="primary"
-              disabled={!fieldValid || !fieldName.trim() || validating}
-              onClick={handleSaveField}
+              loading={savingField}
+              disabled={!fieldValid || Boolean(fieldNameError) || validating || savingField}
+              onClick={() => void handleSaveField()}
             >
               Lưu trường tính toán
             </Button>
@@ -335,9 +417,19 @@ export default function CalculatedFieldDialog({
               <Label required>Tên tham số</Label>
               <Input
                 value={paramName}
-                onChange={(e) => setParamName(e.target.value)}
+                onChange={(e) => {
+                  setParamName(e.target.value);
+                  setParamSaveError(null);
+                }}
+                aria-invalid={Boolean(paramNameError)}
+                className={paramNameError ? "border-primary" : ""}
                 placeholder="Ví dụ: Top N hoặc Ngưỡng doanh thu"
               />
+              {paramNameError && (
+                <div role="alert" className="mt-1 text-xs text-primary">
+                  {paramNameError}
+                </div>
+              )}
             </div>
             <div>
               <Label>Kiểu dữ liệu</Label>
@@ -423,7 +515,10 @@ export default function CalculatedFieldDialog({
             <Label required>Giá trị hiện tại</Label>
             <Input
               value={paramCurrentValue}
-              onChange={(e) => setParamCurrentValue(e.target.value)}
+              onChange={(e) => {
+                setParamCurrentValue(e.target.value);
+                setParamSaveError(null);
+              }}
               placeholder="Nhập giá trị mặc định..."
             />
           </div>
@@ -449,12 +544,23 @@ export default function CalculatedFieldDialog({
             )}
           </div>
 
+          {paramSaveError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-lg border border-primary-border bg-primary-tint p-3 text-xs text-primary"
+            >
+              <AlertCircle className="size-4 shrink-0 text-primary" />
+              <span className="font-medium">{paramSaveError}</span>
+            </div>
+          )}
+
           <div className="mt-5 flex justify-end gap-2">
             <Button onClick={() => onOpenChange(false)}>Hủy</Button>
             <Button
               variant="primary"
-              disabled={!paramValid || !paramName.trim()}
-              onClick={handleSaveParameter}
+              loading={savingParam}
+              disabled={!paramValid || Boolean(paramNameError) || savingParam}
+              onClick={() => void handleSaveParameter()}
             >
               Lưu tham số
             </Button>

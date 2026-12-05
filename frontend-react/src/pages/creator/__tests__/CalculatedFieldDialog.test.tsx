@@ -81,7 +81,14 @@ describe("CalculatedFieldDialog (UC16)", () => {
   });
 
   it("calls saveCalculatedField when formula is valid", async () => {
-    render(<CalculatedFieldDialog open={true} onOpenChange={vi.fn()} />);
+    const onFieldCreated = vi.fn();
+    render(
+      <CalculatedFieldDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        onFieldCreated={onFieldCreated}
+      />
+    );
 
     await waitFor(() => {
       expect(screen.getByText("Công thức hợp lệ và sẵn sàng tính toán.")).toBeInTheDocument();
@@ -93,6 +100,71 @@ describe("CalculatedFieldDialog (UC16)", () => {
 
     await waitFor(() => {
       expect(vizService.saveCalculatedField).toHaveBeenCalled();
+      expect(onFieldCreated).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "Tỷ suất lợi nhuận" })
+      );
+    });
+  });
+
+  it("shows inline error and disables save when field name is whitespace only (VAL-VIZ-06)", async () => {
+    render(<CalculatedFieldDialog open={true} onOpenChange={vi.fn()} />);
+
+    const nameInput = screen.getByPlaceholderText("Ví dụ: Tỷ suất lợi nhuận");
+    fireEvent.change(nameInput, { target: { value: "   " } });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Tên trường tính toán không được để trống/i)
+      ).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Lưu trường tính toán")).toBeDisabled();
+  });
+
+  it("surfaces ERR-VIZ-03 when server rejects unknown field reference", async () => {
+    vi.mocked(vizService.validateFormula).mockRejectedValue({
+      response: {
+        data: {
+          code: "ERR-VIZ-03",
+          message: 'Trường "KhongTonTai" không tồn tại trong nguồn dữ liệu.',
+        },
+      },
+    });
+
+    render(<CalculatedFieldDialog open={true} onOpenChange={vi.fn()} />);
+
+    const formulaInput = screen.getByPlaceholderText("Ví dụ: SUM([Doanh số]) / SUM([Lợi nhuận])");
+    fireEvent.change(formulaInput, { target: { value: "SUM([KhongTonTai])" } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/ERR-VIZ-03/i)).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Lưu trường tính toán")).toBeDisabled();
+  });
+
+  it("displays inline ERR-VIZ-05 error when saving duplicate field name", async () => {
+    vi.mocked(vizService.saveCalculatedField).mockRejectedValue({
+      response: {
+        data: {
+          code: "ERR-VIZ-05",
+          message: "Tên trường tính toán đã tồn tại trong nguồn dữ liệu.",
+        },
+      },
+    });
+
+    render(<CalculatedFieldDialog open={true} onOpenChange={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Công thức hợp lệ và sẵn sàng tính toán.")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Lưu trường tính toán"));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/ERR-VIZ-05: Tên trường tính toán đã tồn tại/i)
+      ).toBeInTheDocument();
     });
   });
 });

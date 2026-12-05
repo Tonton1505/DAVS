@@ -66,6 +66,18 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
       canWebEdit: true,
     });
 
+    vi.mocked(dashboardService.query).mockResolvedValue({
+      dashboardId: "00000000-0000-0000-0000-000000000501",
+      chartId: null,
+      appliedFilters: { region: "Tất cả vùng" },
+      totalRows: 2,
+      data: [
+        { month: "T1", value: 82, region: "Miền Bắc", Vung: "Miền Bắc" },
+        { month: "T2", value: 96, region: "Miền Nam", Vung: "Miền Nam" },
+      ],
+      dataAsOf: "2026-11-16T12:00:00Z",
+    });
+
     vi.mocked(customViewService.list).mockResolvedValue([
       {
         id: "cv-1",
@@ -171,6 +183,103 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText(/Viết bình luận/)).toBeInTheDocument();
+    });
+  });
+
+  it("queries /api/v1/dashboards/query and reflects RLS-filtered rows (BUS-VIZ-15)", async () => {
+    vi.mocked(dashboardService.query).mockResolvedValue({
+      dashboardId: "00000000-0000-0000-0000-000000000501",
+      chartId: null,
+      appliedFilters: { region: "Tất cả vùng" },
+      totalRows: 2,
+      data: [
+        { month: "T1", value: 82, region: "Miền Bắc", Vung: "Miền Bắc" },
+        { month: "T4", value: 118, region: "Miền Bắc", Vung: "Miền Bắc" },
+      ],
+      dataAsOf: "2026-11-16T12:00:00Z",
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardViewPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(dashboardService.query).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dashboardId: "00000000-0000-0000-0000-000000000501",
+        }),
+      );
+      expect(screen.getByText(/Tổng: 200 triệu \(2 bản ghi\)/)).toBeInTheDocument();
+      expect(screen.getByText("Miền Bắc", { selector: "div" })).toBeInTheDocument();
+    });
+  });
+
+  it("disables banner Reset, Undo, and all filter controls when canFilter is false (UC19 [3a])", async () => {
+    vi.mocked(dashboardService.getView).mockResolvedValue({
+      id: "00000000-0000-0000-0000-000000000501",
+      workbookId: "wb-1",
+      workbookName: "Báo cáo doanh số Q4",
+      name: "Dashboard Doanh Số Toàn Quốc",
+      description: "Tổng hợp doanh thu",
+      definition: "{}",
+      dataAsOf: "2026-11-16T12:00:00Z",
+      canView: true,
+      canInteract: true,
+      canFilter: false,
+      canDownload: true,
+      canComment: true,
+      canWebEdit: false,
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardViewPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Đặt lại" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Hoàn tác" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Đặt lại bộ lọc" })).toBeDisabled();
+      expect(screen.getByRole("combobox")).toBeDisabled();
+      expect(screen.getByRole("slider")).toBeDisabled();
+    });
+  });
+
+  it("navigates Chỉnh sửa to SCR-20 Web Edit (/explore/{workbookId}) and shows Vietnamese ERR-PRJ-06 in Save-As", async () => {
+    vi.mocked(customViewService.saveAsWorkbook).mockRejectedValue({
+      response: {
+        data: {
+          code: "ERR-PRJ-06",
+          message: "Workbook cùng tên đã tồn tại trong dự án đích. Vui lòng chọn tên khác.",
+        },
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardViewPage />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Chỉnh sửa")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Chỉnh sửa"));
+    expect(mockNavigate).toHaveBeenCalledWith("/explore/wb-1");
+
+    fireEvent.click(screen.getByText("Lưu bản riêng"));
+    await waitFor(() => {
+      expect(screen.getByText("Lưu bản sao")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Lưu bản sao"));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/ERR-PRJ-06/i);
+      expect(screen.getByRole("alert")).toHaveTextContent(/Workbook cùng tên đã tồn tại/i);
     });
   });
 });

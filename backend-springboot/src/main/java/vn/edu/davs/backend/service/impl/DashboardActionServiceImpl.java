@@ -43,12 +43,29 @@ public class DashboardActionServiceImpl implements DashboardActionService {
 
         List<DashboardActionDto> actions = request.actions();
 
-        // BUS-VIZ-13: Max 20 actions per dashboard
-        if (actions.size() > MAX_ACTIONS_PER_DASHBOARD) {
-            throw new DavsException(ErrorCode.ERR_PRJ_02, "Tối đa 20 hành động mỗi dashboard (BUS-VIZ-13)");
+        validateActions(actions);
+
+        vizRepository.updateDashboardActions(dashboardId, actions);
+        return vizRepository.findDashboardById(dashboardId).orElse(null);
+    }
+
+    /**
+     * Validates UC18 dashboard actions against BUS-VIZ-12, BUS-VIZ-13, ERR-VIZ-07, and NFR-SEC-08.
+     */
+    public static void validateActions(List<DashboardActionDto> actions) {
+        if (actions == null || actions.isEmpty()) {
+            return;
         }
 
-        // Validate each action
+        // BUS-VIZ-13: Max 20 actions per dashboard
+        if (actions.size() > MAX_ACTIONS_PER_DASHBOARD) {
+            throw DavsException.withMessage(
+                    ErrorCode.ERR_PRJ_02,
+                    "Mỗi dashboard chỉ được cấu hình tối đa 20 hành động tương tác (BUS-VIZ-13).",
+                    List.of()
+            );
+        }
+
         for (DashboardActionDto action : actions) {
             // [5a] ERR-VIZ-07: Sheet nguồn trùng sheet đích
             if (action.sourceSheetId() != null && action.targetSheetId() != null
@@ -56,31 +73,46 @@ public class DashboardActionServiceImpl implements DashboardActionService {
                 throw new DavsException(ErrorCode.ERR_VIZ_07);
             }
 
-            // BUS-VIZ-12: URL action only https and trusted domains
+            // BUS-VIZ-12 & NFR-SEC-08: URL action only https and trusted domains
             if ("URL".equalsIgnoreCase(action.type())) {
-                String url = action.targetUrl();
-                if (url == null || !url.toLowerCase().startsWith("https://")) {
-                    throw new DavsException(ErrorCode.ERR_PRJ_08);
+                String url = action.targetUrl() == null ? "" : action.targetUrl().trim();
+                if (!url.toLowerCase().startsWith("https://")) {
+                    throw DavsException.withMessage(
+                            ErrorCode.ERR_INT_02,
+                            "URL hành động bắt buộc sử dụng giao thức HTTPS bảo mật (BUS-VIZ-12, NFR-SEC-08).",
+                            List.of()
+                    );
                 }
                 try {
-                    // Replace potential URL parameters e.g. {Vung} to parse valid host
                     String sanitizedUrl = url.replaceAll("\\{[^}]+\\}", "placeholder");
                     URI uri = URI.create(sanitizedUrl);
                     String host = uri.getHost();
-                    if (host != null) {
-                        boolean isTrusted = TRUSTED_DOMAINS.stream()
-                                .anyMatch(td -> host.equalsIgnoreCase(td) || host.endsWith("." + td));
-                        if (!isTrusted) {
-                            throw new DavsException(ErrorCode.ERR_PRJ_08);
-                        }
+                    if (host == null || host.isBlank()) {
+                        throw DavsException.withMessage(
+                                ErrorCode.ERR_INT_02,
+                                "URL hành động không hợp lệ hoặc thiếu tên miền (BUS-VIZ-12).",
+                                List.of()
+                        );
+                    }
+                    boolean isTrusted = TRUSTED_DOMAINS.stream()
+                            .anyMatch(td -> host.equalsIgnoreCase(td) || host.endsWith("." + td));
+                    if (!isTrusted) {
+                        throw DavsException.withMessage(
+                                ErrorCode.ERR_INT_02,
+                                "Tên miền \"" + host + "\" không thuộc danh sách tên miền tin cậy ("
+                                        + String.join(", ", TRUSTED_DOMAINS)
+                                        + ") theo BUS-VIZ-12 & NFR-SEC-08.",
+                                List.of()
+                        );
                     }
                 } catch (IllegalArgumentException e) {
-                    throw new DavsException(ErrorCode.ERR_PRJ_08);
+                    throw DavsException.withMessage(
+                            ErrorCode.ERR_INT_02,
+                            "Định dạng URL hành động không hợp lệ (BUS-VIZ-12).",
+                            List.of()
+                    );
                 }
             }
         }
-
-        vizRepository.updateDashboardActions(dashboardId, actions);
-        return vizRepository.findDashboardById(dashboardId).orElse(null);
     }
 }
