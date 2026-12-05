@@ -1,11 +1,59 @@
 import { useEffect, useState } from "react";
-import { ArrowRight, Database, Folder, LayoutDashboard, Star, Upload, WandSparkles } from "lucide-react";
+import {
+  ArrowRight,
+  BarChart3,
+  Database,
+  FileSpreadsheet,
+  FileText,
+  Folder,
+  Layers,
+  LayoutDashboard,
+  Star,
+  Upload,
+  WandSparkles,
+} from "lucide-react";
 import { useNavigate } from "react-router";
 import { Button, Card, PageHeader, Progress, SkeletonRows } from "../../components/ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { useWorkbookStore } from "../../stores/workbook.store";
 import { projectService, type ProjectDto } from "../../services/project.service";
+import { formatPermissionMode } from "../../services/permission.service";
 import { userService, type LicensePoolDto } from "../../services/user.service";
+import { dashboardService } from "../../services/dashboard.service";
+
+interface ParsedPreview {
+  fileName?: string;
+  extension?: string;
+  sizeBytes?: number;
+  previewType?: "TABULAR" | "TABLEAU" | "FILE";
+  totalRows?: number;
+  columns?: string[];
+  labelColumn?: string;
+  metricColumn?: string;
+  primarySeries?: Array<{ name: string; value: number }>;
+  sheets?: string[];
+  dashboards?: string[];
+  datasources?: string[];
+}
+
+function parseDefinitionPreview(raw?: string | null): ParsedPreview | null {
+  if (!raw) return null;
+  try {
+    const obj = JSON.parse(raw) as ParsedPreview;
+    return obj && (obj.previewType || obj.fileName || (obj.primarySeries && obj.primarySeries.length > 0))
+      ? obj
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatFileSize(bytes?: number): string {
+  if (bytes == null || bytes <= 0) return "";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
 
 const ROLE_LABELS: Record<LicensePoolDto["role"], string> = {
   SITE_ADMIN: "Giấy phép Site Admin",
@@ -21,6 +69,7 @@ export default function HomePage() {
   const [licenses, setLicenses] = useState<LicensePoolDto[]>([]);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
+  const [previews, setPreviews] = useState<Record<string, ParsedPreview | null>>({});
 
   useEffect(() => {
     load();
@@ -51,6 +100,31 @@ export default function HomePage() {
       cancelled = true;
     };
   }, [load, role]);
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    let cancelled = false;
+    const targets = items.slice(0, 12);
+
+    Promise.allSettled(
+      targets.map(async (item) => {
+        const view = await dashboardService.getView(item.id);
+        return { id: item.id, preview: parseDefinitionPreview(view.definition) };
+      }),
+    ).then((results) => {
+      if (cancelled) return;
+      const next: Record<string, ParsedPreview | null> = {};
+      results.forEach((res, idx) => {
+        const targetId = targets[idx].id;
+        next[targetId] = res.status === "fulfilled" ? res.value.preview : null;
+      });
+      setPreviews((prev) => ({ ...prev, ...next }));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [items]);
 
   return (
     <>
@@ -123,7 +197,7 @@ export default function HomePage() {
                     <div className="mt-1 truncate text-xs text-muted-foreground">{p.description}</div>
                   )}
                   <div className="mt-2 inline-block rounded bg-muted px-2 py-0.5 text-[10px]">
-                    {p.permissionMode}
+                    {formatPermissionMode(p.permissionMode)}
                   </div>
                 </div>
               </button>
@@ -147,36 +221,143 @@ export default function HomePage() {
           </Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {items.map((x) => (
-              <button
-                key={x.id}
-                onClick={() => nav(`/dashboards/${x.id}`)}
-                className="overflow-hidden rounded-xl border bg-white text-left transition hover:-translate-y-0.5 hover:border-muted-foreground"
-              >
-                <div className="flex h-32 items-end gap-2 bg-muted p-5">
-                  {[40, 62, 50, 78, 55, 88, 70].map((h, i) => (
-                    <span
-                      key={i}
-                      className={`flex-1 ${i === 5 ? "bg-primary" : "bg-ink"}`}
-                      style={{ height: `${h}%` }}
-                    />
-                  ))}
-                </div>
-                <div className="p-4">
-                  <div className="flex items-center justify-between font-semibold">
-                    {x.name}
-                    {x.favorite && <Star className="size-4 fill-foreground" />}
+            {items.map((x) => {
+              const hasLoadedPreview = Object.prototype.hasOwnProperty.call(previews, x.id);
+              const preview = previews[x.id] ?? null;
+              return (
+                <button
+                  key={x.id}
+                  onClick={() => nav(`/dashboards/${x.id}`)}
+                  className="overflow-hidden rounded-xl border bg-white text-left transition hover:-translate-y-0.5 hover:border-muted-foreground"
+                >
+                  <WorkbookPreviewThumb preview={preview} loading={!hasLoadedPreview} />
+                  <div className="p-4">
+                    <div className="flex items-center justify-between gap-2 font-semibold">
+                      <span className="truncate">{x.name}</span>
+                      {x.favorite && <Star className="size-4 shrink-0 fill-foreground" />}
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {x.project} · {x.updated}
+                    </div>
                   </div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {x.project} · {x.updated}
-                  </div>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         )}
       </section>
     </>
+  );
+}
+
+function WorkbookPreviewThumb({
+  preview,
+  loading,
+}: {
+  preview: ParsedPreview | null;
+  loading: boolean;
+}) {
+  if (loading) {
+    return (
+      <div className="flex h-32 items-center justify-center bg-muted/60 p-4 text-xs text-muted-foreground">
+        Đang tải xem trước...
+      </div>
+    );
+  }
+
+  if (preview?.previewType === "TABULAR" && preview.primarySeries && preview.primarySeries.length > 0) {
+    const series = preview.primarySeries.slice(0, 7);
+    const maxVal = Math.max(...series.map((s) => Math.abs(s.value)), 1);
+    const maxIdx = series.reduce(
+      (best, cur, idx) => (Math.abs(cur.value) > Math.abs(series[best].value) ? idx : best),
+      0,
+    );
+    const ext = (preview.extension || "DATA").toUpperCase();
+
+    return (
+      <div className="relative flex h-32 flex-col justify-between bg-muted/70 px-4 pt-3 pb-3">
+        <div className="flex items-center justify-between text-[10px] font-medium text-muted-foreground">
+          <span className="inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 text-ink shadow-xs">
+            <FileSpreadsheet className="size-3 text-primary" />
+            {ext}
+          </span>
+          <span className="truncate">
+            {preview.totalRows ?? series.length} dòng · {preview.columns?.length ?? 0} cột
+          </span>
+        </div>
+        <div className="mt-2 flex h-16 items-end gap-1.5">
+          {series.map((pt, i) => {
+            const pct = Math.max(12, Math.round((Math.abs(pt.value) / maxVal) * 100));
+            return (
+              <span
+                key={`${pt.name}-${i}`}
+                title={`${pt.name}: ${pt.value}`}
+                className={`flex-1 rounded-t-xs transition-all ${i === maxIdx ? "bg-primary" : "bg-ink"}`}
+                style={{ height: `${pct}%` }}
+              />
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  if (preview?.previewType === "TABLEAU") {
+    const sheets = preview.sheets ?? [];
+    const dashboards = preview.dashboards ?? [];
+    const datasources = preview.datasources ?? [];
+    return (
+      <div className="flex h-32 flex-col justify-between bg-muted/70 p-4">
+        <div className="flex items-center justify-between text-[10px] font-medium text-muted-foreground">
+          <span className="inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 text-ink shadow-xs">
+            <Layers className="size-3 text-primary" />
+            {(preview.extension || "TWB").toUpperCase()}
+          </span>
+          <span>
+            {dashboards.length} dashboard · {sheets.length} sheet
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-1.5 overflow-hidden">
+          {(dashboards.length > 0 ? dashboards : sheets).slice(0, 3).map((label) => (
+            <span
+              key={label}
+              className="max-w-full truncate rounded bg-white px-2 py-0.5 text-[11px] text-ink shadow-xs"
+            >
+              {label}
+            </span>
+          ))}
+          {dashboards.length === 0 && sheets.length === 0 && (
+            <span className="text-xs text-muted-foreground">
+              {datasources.length} nguồn dữ liệu Tableau
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (preview?.fileName) {
+    const ext = (preview.extension || preview.fileName.split(".").pop() || "FILE").toUpperCase();
+    const size = formatFileSize(preview.sizeBytes);
+    return (
+      <div className="flex h-32 flex-col justify-between bg-muted/70 p-4">
+        <div className="flex items-center justify-between text-[10px] font-medium text-muted-foreground">
+          <span className="inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 text-ink shadow-xs">
+            <FileText className="size-3 text-primary" />
+            {ext}
+          </span>
+          {size && <span>{size}</span>}
+        </div>
+        <div className="truncate text-xs text-muted-foreground">{preview.fileName}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-32 flex-col items-center justify-center gap-1.5 bg-muted/50 p-4 text-xs text-muted-foreground">
+      <BarChart3 className="size-5 opacity-60" />
+      <span>Xem chi tiết báo cáo</span>
+    </div>
   );
 }
 
