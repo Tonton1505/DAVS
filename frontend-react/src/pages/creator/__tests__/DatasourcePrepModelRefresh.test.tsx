@@ -906,7 +906,7 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
       },
     ]);
 
-    render(
+    const { unmount } = render(
       <MemoryRouter>
         <DataSourcesPage />
       </MemoryRouter>,
@@ -920,5 +920,37 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lịch sử" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("ERR-SYS-01");
     expect(screen.queryByText(/1\.204\.330 dòng/)).not.toBeInTheDocument();
+
+    // Close history dialog and verify schedule save failure reports ERR-PRJ-02 instead of fake success
+    fireEvent.click(screen.getByRole("button", { name: "Đóng" }));
+    fireEvent.click(screen.getByRole("button", { name: /Đặt lịch làm mới Nguon_Loi/i }));
+    vi.mocked(datasourceService.updateSchedule).mockRejectedValueOnce({
+      response: { data: { code: "ERR-PRJ-02", message: "Tần suất không hợp lệ." } },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Lưu lịch/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERR-PRJ-02");
+
+    fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
+
+    // Verify triggerRefresh() rejection displays page-level ERR-DAT-07 error alert
+    vi.mocked(datasourceService.triggerRefresh).mockRejectedValueOnce({
+      response: { data: { code: "ERR-DAT-07", message: "Máy chủ đích không phản hồi." } },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Làm mới" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERR-DAT-07");
+
+    unmount();
+
+    // Verify list() rejection displays page-level ERR-SYS-01 alert instead of mock fallback rows
+    vi.mocked(datasourceService.list).mockRejectedValueOnce({
+      response: { data: { code: "ERR-SYS-01", message: "Mất kết nối máy chủ nguồn dữ liệu." } },
+    });
+    render(
+      <MemoryRouter>
+        <DataSourcesPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERR-SYS-01");
+    expect(screen.queryByText("Nguon_Loi")).not.toBeInTheDocument();
   });
 });

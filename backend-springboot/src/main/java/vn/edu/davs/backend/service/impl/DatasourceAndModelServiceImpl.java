@@ -521,9 +521,14 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     @Override
     public DatasourceDto updateSchedule(UUID datasourceId, UpdateRefreshScheduleRequest request, DavsUser actor) {
         getDatasource(datasourceId);
-        String freq = request.frequency() != null ? request.frequency().trim().toUpperCase(Locale.ROOT) : "DAILY";
+        if (request == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_02);
+        }
+        String freq = request.frequency() != null && !request.frequency().isBlank()
+                ? request.frequency().trim().toUpperCase(Locale.ROOT)
+                : "DAILY";
         if (!Set.of("HOURLY", "DAILY", "WEEKLY", "MONTHLY").contains(freq)) {
-            freq = "DAILY";
+            throw new DavsException(ErrorCode.ERR_PRJ_02);
         }
         String runTime = request.runTime() != null && !request.runTime().isBlank() ? request.runTime().trim() : "02:00";
         String timezone = request.timezone() != null && !request.timezone().isBlank()
@@ -532,6 +537,11 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
         String refreshType = request.refreshType() != null && "INCREMENTAL".equalsIgnoreCase(request.refreshType())
                 ? "INCREMENTAL"
                 : "FULL";
+        if ("INCREMENTAL".equals(refreshType)
+                && (request.incrementalColumn() == null || request.incrementalColumn().isBlank())) {
+            throw new DavsException(ErrorCode.ERR_PRJ_02);
+        }
+        String incrementalColumn = "INCREMENTAL".equals(refreshType) ? request.incrementalColumn().trim() : null;
         boolean enabled = request.enabled() == null || request.enabled();
 
         Instant nextRunAt = computeNextRunAt(freq, runTime, timezone, enabled);
@@ -542,7 +552,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
                 runTime,
                 timezone,
                 refreshType,
-                request.incrementalColumn(),
+                incrementalColumn,
                 request.alertEmails(),
                 enabled,
                 nextRunAt,
