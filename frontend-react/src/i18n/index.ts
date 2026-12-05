@@ -4,10 +4,22 @@ import { viMessages } from "./vi";
 
 export type Locale = "vi" | "en";
 
+const LOCALE_STORAGE_KEY = "davs:locale";
+
 const DICTIONARIES = {
   vi: viMessages,
   en: enMessages,
 } as const;
+
+function loadInitialLocale(): Locale {
+  try {
+    const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
+    if (saved === "vi" || saved === "en") return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return "vi";
+}
 
 type I18nState = {
   locale: Locale;
@@ -15,8 +27,18 @@ type I18nState = {
 };
 
 export const useI18nStore = create<I18nState>((set) => ({
-  locale: "vi",
-  setLocale: (locale) => set({ locale }),
+  locale: loadInitialLocale(),
+  setLocale: (locale) => {
+    try {
+      localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+    } catch {
+      // ignore storage errors
+    }
+    if (typeof document !== "undefined") {
+      document.documentElement.lang = locale;
+    }
+    set({ locale });
+  },
 }));
 
 export function translate(locale: Locale, key: string): string {
