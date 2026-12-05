@@ -11,18 +11,21 @@ import vn.edu.davs.backend.dto.DashboardViewDto;
 import vn.edu.davs.backend.dto.QueryRequest;
 import vn.edu.davs.backend.dto.QueryResultDto;
 import vn.edu.davs.backend.dto.SaveDashboardRequest;
+import vn.edu.davs.backend.enu.Bucket;
 import vn.edu.davs.backend.enu.Capability;
 import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.enu.ResourceType;
 import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.model.DavsUser;
 import vn.edu.davs.backend.model.ResourceRef;
+import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +35,8 @@ import vn.edu.davs.backend.service.DashboardService;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.PermissionService;
 import vn.edu.davs.backend.service.RowFilterProvider;
+import vn.edu.davs.backend.service.StorageService;
+import vn.edu.davs.backend.util.WorkbookDataExtractor;
 
 @Slf4j
 @Service
@@ -39,6 +44,11 @@ public class DashboardServiceImpl implements DashboardService {
 
     private static final UUID DEFAULT_SAMPLE_DATASOURCE_ID =
             UUID.fromString("00000000-0000-0000-0000-000000000101");
+
+    private static final UUID DEFAULT_SAMPLE_WORKBOOK_ID =
+            UUID.fromString("00000000-0000-0000-0000-000000000201");
+
+    private static final long MAX_LAZY_EXTRACT_BYTES = 20L * 1024 * 1024;
 
 
     private final VizRepository vizRepository;
@@ -55,6 +65,8 @@ public class DashboardServiceImpl implements DashboardService {
 
     private final RowFilterProvider rowFilterProvider;
 
+    private final StorageService storageService;
+
 
     @Autowired
     public DashboardServiceImpl(
@@ -64,7 +76,8 @@ public class DashboardServiceImpl implements DashboardService {
             PermissionService permissionService,
             AuditService auditService,
             ObjectMapper objectMapper,
-            RowFilterProvider rowFilterProvider
+            RowFilterProvider rowFilterProvider,
+            StorageService storageService
     ) {
         this.vizRepository = vizRepository;
         this.dashboardRepository = dashboardRepository;
@@ -73,11 +86,26 @@ public class DashboardServiceImpl implements DashboardService {
         this.auditService = auditService;
         this.objectMapper = objectMapper;
         this.rowFilterProvider = rowFilterProvider;
+        this.storageService = storageService;
+    }
+
+
+    public DashboardServiceImpl(
+            VizRepository vizRepository,
+            IDashboardDao dashboardRepository,
+            IWorkbookDao workbookRepository,
+            PermissionService permissionService,
+            AuditService auditService,
+            ObjectMapper objectMapper,
+            RowFilterProvider rowFilterProvider
+    ) {
+        this(vizRepository, dashboardRepository, workbookRepository, permissionService,
+                auditService, objectMapper, rowFilterProvider, null);
     }
 
 
     public DashboardServiceImpl(VizRepository vizRepository) {
-        this(vizRepository, null, null, null, null, null, null);
+        this(vizRepository, null, null, null, null, null, null, null);
     }
 
 
@@ -88,7 +116,7 @@ public class DashboardServiceImpl implements DashboardService {
             AuditService auditService,
             ObjectMapper objectMapper
     ) {
-        this(null, dashboardRepository, workbookRepository, permissionService, auditService, objectMapper, null);
+        this(null, dashboardRepository, workbookRepository, permissionService, auditService, objectMapper, null, null);
     }
 
 
@@ -100,7 +128,8 @@ public class DashboardServiceImpl implements DashboardService {
             ObjectMapper objectMapper,
             RowFilterProvider rowFilterProvider
     ) {
-        this(null, dashboardRepository, workbookRepository, permissionService, auditService, objectMapper, rowFilterProvider);
+        this(null, dashboardRepository, workbookRepository, permissionService,
+                auditService, objectMapper, rowFilterProvider, null);
     }
 
 
@@ -228,6 +257,9 @@ public class DashboardServiceImpl implements DashboardService {
         }
 
         if (dashboard == null) {
+            if (dashboardId != null) {
+                throw new DavsException(ErrorCode.ERR_PRJ_03, "Không tìm thấy dashboard để xem");
+            }
             dashboard = dashboardRepository.findFirstActive()
                     .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_03, "Không tìm thấy dashboard để xem"));
         }
@@ -237,8 +269,11 @@ public class DashboardServiceImpl implements DashboardService {
             throw new DavsException(ErrorCode.ERR_PRJ_03, "Bạn không có quyền xem dashboard này");
         }
 
-        IWorkbookDao.WorkbookRow wb = workbookRepository.findById(dashboard.workbookId()).orElse(null);
+        IWorkbookDao.WorkbookRow wb = workbookRepository != null && dashboard.workbookId() != null
+                ? workbookRepository.findById(dashboard.workbookId()).orElse(null)
+                : null;
         String workbookName = wb != null ? wb.name() : "Workbook";
+        String effectiveDefinition = resolveEffectiveDefinition(wb, dashboard.definition());
 
         boolean canView = true;
         boolean canInteract = permissionService.can(actor, Capability.INTERACT, dRef);
@@ -256,7 +291,7 @@ public class DashboardServiceImpl implements DashboardService {
                 workbookName,
                 dashboard.name(),
                 dashboard.description(),
-                dashboard.definition(),
+                effectiveDefinition,
                 Instant.now(),
                 canView,
                 canInteract,
@@ -282,10 +317,7 @@ public class DashboardServiceImpl implements DashboardService {
         auditService.log(AuditEvent.of("DASHBOARD_VIEW", actor.getId(), actor.getEmail(),
                 "WORKBOOK", wb.id().toString()));
 
-        String wbDef = workbookRepository.findDefinitionById(wb.id())
-                .orElseGet(() -> "{\"fileName\":\""
-                        + (wb.fileName() != null ? wb.fileName().replace("\"", "") : "")
-                        + "\",\"sizeBytes\":" + wb.sizeBytes() + ",\"previewType\":\"FILE\"}");
+        String wbDef = resolveEffectiveDefinition(wb, null);
 
         return new DashboardViewDto(
                 wb.id(),
@@ -303,6 +335,69 @@ public class DashboardServiceImpl implements DashboardService {
                 canWebEdit,
                 Collections.emptyMap()
         );
+    }
+
+    private String resolveEffectiveDefinition(IWorkbookDao.WorkbookRow wb, String currentDef) {
+        if (hasWorkbookPreviewDefinition(currentDef)) {
+            return currentDef;
+        }
+        if (wb == null) {
+            return currentDef != null ? currentDef : "{}";
+        }
+        if (workbookRepository != null) {
+            String fromDb = workbookRepository.findDefinitionById(wb.id()).orElse(null);
+            if (hasWorkbookPreviewDefinition(fromDb)) {
+                return fromDb;
+            }
+            if (storageService != null && !DEFAULT_SAMPLE_WORKBOOK_ID.equals(wb.id())) {
+                Optional<IWorkbookDao.VersionRow> versionOpt = workbookRepository.findVersion(
+                        wb.id(),
+                        wb.currentVersion(),
+                        wb.currentVersion()
+                );
+                if (versionOpt.isPresent()) {
+                    IWorkbookDao.VersionRow version = versionOpt.get();
+                    if (version.objectKey() != null
+                            && !version.objectKey().isBlank()
+                            && version.sizeBytes() > 0
+                            && version.sizeBytes() <= MAX_LAZY_EXTRACT_BYTES) {
+                        try (InputStream is = storageService.get(Bucket.WORKBOOKS, version.objectKey())) {
+                            byte[] bytes = is.readAllBytes();
+                            ObjectMapper mapper = objectMapper != null ? objectMapper : new ObjectMapper();
+                            String extracted = WorkbookDataExtractor.buildDefinitionJson(
+                                    version.fileName() != null ? version.fileName() : wb.fileName(),
+                                    bytes,
+                                    version.sizeBytes(),
+                                    mapper
+                            );
+                            if (hasWorkbookPreviewDefinition(extracted)) {
+                                return extracted;
+                            }
+                        } catch (Exception ex) {
+                            log.debug("Lazy workbook extraction skipped for {}: {}", wb.id(), ex.getMessage());
+                        }
+                    }
+                }
+            }
+        }
+        if (DEFAULT_SAMPLE_WORKBOOK_ID.equals(wb.id())) {
+            return currentDef != null ? currentDef : "{}";
+        }
+        String safeFileName = wb.fileName() != null ? wb.fileName().replace("\"", "") : "";
+        return "{\"fileName\":\"" + safeFileName
+                + "\",\"sizeBytes\":" + wb.sizeBytes()
+                + ",\"previewType\":\"FILE\"}";
+    }
+
+    private boolean hasWorkbookPreviewDefinition(String definition) {
+        if (definition == null) {
+            return false;
+        }
+        String trimmed = definition.trim();
+        if (trimmed.isEmpty() || "{}".equals(trimmed)) {
+            return false;
+        }
+        return trimmed.contains("\"previewType\"") || trimmed.contains("\"primarySeries\"");
     }
 
 
