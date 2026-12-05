@@ -1,7 +1,11 @@
 package vn.edu.davs.backend.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.dao.IDashboardDao;
+import vn.edu.davs.backend.dao.IWorkbookDao;
+import vn.edu.davs.backend.dao.VizRepository;
 import vn.edu.davs.backend.dto.AuditEvent;
 import vn.edu.davs.backend.dto.DashboardDto;
 import vn.edu.davs.backend.dto.ExportLimitsDto;
@@ -18,14 +22,16 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
-import vn.edu.davs.backend.service.ExportService;
 import vn.edu.davs.backend.service.AuditService;
+import vn.edu.davs.backend.service.ExportService;
 import vn.edu.davs.backend.service.PermissionService;
 import vn.edu.davs.backend.service.RowFilterProvider;
 import vn.edu.davs.backend.util.BinaryExportBuilder;
@@ -47,11 +53,17 @@ public class ExportServiceImpl implements ExportService {
 
     private final IDashboardDao dashboardRepository;
 
+    private final IWorkbookDao workbookRepository;
+
+    private final VizRepository vizRepository;
+
     private final PermissionService permissionService;
 
     private final AuditService auditService;
 
     private final RowFilterProvider rowFilterProvider;
+
+    private final ObjectMapper objectMapper;
 
 
     public ExportServiceImpl(
@@ -59,21 +71,49 @@ public class ExportServiceImpl implements ExportService {
             PermissionService permissionService,
             AuditService auditService
     ) {
-        this(dashboardRepository, permissionService, auditService, null);
+        this(dashboardRepository, null, null, permissionService, auditService, null, new ObjectMapper());
     }
 
 
-    @Autowired
     public ExportServiceImpl(
             IDashboardDao dashboardRepository,
             PermissionService permissionService,
             AuditService auditService,
             RowFilterProvider rowFilterProvider
     ) {
+        this(dashboardRepository, null, null, permissionService, auditService, rowFilterProvider, new ObjectMapper());
+    }
+
+
+    public ExportServiceImpl(
+            IDashboardDao dashboardRepository,
+            IWorkbookDao workbookRepository,
+            PermissionService permissionService,
+            AuditService auditService,
+            RowFilterProvider rowFilterProvider,
+            ObjectMapper objectMapper
+    ) {
+        this(dashboardRepository, workbookRepository, null, permissionService, auditService, rowFilterProvider, objectMapper);
+    }
+
+
+    @Autowired
+    public ExportServiceImpl(
+            IDashboardDao dashboardRepository,
+            IWorkbookDao workbookRepository,
+            VizRepository vizRepository,
+            PermissionService permissionService,
+            AuditService auditService,
+            RowFilterProvider rowFilterProvider,
+            ObjectMapper objectMapper
+    ) {
         this.dashboardRepository = dashboardRepository;
+        this.workbookRepository = workbookRepository;
+        this.vizRepository = vizRepository;
         this.permissionService = permissionService;
         this.auditService = auditService;
         this.rowFilterProvider = rowFilterProvider;
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
 
     @Override
@@ -83,15 +123,13 @@ public class ExportServiceImpl implements ExportService {
 
     @Override
     public ExportResult export(ExportRequest request, DavsUser actor) {
-        DashboardDto dashboard = dashboardRepository.findById(request.dashboardId())
-                .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_03, "Không tìm thấy dashboard để xuất"));
+        ResolvedExportTarget target = resolveTarget(request.dashboardId());
 
-        ResourceRef dRef = new ResourceRef(ResourceType.DASHBOARD, dashboard.id());
-        if (!permissionService.can(actor, Capability.DOWNLOAD, dRef)) {
+        if (!permissionService.can(actor, Capability.DOWNLOAD, target.permissionRef())) {
             throw new DavsException(ErrorCode.ERR_PRJ_03, "Bạn không có quyền tải xuống dữ liệu dashboard");
         }
 
-        String fmt = request.format().toUpperCase();
+        String fmt = request.format().toUpperCase(Locale.ROOT);
         if (!fmt.matches("CSV|XLSX|PDF|PNG|PPTX|EXCEL")) {
             throw new DavsException(ErrorCode.ERR_SYS_01, "Định dạng xuất không được hỗ trợ: " + request.format());
         }
@@ -106,39 +144,208 @@ public class ExportServiceImpl implements ExportService {
             throw new DavsException(ErrorCode.ERR_EXP_01, "Dữ liệu xuất vượt giới hạn tối đa 500.000 dòng");
         }
 
-        List<Map<String, Object>> rows = buildExportRows(actor);
+        ExportDataset dataset = resolveExportDataset(target.definition(), actor);
         byte[] payload;
         MediaType mediaType;
         String extension;
 
         if ("CSV".equals(fmt)) {
-            payload = generateCsvData(dashboard.name(), rows);
+            payload = generateCsvData(target.name(), dataset.headers(), dataset.rows(), dataset.keys());
             mediaType = new MediaType("text", "csv", StandardCharsets.UTF_8);
             extension = "csv";
         } else if ("XLSX".equals(fmt) || "EXCEL".equals(fmt)) {
-            payload = BinaryExportBuilder.buildXlsx(dashboard.name(), EXPORT_HEADERS, rows, EXPORT_KEYS);
+            payload = BinaryExportBuilder.buildXlsx(target.name(), dataset.headers(), dataset.rows(), dataset.keys());
             mediaType = MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
             extension = "xlsx";
         } else if ("PDF".equals(fmt)) {
-            payload = BinaryExportBuilder.buildPdf(dashboard.name(), EXPORT_HEADERS, rows, EXPORT_KEYS);
+            payload = BinaryExportBuilder.buildPdf(
+                    target.name(),
+                    dataset.headers(),
+                    dataset.rows(),
+                    dataset.keys(),
+                    request.orientation(),
+                    request.pageSize()
+            );
             mediaType = MediaType.APPLICATION_PDF;
             extension = "pdf";
         } else if ("PNG".equals(fmt)) {
-            payload = BinaryExportBuilder.buildPng(dashboard.name(), rows);
+            payload = BinaryExportBuilder.buildPng(target.name(), dataset.chartRows());
             mediaType = MediaType.IMAGE_PNG;
             extension = "png";
         } else {
-            payload = ("DAVS Export: " + dashboard.name()).getBytes(StandardCharsets.UTF_8);
+            payload = ("DAVS Export: " + target.name()).getBytes(StandardCharsets.UTF_8);
             mediaType = MediaType.APPLICATION_OCTET_STREAM;
             extension = "bin";
         }
 
-        String filename = sanitizeFileName(dashboard.name()) + "_" + Instant.now().toEpochMilli() + "." + extension;
+        String filename = sanitizeFileName(target.name()) + "_" + Instant.now().toEpochMilli() + "." + extension;
 
         auditService.log(AuditEvent.of("EXPORT_DOWNLOAD", actor.getId(), actor.getEmail(),
-                "DASHBOARD", dashboard.id().toString()));
+                target.auditResourceType(), target.id().toString()));
 
         return new ExportResult(payload, mediaType, filename);
+    }
+
+
+    private ResolvedExportTarget resolveTarget(UUID targetId) {
+        if (targetId == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03, "Không tìm thấy dashboard để xuất");
+        }
+
+        DashboardDto dashboard = findDashboard(targetId).orElse(null);
+        if (dashboard != null) {
+            String definition = dashboard.definition();
+            if ((definition == null || definition.isBlank() || "{}".equals(definition.trim()))
+                    && workbookRepository != null
+                    && dashboard.workbookId() != null) {
+                definition = workbookRepository.findDefinitionById(dashboard.workbookId()).orElse(definition);
+            }
+            return new ResolvedExportTarget(
+                    dashboard.id(),
+                    dashboard.name(),
+                    definition,
+                    new ResourceRef(ResourceType.DASHBOARD, dashboard.id()),
+                    "DASHBOARD"
+            );
+        }
+
+        if (workbookRepository != null) {
+            IWorkbookDao.WorkbookRow wb = workbookRepository.findById(targetId).orElse(null);
+            if (wb != null) {
+                String wbDef = workbookRepository.findDefinitionById(wb.id()).orElse("{}");
+                return new ResolvedExportTarget(
+                        wb.id(),
+                        wb.name(),
+                        wbDef,
+                        ResourceRef.workbook(wb.id()),
+                        "WORKBOOK"
+                );
+            }
+        }
+
+        throw new DavsException(ErrorCode.ERR_PRJ_03, "Không tìm thấy dashboard để xuất");
+    }
+
+
+    private Optional<DashboardDto> findDashboard(UUID targetId) {
+        if (dashboardRepository != null) {
+            Optional<DashboardDto> direct = dashboardRepository.findById(targetId);
+            if (direct.isPresent()) {
+                return direct;
+            }
+        }
+        if (vizRepository != null) {
+            Optional<DashboardDto> viaViz = vizRepository.findDashboardById(targetId);
+            if (viaViz.isPresent()) {
+                return viaViz;
+            }
+        }
+        if (dashboardRepository != null) {
+            List<DashboardDto> byWorkbook = dashboardRepository.findByWorkbookId(targetId);
+            if (byWorkbook != null && !byWorkbook.isEmpty()) {
+                return Optional.of(byWorkbook.get(0));
+            }
+        }
+        return Optional.empty();
+    }
+
+
+    private ExportDataset resolveExportDataset(String definitionJson, DavsUser actor) {
+        if (definitionJson != null && !definitionJson.isBlank() && !"{}".equals(definitionJson.trim())) {
+            try {
+                JsonNode root = objectMapper.readTree(definitionJson);
+                if (root.isObject() && "TABULAR".equalsIgnoreCase(root.path("previewType").asText(""))) {
+                    List<String> columns = extractStringList(root.path("columns"));
+                    List<Map<String, Object>> sampleRows = extractObjectRows(root.path("sampleRows"), columns);
+                    if (!columns.isEmpty() && !sampleRows.isEmpty()) {
+                        List<Map<String, Object>> chartRows = extractChartRows(root.path("primarySeries"));
+                        if (chartRows.isEmpty()) {
+                            chartRows = deriveChartRows(columns.get(0), sampleRows);
+                        }
+                        return new ExportDataset(columns, columns, sampleRows, chartRows);
+                    }
+                }
+            } catch (Exception ex) {
+                log.debug("Failed to parse workbook definition for export, falling back to default series", ex);
+            }
+        }
+        List<Map<String, Object>> rows = buildExportRows(actor);
+        return new ExportDataset(EXPORT_HEADERS, EXPORT_KEYS, rows, rows);
+    }
+
+
+    private List<String> extractStringList(JsonNode node) {
+        List<String> result = new ArrayList<>();
+        if (node != null && node.isArray()) {
+            for (JsonNode item : node) {
+                String text = item.asText("").trim();
+                if (!text.isEmpty()) {
+                    result.add(text);
+                }
+            }
+        }
+        return result;
+    }
+
+
+    private List<Map<String, Object>> extractObjectRows(JsonNode arrayNode, List<String> columns) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (arrayNode == null || !arrayNode.isArray()) {
+            return rows;
+        }
+        for (JsonNode item : arrayNode) {
+            if (!item.isObject()) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (String col : columns) {
+                JsonNode cell = item.get(col);
+                if (cell == null || cell.isNull()) {
+                    row.put(col, "");
+                } else if (cell.isNumber()) {
+                    row.put(col, cell.numberValue());
+                } else {
+                    row.put(col, cell.asText(""));
+                }
+            }
+            rows.add(row);
+        }
+        return rows;
+    }
+
+
+    private List<Map<String, Object>> extractChartRows(JsonNode primarySeries) {
+        List<Map<String, Object>> chartRows = new ArrayList<>();
+        if (primarySeries == null || !primarySeries.isArray()) {
+            return chartRows;
+        }
+        for (JsonNode item : primarySeries) {
+            if (!item.isObject()) {
+                continue;
+            }
+            String name = item.path("name").asText("").trim();
+            JsonNode valueNode = item.get("value");
+            double value = valueNode != null && valueNode.isNumber() ? valueNode.doubleValue() : 0.0;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("name", name);
+            row.put("value", value);
+            chartRows.add(row);
+        }
+        return chartRows;
+    }
+
+
+    private List<Map<String, Object>> deriveChartRows(String labelCol, List<Map<String, Object>> sampleRows) {
+        List<Map<String, Object>> chartRows = new ArrayList<>();
+        int limit = Math.min(12, sampleRows.size());
+        for (int i = 0; i < limit; i++) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            Object labelVal = sampleRows.get(i).get(labelCol);
+            row.put("name", labelVal != null ? String.valueOf(labelVal) : "M" + (i + 1));
+            row.put("value", 1);
+            chartRows.add(row);
+        }
+        return chartRows;
     }
 
 
@@ -165,20 +372,48 @@ public class ExportServiceImpl implements ExportService {
     }
 
 
-    private byte[] generateCsvData(String title, List<Map<String, Object>> rows) {
+    private byte[] generateCsvData(
+            String title,
+            List<String> headers,
+            List<Map<String, Object>> rows,
+            List<String> keys
+    ) {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         // UTF-8 BOM
         baos.write(0xEF);
         baos.write(0xBB);
         baos.write(0xBF);
         PrintWriter pw = new PrintWriter(baos, true, StandardCharsets.UTF_8);
-        pw.println("Báo cáo: " + title);
-        pw.println("Tháng,Doanh số (triệu VND),Khu vực");
+        String safeTitle = title != null ? title.replace('\r', ' ').replace('\n', ' ') : "";
+        pw.println("Báo cáo: " + safeTitle);
+        pw.println(joinCsvCells(headers));
         for (Map<String, Object> row : rows) {
-            pw.printf("%s,%s,%s%n", row.get("month"), row.get("value"), row.get("Vung"));
+            List<String> cells = new ArrayList<>(keys.size());
+            for (String key : keys) {
+                cells.add(formatCsvCell(row.get(key)));
+            }
+            pw.println(String.join(",", cells));
         }
         pw.flush();
         return baos.toByteArray();
+    }
+
+
+    private String joinCsvCells(List<String> cells) {
+        List<String> formatted = new ArrayList<>(cells.size());
+        for (String cell : cells) {
+            formatted.add(formatCsvCell(cell));
+        }
+        return String.join(",", formatted);
+    }
+
+
+    private String formatCsvCell(Object value) {
+        String text = value != null ? String.valueOf(value) : "";
+        if (text.contains(",") || text.contains("\"") || text.contains("\n") || text.contains("\r")) {
+            return "\"" + text.replace("\"", "\"\"") + "\"";
+        }
+        return text;
     }
 
 
@@ -187,5 +422,24 @@ public class ExportServiceImpl implements ExportService {
             return "export";
         }
         return name.replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
+    }
+
+
+    private record ResolvedExportTarget(
+            UUID id,
+            String name,
+            String definition,
+            ResourceRef permissionRef,
+            String auditResourceType
+    ) {
+    }
+
+
+    private record ExportDataset(
+            List<String> headers,
+            List<String> keys,
+            List<Map<String, Object>> rows,
+            List<Map<String, Object>> chartRows
+    ) {
     }
 }

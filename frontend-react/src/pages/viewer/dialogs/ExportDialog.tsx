@@ -1,12 +1,67 @@
 import { useState } from "react";
 import { Download, LoaderCircle } from "lucide-react";
 import { Button, Dialog, Label, Progress, Select } from "../../../components/ui";
+import { extractApiError } from "../../../lib/api/error";
 import { exportService } from "../../../services/export.service";
 
 interface ExportDialogProps {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   dashboardId?: string;
+}
+
+function extractFilenameFromDisposition(disposition: string, fallbackExt: string): string {
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;\s]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].replace(/^"|"$/g, ""));
+    } catch {
+      // fall through to ASCII filename match
+    }
+  }
+  const asciiMatch = disposition.match(/filename="?([^";]+)"?/i);
+  if (asciiMatch?.[1]) {
+    return asciiMatch[1];
+  }
+  return `export_${Date.now()}.${fallbackExt}`;
+}
+
+async function extractExportErrorMessage(err: unknown): Promise<string> {
+  if (err && typeof err === "object" && "response" in err) {
+    const data = (err as { response?: { data?: unknown } }).response?.data;
+    if (data instanceof Blob) {
+      try {
+        const text = await data.text();
+        const parsed = JSON.parse(text) as { message?: string };
+        if (parsed?.message) {
+          return parsed.message;
+        }
+      } catch {
+        // fall through to standard error extraction
+      }
+    }
+  }
+  const apiError = extractApiError(err);
+  if (apiError?.message) {
+    return apiError.message;
+  }
+  return err instanceof Error ? err.message : "Có lỗi xảy ra khi xuất dữ liệu";
+}
+
+function triggerBrowserDownload(blob: Blob, filename: string): void {
+  if (typeof window === "undefined" || typeof window.URL?.createObjectURL !== "function") {
+    return;
+  }
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  if (typeof window.URL?.revokeObjectURL === "function") {
+    window.URL.revokeObjectURL(url);
+  }
 }
 
 export default function ExportDialog({
@@ -23,35 +78,41 @@ export default function ExportDialog({
   const [errorMsg, setErrorMsg] = useState("");
   const [downloadBlob, setDownloadBlob] = useState<{ blob: Blob; filename: string } | null>(null);
 
+  const resetExportState = () => {
+    setProgress(0);
+    setErrorMsg("");
+    setDownloadBlob(null);
+  };
+
   const run = async () => {
     setIsExporting(true);
     setErrorMsg("");
     setProgress(20);
 
     try {
-      const apiFormat = format === "Excel" ? "EXCEL" : (format.toUpperCase() as "PDF" | "PNG" | "CSV" | "EXCEL");
+      const apiFormat =
+        format === "Excel" ? "EXCEL" : (format.toUpperCase() as "PDF" | "PNG" | "CSV" | "EXCEL");
       setProgress(50);
 
       const response = await exportService.download({
         dashboardId,
         format: apiFormat,
         scope,
-        paperOrientation: format === "PDF" ? orientation : undefined,
-        paperSize: format === "PDF" ? paperSize : undefined,
+        orientation: format === "PDF" ? orientation : undefined,
+        pageSize: format === "PDF" ? paperSize : undefined,
       });
 
       setProgress(85);
       const disposition = response.headers?.["content-disposition"] || "";
-      let filename = `export_${Date.now()}.${format === "Excel" ? "xlsx" : format.toLowerCase()}`;
-      const match = disposition.match(/filename="?([^"]+)"?/);
-      if (match && match[1]) {
-        filename = match[1];
-      }
+      const fallbackExt = format === "Excel" ? "xlsx" : format.toLowerCase();
+      const filename = extractFilenameFromDisposition(disposition, fallbackExt);
+      const blob = response.data instanceof Blob ? response.data : new Blob([response.data]);
 
-      setDownloadBlob({ blob: response.data, filename });
+      setDownloadBlob({ blob, filename });
       setProgress(100);
+      triggerBrowserDownload(blob, filename);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Có lỗi xảy ra khi xuất dữ liệu";
+      const msg = await extractExportErrorMessage(err);
       setErrorMsg(msg);
       setProgress(0);
     } finally {
@@ -61,17 +122,9 @@ export default function ExportDialog({
 
   const handleDownload = () => {
     if (!downloadBlob) return;
-    const url = window.URL.createObjectURL(downloadBlob.blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", downloadBlob.filename);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
+    triggerBrowserDownload(downloadBlob.blob, downloadBlob.filename);
     onOpenChange(false);
-    setDownloadBlob(null);
-    setProgress(0);
+    resetExportState();
   };
 
   return (
@@ -79,9 +132,7 @@ export default function ExportDialog({
       open={open}
       onOpenChange={(v) => {
         if (!v) {
-          setProgress(0);
-          setErrorMsg("");
-          setDownloadBlob(null);
+          resetExportState();
         }
         onOpenChange(v);
       }}
@@ -96,7 +147,10 @@ export default function ExportDialog({
               <button
                 key={x}
                 type="button"
-                onClick={() => setFormat(x)}
+                onClick={() => {
+                  setFormat(x);
+                  resetExportState();
+                }}
                 className={`rounded-lg border px-2 py-3 text-xs ${format === x ? "border-ink bg-muted font-semibold" : ""}`}
               >
                 {x}
@@ -109,20 +163,37 @@ export default function ExportDialog({
           <Select
             className="w-full"
             value={scope}
-            onChange={(e) => setScope(e.target.value as "view" | "all_sheets" | "full_data")}
+            onChange={(e) => {
+              setScope(e.target.value as "view" | "all_sheets" | "full_data");
+              resetExportState();
+            }}
           >
             <option value="view">View hiện tại</option>
             <option value="all_sheets">Tất cả sheet</option>
-            {["CSV", "Excel"].includes(format) && <option value="full_data">Dữ liệu đầy đủ (tối đa 500.000 dòng)</option>}
+            {["CSV", "Excel"].includes(format) && (
+              <option value="full_data">Dữ liệu đầy đủ (tối đa 500.000 dòng)</option>
+            )}
           </Select>
         </div>
         {format === "PDF" && (
           <div className="grid grid-cols-2 gap-3">
-            <Select value={orientation} onChange={(e) => setOrientation(e.target.value as "Ngang" | "Dọc")}>
+            <Select
+              value={orientation}
+              onChange={(e) => {
+                setOrientation(e.target.value as "Ngang" | "Dọc");
+                resetExportState();
+              }}
+            >
               <option value="Ngang">Ngang</option>
               <option value="Dọc">Dọc</option>
             </Select>
-            <Select value={paperSize} onChange={(e) => setPaperSize(e.target.value as "A4" | "A3" | "Letter")}>
+            <Select
+              value={paperSize}
+              onChange={(e) => {
+                setPaperSize(e.target.value as "A4" | "A3" | "Letter");
+                resetExportState();
+              }}
+            >
               <option value="A4">A4</option>
               <option value="A3">A3</option>
               <option value="Letter">Letter</option>

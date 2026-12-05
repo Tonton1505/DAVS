@@ -11,6 +11,8 @@ export interface ExportRequest {
   workbookId?: string | null;
   format: "CSV" | "EXCEL" | "PDF" | "PNG";
   scope: "view" | "all_sheets" | "full_data";
+  orientation?: string | null;
+  pageSize?: string | null;
   paperOrientation?: string | null;
   paperSize?: string | null;
   customParameters?: Record<string, unknown>;

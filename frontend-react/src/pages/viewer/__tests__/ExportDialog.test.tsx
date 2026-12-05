@@ -15,13 +15,17 @@ describe("ExportDialog (UC23)", () => {
     vi.clearAllMocks();
   });
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("renders export dialog with format and scope options", () => {
     render(
       <ExportDialog
         open={true}
         onOpenChange={onOpenChange}
         dashboardId="00000000-0000-0000-0000-000000000501"
-      />
+      />,
     );
 
     expect(screen.getByText("Xuất báo cáo")).toBeInTheDocument();
@@ -37,7 +41,7 @@ describe("ExportDialog (UC23)", () => {
         open={true}
         onOpenChange={onOpenChange}
         dashboardId="00000000-0000-0000-0000-000000000501"
-      />
+      />,
     );
 
     fireEvent.click(screen.getByText("CSV"));
@@ -45,11 +49,24 @@ describe("ExportDialog (UC23)", () => {
     expect(screen.getByText(/Dữ liệu đầy đủ/)).toBeInTheDocument();
   });
 
-  it("calls exportService.download on export click", async () => {
-    const mockBlob = new Blob(["mock,csv,data"], { type: "text/csv" });
+  it("calls exportService.download on export click and triggers automatic download", async () => {
+    const mockBlob = new Blob(["%PDF-1.4\n%%EOF"], { type: "application/pdf" });
+    const createObjectUrlSpy = vi.fn(() => "blob:mock-pdf-url");
+    const revokeObjectUrlSpy = vi.fn();
+    Object.defineProperty(window.URL, "createObjectURL", {
+      value: createObjectUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(window.URL, "revokeObjectURL", {
+      value: revokeObjectUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+
     vi.mocked(exportService.download).mockResolvedValue({
       data: mockBlob,
-      headers: { "content-disposition": 'attachment; filename="test_export.csv"' },
+      headers: { "content-disposition": "attachment; filename*=UTF-8''Online_Retail_test.pdf" },
       status: 200,
       statusText: "OK",
       config: {} as never,
@@ -59,35 +76,73 @@ describe("ExportDialog (UC23)", () => {
       <ExportDialog
         open={true}
         onOpenChange={onOpenChange}
-        dashboardId="00000000-0000-0000-0000-000000000501"
-      />
+        dashboardId="ed7a2861-5e27-48bd-85f5-1ed52608f015"
+      />,
     );
 
-    fireEvent.click(screen.getByText("CSV"));
     fireEvent.click(screen.getByRole("button", { name: "Xuất" }));
 
     await waitFor(() => {
       expect(exportService.download).toHaveBeenCalledWith(
         expect.objectContaining({
-          dashboardId: "00000000-0000-0000-0000-000000000501",
-          format: "CSV",
+          dashboardId: "ed7a2861-5e27-48bd-85f5-1ed52608f015",
+          format: "PDF",
           scope: "view",
-        })
+          orientation: "Ngang",
+          pageSize: "A4",
+        }),
       );
+      expect(createObjectUrlSpy).toHaveBeenCalledWith(mockBlob);
+      expect(revokeObjectUrlSpy).toHaveBeenCalledWith("blob:mock-pdf-url");
       expect(screen.getByText("Tệp đã sẵn sàng")).toBeInTheDocument();
       expect(screen.getByText("Tải xuống")).toBeInTheDocument();
     });
+
+    // Switching format resets ready state so user can immediately export another format
+    fireEvent.click(screen.getByText("CSV"));
+    expect(screen.getByRole("button", { name: "Xuất" })).toBeInTheDocument();
   });
 
-  it("displays error message when export fails", async () => {
-    vi.mocked(exportService.download).mockRejectedValue(new Error("Dữ liệu xuất vượt giới hạn 500.000 dòng"));
+  it("extracts Vietnamese error message from Blob error responses", async () => {
+    const errorBlob = new Blob(
+      [
+        JSON.stringify({
+          code: "ERR-PRJ-03",
+          message: "Bạn không có quyền thực hiện thao tác này.",
+        }),
+      ],
+      { type: "application/json" },
+    );
+    vi.mocked(exportService.download).mockRejectedValue({
+      response: { status: 403, data: errorBlob },
+    });
 
     render(
       <ExportDialog
         open={true}
         onOpenChange={onOpenChange}
         dashboardId="00000000-0000-0000-0000-000000000501"
-      />
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Xuất" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Bạn không có quyền thực hiện thao tác này.")).toBeInTheDocument();
+    });
+  });
+
+  it("displays error message when export fails with Error", async () => {
+    vi.mocked(exportService.download).mockRejectedValue(
+      new Error("Dữ liệu xuất vượt giới hạn 500.000 dòng"),
+    );
+
+    render(
+      <ExportDialog
+        open={true}
+        onOpenChange={onOpenChange}
+        dashboardId="00000000-0000-0000-0000-000000000501"
+      />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Xuất" }));
