@@ -2,6 +2,7 @@ package vn.edu.davs.backend.service.impl;
 
 import vn.edu.davs.backend.dao.IUserCreationDao;
 import vn.edu.davs.backend.dao.IUserManagementDao;
+import vn.edu.davs.backend.dto.ActivationLinkResponse;
 import vn.edu.davs.backend.dto.AuditEvent;
 import vn.edu.davs.backend.dto.PageResponse;
 import vn.edu.davs.backend.dto.UserManagementDto;
@@ -22,16 +23,16 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.davs.backend.service.UserManagementService;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.NotificationService;
 
-@RequiredArgsConstructor
 @Service
 public class UserManagementServiceImpl implements UserManagementService {
 
@@ -50,6 +51,33 @@ public class UserManagementServiceImpl implements UserManagementService {
     private final NotificationService notificationService;
 
     private final AuditService auditService;
+
+    private final String baseUrl;
+
+
+    public UserManagementServiceImpl(
+            IUserManagementDao repository,
+            IUserCreationDao creationRepository,
+            NotificationService notificationService,
+            AuditService auditService
+    ) {
+        this(repository, creationRepository, notificationService, auditService, "http://localhost:3000");
+    }
+
+    @Autowired
+    public UserManagementServiceImpl(
+            IUserManagementDao repository,
+            IUserCreationDao creationRepository,
+            NotificationService notificationService,
+            AuditService auditService,
+            @Value("${davs.base-url:http://localhost:3000}") String baseUrl
+    ) {
+        this.repository = repository;
+        this.creationRepository = creationRepository;
+        this.notificationService = notificationService;
+        this.auditService = auditService;
+        this.baseUrl = baseUrl;
+    }
 
 
     @Transactional(readOnly = true)
@@ -88,7 +116,7 @@ public class UserManagementServiceImpl implements UserManagementService {
                 && "ACTIVE".equalsIgnoreCase(target.status())
                 && newRole != SiteRole.SITE_ADMIN
                 && repository.countActiveSiteAdmins() <= 1) {
-            throw new DavsException(ErrorCode.ERR_PRJ_03);
+            throw new DavsException(ErrorCode.ERR_USR_LAST_ADMIN);
         }
 
         // [3b] BUS-USR-04: Cannot downgrade Creator/Admin to Explorer/Viewer if user owns active content
@@ -143,7 +171,7 @@ public class UserManagementServiceImpl implements UserManagementService {
         if (target.siteRole() == SiteRole.SITE_ADMIN
                 && "ACTIVE".equalsIgnoreCase(target.status())
                 && repository.countActiveSiteAdmins() <= 1) {
-            throw new DavsException(ErrorCode.ERR_PRJ_03);
+            throw new DavsException(ErrorCode.ERR_USR_LAST_ADMIN);
         }
 
         repository.updateUserStatus(userId, "DISABLED");
@@ -192,6 +220,7 @@ public class UserManagementServiceImpl implements UserManagementService {
         String rawInviteToken = generateOpaqueToken();
         Instant expiresAt = Instant.now().plus(INVITATION_TTL_DAYS, ChronoUnit.DAYS);
         creationRepository.insertInvitation(userId, sha256Hex(rawInviteToken), expiresAt, actor.getId());
+        String activationLink = buildActivationLink(rawInviteToken);
 
         String nextStatus = target.status();
         try {
@@ -202,6 +231,7 @@ public class UserManagementServiceImpl implements UserManagementService {
                             "email", target.email(),
                             "role", target.siteRole().name(),
                             "inviteToken", rawInviteToken,
+                            "inviteUrl", activationLink,
                             "expiresDays", INVITATION_TTL_DAYS
                     )
             );
@@ -226,6 +256,38 @@ public class UserManagementServiceImpl implements UserManagementService {
         return updated;
     }
 
+    @Transactional
+    @Override
+    public ActivationLinkResponse generateActivationLink(UUID userId, DavsUser actor) {
+        UserManagementDto target = getUser(userId);
+        if ("DISABLED".equalsIgnoreCase(target.status()) || "LOCKED".equalsIgnoreCase(target.status())) {
+            throw new DavsException(ErrorCode.ERR_AUTH_04);
+        }
+        String rawInviteToken = generateOpaqueToken();
+        Instant expiresAt = Instant.now().plus(INVITATION_TTL_DAYS, ChronoUnit.DAYS);
+        creationRepository.insertInvitation(userId, sha256Hex(rawInviteToken), expiresAt, actor.getId());
+        String activationLink = buildActivationLink(rawInviteToken);
+
+        auditService.log(AuditEvent.of("USER_ACTIVATION_LINK_GENERATED", actor.getId(), actor.getEmail(),
+                        "USER", userId.toString())
+                .withStates(null, Map.of("status", target.status(), "expiresAt", expiresAt.toString())));
+
+        return new ActivationLinkResponse(
+                target.id(),
+                target.email(),
+                target.status(),
+                activationLink,
+                expiresAt
+        );
+    }
+
+    private String buildActivationLink(String rawInviteToken) {
+        String normalizedBase = (baseUrl == null || baseUrl.isBlank())
+                ? "http://localhost:3000"
+                : baseUrl.trim().replaceAll("/+$", "");
+        return normalizedBase + "/activate?token=" + rawInviteToken;
+    }
+
 
     @Transactional
     @Override
@@ -236,7 +298,7 @@ public class UserManagementServiceImpl implements UserManagementService {
         if (target.siteRole() == SiteRole.SITE_ADMIN
                 && "ACTIVE".equalsIgnoreCase(target.status())
                 && repository.countActiveSiteAdmins() <= 1) {
-            throw new DavsException(ErrorCode.ERR_PRJ_03);
+            throw new DavsException(ErrorCode.ERR_USR_LAST_ADMIN);
         }
 
         int ownedCount = repository.countOwnedResources(userId);

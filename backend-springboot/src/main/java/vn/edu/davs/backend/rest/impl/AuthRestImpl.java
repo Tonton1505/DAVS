@@ -1,6 +1,7 @@
 package vn.edu.davs.backend.rest.impl;
 
 import vn.edu.davs.backend.dto.AcceptTermsRequest;
+import vn.edu.davs.backend.dto.ActivateInviteRequest;
 import vn.edu.davs.backend.dto.AuthTokenResponse;
 import vn.edu.davs.backend.dto.AuthUserDto;
 import vn.edu.davs.backend.dto.LoginRequest;
@@ -173,6 +174,11 @@ public class AuthRestImpl implements AuthRest {
         authService.logout(rawRefreshToken, principal);
         clearRefreshCookie(httpResponse, httpRequest.isSecure());
         return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<AuthUserDto> activateInvite(@Valid @RequestBody ActivateInviteRequest request) {
+        return ResponseEntity.ok(authService.activateInvite(request));
     }
 
     @Override

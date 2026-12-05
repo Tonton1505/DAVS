@@ -73,7 +73,7 @@ class ErrorHandlingTests {
 
     @Test
     void T004_all46AppendixAErrorCodesArePresentAndMatchMessagesProperties() throws Exception {
-        assertThat(ErrorCode.values()).hasSize(46);
+        assertThat(ErrorCode.values()).hasSize(47);
 
         Properties props = new Properties();
         try (InputStream is = getClass().getClassLoader().getResourceAsStream("messages_vi.properties")) {
