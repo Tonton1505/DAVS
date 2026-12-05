@@ -28,10 +28,6 @@ export default function LocaleSyncProvider() {
 
     run(root);
 
-    if (locale === "vi") {
-      return;
-    }
-
     const observer = new MutationObserver((mutations) => {
       if (applying) return;
       for (const m of mutations) {

@@ -510,6 +510,64 @@ export function translateTextToEn(raw: string): string {
   return raw;
 }
 
+const EXACT_EN_TO_VI: Record<string, string> = (() => {
+  const rev: Record<string, string> = {};
+  for (const [vi, en] of Object.entries(EXACT_VI_TO_EN)) {
+    if (!(en in rev)) {
+      rev[en] = vi;
+    }
+  }
+  return rev;
+})();
+
+const PATTERN_EN_TO_VI: Array<[RegExp, string]> = [
+  [/^Welcome,\s*(.+)$/, "Xin chào, $1"],
+  [/^Welcome$/, "Xin chào"],
+  [/^Home › (.+)$/, "Trang chủ › $1"],
+  [/^Projects › (.+)$/, "Dự án › $1"],
+  [/^Design · (.+)$/, "Thiết kế · $1"],
+  [/^Web Edit Analysis \(SCR-20\) · (.+)$/, "Phân tích Web Edit (SCR-20) · $1"],
+  [/^Interactive Actions \((\d+)\)$/, "Hành động tương tác ($1)"],
+  [/^Actions \((\d+)\)$/, "Hành động ($1)"],
+  [/^Actions list \((\d+\/\d+)\)$/, "Danh sách hành động ($1)"],
+  [/^(\d+) items$/, "$1 mục con"],
+  [/^(\d+) objects$/, "$1 đối tượng"],
+  [/^(\d+) members$/, "$1 thành viên"],
+  [/^Showing (\d+)[–-](\d+) of (\d+)$/, "Hiển thị $1–$2 trên $3"],
+  [/^Selected (\d+)$/, "Đã chọn $1"],
+  [/^Author:\s*(.+)$/, "Tác giả: $1"],
+  [/^Top (\d+) Products$/, "Top $1 sản phẩm"],
+  [/^Total: (\d+)M \((\d+) records\) · Click a bar to filter$/, "Tổng: $1 triệu ($2 bản ghi) · Nhấp vào cột để lọc"],
+  [/^12-column grid · (\d+) objects · (.+) mode$/, "Lưới 12 cột · $1 đối tượng · Chế độ $2"],
+  [/^(\d+)\/12 cols$/, "$1/12 cột"],
+  [/^Filtering:\s*(.+?)\s*\(Clear\)$/, "Đang lọc: $1 (Xóa lọc)"],
+  [/^Copy of (.+)$/, "Bản sao của $1"],
+  [/^(.+) \(Copy\)$/, "$1 (Bản sao)"],
+  [/^Version v(\d+)$/, "Phiên bản v$1"],
+  [/^(\d+) rows · (\d+) columns$/, "$1 dòng · $2 cột"],
+  [/^(.+?) · (\d+) rows · (\d+) columns$/, "$1 · $2 dòng · $3 cột"],
+  [/^(.+?) · Document-specific data$/, "$1 · Dữ liệu riêng của tài liệu"],
+  [/^Region Filter$/, "Bộ lọc Vùng"],
+];
+
+export function translateTextToVi(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+
+  const exact = EXACT_EN_TO_VI[trimmed];
+  if (exact) {
+    return raw.replace(trimmed, exact);
+  }
+
+  for (const [regex, replacement] of PATTERN_EN_TO_VI) {
+    if (regex.test(trimmed)) {
+      return raw.replace(trimmed, trimmed.replace(regex, replacement));
+    }
+  }
+
+  return raw;
+}
+
 const originalTextNodes = new WeakMap<Text, string>();
 const originalAttrs = new WeakMap<Element, Record<string, string>>();
 const TRANSLATABLE_ATTRS = ["placeholder", "title", "aria-label"] as const;
@@ -528,23 +586,31 @@ function shouldSkipElement(el: Element | null): boolean {
 function applyToTextNode(node: Text, locale: Locale) {
   if (shouldSkipElement(node.parentElement)) return;
 
+  const current = node.nodeValue ?? "";
+  if (!current.trim()) return;
+
   if (locale === "vi") {
     const orig = originalTextNodes.get(node);
-    if (orig !== undefined && node.nodeValue !== orig) {
-      node.nodeValue = orig;
+    if (orig !== undefined) {
+      // Only restore if the DOM node still holds the English translation we wrote
+      if (current === translateTextToEn(orig) && current !== orig) {
+        node.nodeValue = orig;
+      }
+      originalTextNodes.delete(node);
+      return;
+    }
+    const toVi = translateTextToVi(current);
+    if (toVi !== current) {
+      node.nodeValue = toVi;
     }
     return;
   }
 
-  const current = node.nodeValue ?? "";
-  if (!current.trim()) return;
-
-  if (!originalTextNodes.has(node)) {
-    originalTextNodes.set(node, current);
-  }
-  const source = originalTextNodes.get(node) ?? current;
-  const translated = translateTextToEn(source);
+  const translated = translateTextToEn(current);
   if (translated !== current) {
+    if (!originalTextNodes.has(node)) {
+      originalTextNodes.set(node, current);
+    }
     node.nodeValue = translated;
   }
 }
@@ -554,10 +620,21 @@ function applyToElementAttrs(el: Element, locale: Locale) {
 
   if (locale === "vi") {
     const saved = originalAttrs.get(el);
-    if (!saved) return;
-    for (const [attr, origVal] of Object.entries(saved)) {
-      if (el.getAttribute(attr) !== origVal) {
-        el.setAttribute(attr, origVal);
+    if (saved) {
+      for (const [attr, origVal] of Object.entries(saved)) {
+        const currVal = el.getAttribute(attr);
+        if (currVal === translateTextToEn(origVal) && currVal !== origVal) {
+          el.setAttribute(attr, origVal);
+        }
+      }
+      originalAttrs.delete(el);
+    }
+    for (const attr of TRANSLATABLE_ATTRS) {
+      const val = el.getAttribute(attr);
+      if (!val || !val.trim()) continue;
+      const toVi = translateTextToVi(val);
+      if (toVi !== val) {
+        el.setAttribute(attr, toVi);
       }
     }
     return;
@@ -566,16 +643,16 @@ function applyToElementAttrs(el: Element, locale: Locale) {
   for (const attr of TRANSLATABLE_ATTRS) {
     const val = el.getAttribute(attr);
     if (!val || !val.trim()) continue;
-    let saved = originalAttrs.get(el);
-    if (!saved) {
-      saved = {};
-      originalAttrs.set(el, saved);
-    }
-    if (!(attr in saved)) {
-      saved[attr] = val;
-    }
-    const translated = translateTextToEn(saved[attr]);
+    const translated = translateTextToEn(val);
     if (translated !== val) {
+      let saved = originalAttrs.get(el);
+      if (!saved) {
+        saved = {};
+        originalAttrs.set(el, saved);
+      }
+      if (!(attr in saved)) {
+        saved[attr] = val;
+      }
       el.setAttribute(attr, translated);
     }
   }
