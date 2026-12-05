@@ -90,4 +90,44 @@ describe("SheetBuilderPage (UC15)", () => {
       expect(vizService.saveSheet).toHaveBeenCalled();
     });
   });
+
+  it("renders PIE, AREA, and TABLE charts from Show Me and updates data when dropping Dimension/Measure", () => {
+    render(
+      <MemoryRouter>
+        <SheetBuilderPage />
+      </MemoryRouter>,
+    );
+
+    // Switch through Show Me: Cột -> Đường -> Tròn -> Vùng -> Bảng
+    fireEvent.click(screen.getByText("Tròn"));
+    expect(screen.getByTestId("chart-container-PIE")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Biểu đồ tròn hiển thị tối đa 6 phần/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Vùng" }));
+    expect(screen.getByTestId("chart-container-AREA")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Bảng" }));
+    expect(screen.getByTestId("chart-container-TABLE")).toBeInTheDocument();
+
+    // Drop Dimension "Vùng" onto Cột and Measure "Lợi nhuận" onto Hàng
+    const colShelf = screen.getAllByText("Cột")[0].closest("div")!;
+    fireEvent.drop(colShelf, {
+      dataTransfer: {
+        getData: () => JSON.stringify({ name: "Vùng", kind: "dimension" }),
+      },
+    });
+    const rowShelf = screen.getByText("Hàng").closest("div")!;
+    fireEvent.drop(rowShelf, {
+      dataTransfer: {
+        getData: () => JSON.stringify({ name: "Lợi nhuận", kind: "measure" }),
+      },
+    });
+
+    // Table and header must dynamically reflect Vùng & Lợi nhuận
+    expect(screen.getByText("Miền Bắc")).toBeInTheDocument();
+    expect(screen.getByText("Miền Nam")).toBeInTheDocument();
+    expect(screen.getByText("Miền Trung")).toBeInTheDocument();
+  });
 });

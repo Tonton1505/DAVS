@@ -5,6 +5,7 @@ type State = Snap & {
   past: Snap[];
   future: Snap[];
   drop: (s: "columns" | "rows", f: Field) => void;
+  remove: (s: "columns" | "rows", index: number) => void;
   undo: () => void;
   redo: () => void;
   reset: () => void;
@@ -20,6 +21,14 @@ export const useBuilderStore = create<State>((set, get) => ({
   drop: (s, f) => {
     const x = get();
     set({ past: [...x.past, { columns: x.columns, rows: x.rows }], future: [], [s]: [...x[s], f] });
+  },
+  remove: (s, index) => {
+    const x = get();
+    set({
+      past: [...x.past, { columns: x.columns, rows: x.rows }],
+      future: [],
+      [s]: x[s].filter((_, i) => i !== index),
+    });
   },
   undo: () => {
     const x = get(),

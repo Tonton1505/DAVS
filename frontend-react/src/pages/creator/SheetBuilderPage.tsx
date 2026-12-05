@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   Calculator,
-  ChevronDown,
   Info,
   LayoutDashboard,
   LineChart,
@@ -14,15 +13,21 @@ import {
   Sliders,
   Table as TableIcon,
   Undo2,
+  X,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
   Cell,
+  Legend,
   Line,
   LineChart as RechartsLineChart,
+  Pie,
+  PieChart as RechartsPieChart,
   ResponsiveContainer,
   Scatter,
   ScatterChart as RechartsScatterChart,
@@ -56,14 +61,78 @@ const initialFields: Field[] = [
   })),
 ];
 
+const CHART_PALETTE = [
+  "#C62828",
+  "#1D4ED8",
+  "#0F766E",
+  "#D97706",
+  "#7C3AED",
+  "#374151",
+];
+
+const SAMPLE_PRODUCTS = [
+  "Laptop Pro",
+  "Điện thoại X",
+  "Màn hình 4K",
+  "Tai nghe Air",
+  "Máy tính bảng",
+  "Đồng hồ S",
+];
+
+const SAMPLE_CHANNELS = ["Trực tuyến", "Đại lý", "Cửa hàng", "Doanh nghiệp"];
+
+interface ChartPoint {
+  label: string;
+  metric: number;
+  secondaryMetric: number;
+  [key: string]: string | number;
+}
+
+function normalizeFieldName(raw: string): string {
+  const match = raw.match(/\(([^)]+)\)/);
+  return (match ? match[1] : raw).trim();
+}
+
+function readDimensionValue(row: Sales2026Row, dimName: string, idx: number): string {
+  const clean = normalizeFieldName(dimName).toLowerCase();
+  if (clean.includes("vùng") || clean === "vung" || clean === "region") {
+    return String(row.Vung ?? row.region ?? ["Miền Bắc", "Miền Nam", "Miền Trung"][idx % 3]);
+  }
+  if (clean.includes("sản phẩm") || clean.includes("san_pham") || clean === "product") {
+    return String(row.product ?? row.San_pham ?? SAMPLE_PRODUCTS[idx % SAMPLE_PRODUCTS.length]);
+  }
+  if (clean.includes("khách hàng") || clean.includes("ma_kh") || clean === "customer") {
+    return String(row.Ma_KH ?? row.customer ?? `KH${String(idx + 1).padStart(2, "0")}`);
+  }
+  if (clean.includes("kênh") || clean.includes("kenh") || clean === "channel") {
+    return String(row.channel ?? row.Kenh ?? SAMPLE_CHANNELS[idx % SAMPLE_CHANNELS.length]);
+  }
+  return String(row.month ?? row.Ngay_DH ?? `T${idx + 1}`);
+}
+
+function readMeasureValue(row: Sales2026Row, measureName: string): number {
+  const clean = normalizeFieldName(measureName).toLowerCase();
+  if (clean.includes("lợi nhuận") || clean.includes("loi_nhuan") || clean === "profit") {
+    return Number(row.profit ?? row.Loi_nhuan ?? 0);
+  }
+  if (clean.includes("số lượng") || clean.includes("so_luong") || clean === "quantity") {
+    return Number(row.quantity ?? row.So_luong ?? 0);
+  }
+  if (clean.includes("giảm giá") || clean.includes("giam_gia") || clean === "discount") {
+    return Number(((Number(row.discount ?? row.Giam_gia ?? 0)) * 100).toFixed(1));
+  }
+  return Number(row.value ?? row.Doanh_so ?? 0);
+}
+
 export default function SheetBuilderPage() {
   const nav = useNavigate();
-  const { columns, rows, past, future, drop, undo, redo } = useBuilderStore();
+  const { columns, rows, past, future, drop, remove, undo, redo } = useBuilderStore();
   const [calc, setCalc] = useState(false);
   const [over, setOver] = useState<"columns" | "rows" | null>(null);
   const [search, setSearch] = useState("");
   const [sheetName, setSheetName] = useState("Doanh số theo tháng");
   const [userSelectedChartType, setUserSelectedChartType] = useState<string | null>(null);
+  const [sortOrder, setSortOrder] = useState<"default" | "asc" | "desc">("default");
   const [useCanvasRenderer, setUseCanvasRenderer] = useState(false);
   const [saving, setSaving] = useState(false);
   const [queryRows, setQueryRows] = useState<Sales2026Row[]>(DEFAULT_SALES_2026_ROWS);
@@ -105,19 +174,109 @@ export default function SheetBuilderPage() {
     return initialFields.filter((f) => f.name.toLowerCase().includes(search.toLowerCase()));
   }, [search]);
 
+  // Active Dimension & Measure resolved from the latest dropped pills on Columns / Rows shelves
+  const activeDimension = useMemo(() => {
+    const colDims = columns.filter((f) => f.kind === "dimension");
+    if (colDims.length > 0) return colDims[colDims.length - 1].name;
+    const rowDims = rows.filter((f) => f.kind === "dimension");
+    if (rowDims.length > 0) return rowDims[rowDims.length - 1].name;
+    return "Ngày đặt hàng";
+  }, [columns, rows]);
+
+  const activeMeasures = useMemo(() => {
+    const rowMeas = rows.filter((f) => f.kind === "measure").map((f) => f.name);
+    const colMeas = columns.filter((f) => f.kind === "measure").map((f) => f.name);
+    const merged = [...rowMeas, ...colMeas];
+    return merged.length > 0 ? merged : ["Doanh số"];
+  }, [columns, rows]);
+
+  const primaryMeasure = activeMeasures[activeMeasures.length - 1];
+  const secondaryMeasure =
+    activeMeasures.length > 1
+      ? activeMeasures[activeMeasures.length - 2]
+      : normalizeFieldName(primaryMeasure).toLowerCase().includes("lợi nhuận")
+        ? "Doanh số"
+        : "Số lượng";
+
+  const activeDimLabel = normalizeFieldName(activeDimension);
+  const primaryMeasureLabel = normalizeFieldName(primaryMeasure);
+  const secondaryMeasureLabel = normalizeFieldName(secondaryMeasure);
+
+  // Aggregate dataset dynamically according to the active Dimension & Measure shelves
+  const chartData = useMemo<ChartPoint[]>(() => {
+    const grouped = new Map<string, { metric: number; secondaryMetric: number; count: number }>();
+    const isAverage = normalizeFieldName(primaryMeasure).toLowerCase().includes("giảm giá");
+
+    queryRows.forEach((row, idx) => {
+      const label = readDimensionValue(row, activeDimension, idx);
+      const val = readMeasureValue(row, primaryMeasure);
+      const secVal = readMeasureValue(row, secondaryMeasure);
+      const existing = grouped.get(label);
+      if (existing) {
+        existing.metric += val;
+        existing.secondaryMetric += secVal;
+        existing.count += 1;
+      } else {
+        grouped.set(label, { metric: val, secondaryMetric: secVal, count: 1 });
+      }
+    });
+
+    const points: ChartPoint[] = Array.from(grouped.entries()).map(([label, agg]) => ({
+      label,
+      metric: isAverage ? Number((agg.metric / agg.count).toFixed(2)) : Number(agg.metric.toFixed(2)),
+      secondaryMetric: Number(agg.secondaryMetric.toFixed(2)),
+    }));
+
+    if (sortOrder === "asc") {
+      points.sort((a, b) => a.metric - b.metric);
+    } else if (sortOrder === "desc") {
+      points.sort((a, b) => b.metric - a.metric);
+    }
+
+    return points;
+  }, [queryRows, activeDimension, primaryMeasure, secondaryMeasure, sortOrder]);
+
+  // BUS-VIZ-01: Pie chart supports at most 6 slices (top 5 + "Khác" if > 6)
+  const pieData = useMemo<ChartPoint[]>(() => {
+    if (chartData.length <= 6) return chartData;
+    const sorted = [...chartData].sort((a, b) => b.metric - a.metric);
+    const topFive = sorted.slice(0, 5);
+    const othersSum = sorted.slice(5).reduce((sum, item) => sum + item.metric, 0);
+    const othersSec = sorted.slice(5).reduce((sum, item) => sum + item.secondaryMetric, 0);
+    return [
+      ...topFive,
+      {
+        label: "Khác",
+        metric: Number(othersSum.toFixed(2)),
+        secondaryMetric: Number(othersSec.toFixed(2)),
+      },
+    ];
+  }, [chartData]);
+
   // BUS-VIZ-01: Auto suggestion for chart types based on shelves
   const suggestedChartType = useMemo(() => {
-    const hasDate = columns.some((f) => f.name.includes("Ngày") || f.name.includes("Tháng"));
-    const measureCount = rows.filter((f) => f.kind === "measure").length + columns.filter((f) => f.kind === "measure").length;
-    const dimensionCount = rows.filter((f) => f.kind === "dimension").length + columns.filter((f) => f.kind === "dimension").length;
+    const hasDate =
+      activeDimLabel.toLowerCase().includes("ngày") ||
+      activeDimLabel.toLowerCase().includes("tháng");
+    const measureCount =
+      rows.filter((f) => f.kind === "measure").length +
+      columns.filter((f) => f.kind === "measure").length;
+    const dimensionCount =
+      rows.filter((f) => f.kind === "dimension").length +
+      columns.filter((f) => f.kind === "dimension").length;
 
     if (hasDate && measureCount >= 1) return "LINE";
     if (measureCount >= 2 && dimensionCount === 0) return "SCATTER";
-    if (dimensionCount === 1 && measureCount === 1 && columns.some((f) => f.name.includes("Kênh") || f.name.includes("Vùng"))) {
+    if (
+      dimensionCount >= 1 &&
+      measureCount >= 1 &&
+      (activeDimLabel.toLowerCase().includes("kênh") ||
+        activeDimLabel.toLowerCase().includes("vùng"))
+    ) {
       return "PIE";
     }
     return "BAR";
-  }, [columns, rows]);
+  }, [columns, rows, activeDimLabel]);
 
   const selectedChartType = userSelectedChartType ?? suggestedChartType;
 
@@ -130,8 +289,8 @@ export default function SheetBuilderPage() {
     if (isCustomerPresent && isProductPresent) {
       return 150_000;
     }
-    return queryRows.length;
-  }, [columns, rows, queryRows.length]);
+    return selectedChartType === "PIE" ? pieData.length : chartData.length;
+  }, [columns, rows, selectedChartType, pieData.length, chartData.length]);
 
   const markWarning = simulatedMarkCount > 100_000;
 
@@ -167,7 +326,6 @@ export default function SheetBuilderPage() {
       });
       toast(`Đã lưu sheet "${sheetName}" thành công!`);
     } catch {
-      // Fallback notification
       toast(`Đã lưu sheet "${sheetName}"`);
     } finally {
       setSaving(false);
@@ -175,12 +333,17 @@ export default function SheetBuilderPage() {
   };
 
   const canvasDatum = useMemo(() => {
-    return queryRows.map((d) => ({
-      month: d.month,
-      value: d.value,
-      profit: d.profit,
+    return chartData.map((d) => ({
+      label: d.label,
+      metric: d.metric,
+      secondaryMetric: d.secondaryMetric,
     }));
-  }, [queryRows]);
+  }, [chartData]);
+
+  const tableTotalMetric = useMemo(
+    () => chartData.reduce((sum, item) => sum + item.metric, 0),
+    [chartData],
+  );
 
   return (
     <div className="-m-6">
@@ -293,6 +456,7 @@ export default function SheetBuilderPage() {
               setOver("columns");
             }}
             onDrop={(e) => receive(e, "columns")}
+            onRemove={(idx) => remove("columns", idx)}
           />
 
           {/* Rows Shelf */}
@@ -305,6 +469,7 @@ export default function SheetBuilderPage() {
               setOver("rows");
             }}
             onDrop={(e) => receive(e, "rows")}
+            onRemove={(idx) => remove("rows", idx)}
           />
 
           {/* Performance Warning ERR-VIZ-04 / BUS-VIZ-02 */}
@@ -319,9 +484,9 @@ export default function SheetBuilderPage() {
 
           {/* Chart Display Container */}
           <div className="mt-3 rounded-xl border bg-white p-5 shadow-sm">
-            <div className="mb-3 flex items-center justify-between border-b pb-2">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2">
               <div className="text-xs font-semibold text-muted-foreground">
-                Hiển thị: {selectedChartType} ({simulatedMarkCount.toLocaleString()} marks)
+                Hiển thị: {selectedChartType} · Trục X: <span className="text-ink">{activeDimLabel}</span> · Giá trị: <span className="text-ink">{primaryMeasureLabel}</span> ({simulatedMarkCount.toLocaleString()} marks)
               </div>
               <div className="flex items-center gap-2 text-xs">
                 <span>Renderer:</span>
@@ -342,18 +507,18 @@ export default function SheetBuilderPage() {
               </div>
             </div>
 
-            <div className="h-[480px] w-full">
+            <div className="h-[480px] w-full" data-testid={`chart-container-${selectedChartType}`}>
               {useCanvasRenderer ? (
                 <ChartCanvas
                   data={canvasDatum}
-                  encoding={{ x: "month", y: "value", tooltip: ["value", "profit"] }}
+                  encoding={{ x: "label", y: "metric", tooltip: ["label", "metric"] }}
                   height={460}
                 />
               ) : selectedChartType === "LINE" ? (
                 <ResponsiveContainer width="100%" height="95%">
-                  <RechartsLineChart data={queryRows}>
+                  <RechartsLineChart data={chartData}>
                     <CartesianGrid stroke="#E5E7EB" vertical={false} />
-                    <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#6B7280" }} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6B7280" }} />
                     <YAxis tick={{ fontSize: 11, fill: "#6B7280" }} />
                     <Tooltip
                       contentStyle={{
@@ -364,37 +529,165 @@ export default function SheetBuilderPage() {
                         fontSize: "12px",
                       }}
                     />
+                    <Legend />
                     <Line
                       type="monotone"
-                      dataKey="value"
+                      dataKey="metric"
+                      name={primaryMeasureLabel}
                       stroke="#C62828"
                       strokeWidth={2}
                       dot={{ r: 4 }}
                     />
-                    <Line
-                      type="monotone"
-                      dataKey="profit"
-                      stroke="#111827"
-                      strokeWidth={2}
-                      dot={{ r: 3 }}
-                    />
+                    {activeMeasures.length > 1 && (
+                      <Line
+                        type="monotone"
+                        dataKey="secondaryMetric"
+                        name={secondaryMeasureLabel}
+                        stroke="#1D4ED8"
+                        strokeWidth={2}
+                        dot={{ r: 3 }}
+                      />
+                    )}
                   </RechartsLineChart>
+                </ResponsiveContainer>
+              ) : selectedChartType === "PIE" ? (
+                <div className="flex h-full flex-col">
+                  <div className="flex-1 min-h-0">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <RechartsPieChart>
+                        <Pie
+                          data={pieData}
+                          dataKey="metric"
+                          nameKey="label"
+                          cx="50%"
+                          cy="50%"
+                          outerRadius={155}
+                          label={({ name, percent }) =>
+                            `${name}: ${((percent ?? 0) * 100).toFixed(1)}%`
+                          }
+                        >
+                          {pieData.map((entry, idx) => (
+                            <Cell
+                              key={`slice-${entry.label}-${idx}`}
+                              fill={CHART_PALETTE[idx % CHART_PALETTE.length]}
+                            />
+                          ))}
+                        </Pie>
+                        <Tooltip
+                          formatter={(val) => [
+                            Number(val).toLocaleString("vi-VN"),
+                            primaryMeasureLabel,
+                          ]}
+                        />
+                        <Legend />
+                      </RechartsPieChart>
+                    </ResponsiveContainer>
+                  </div>
+                  {chartData.length > 6 && (
+                    <div className="text-center text-[11px] text-muted-foreground">
+                      Biểu đồ tròn hiển thị tối đa 6 phần (Top 5 + Khác) theo quy tắc BUS-VIZ-01.
+                    </div>
+                  )}
+                </div>
+              ) : selectedChartType === "AREA" ? (
+                <ResponsiveContainer width="100%" height="95%">
+                  <AreaChart data={chartData}>
+                    <CartesianGrid stroke="#E5E7EB" vertical={false} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6B7280" }} />
+                    <YAxis tick={{ fontSize: 11, fill: "#6B7280" }} />
+                    <Tooltip
+                      contentStyle={{
+                        background: "#111827",
+                        border: 0,
+                        borderRadius: 8,
+                        color: "white",
+                        fontSize: "12px",
+                      }}
+                    />
+                    <Legend />
+                    <Area
+                      type="monotone"
+                      dataKey="metric"
+                      name={primaryMeasureLabel}
+                      stroke="#C62828"
+                      fill="#C62828"
+                      fillOpacity={0.2}
+                      strokeWidth={2}
+                    />
+                  </AreaChart>
                 </ResponsiveContainer>
               ) : selectedChartType === "SCATTER" ? (
                 <ResponsiveContainer width="100%" height="95%">
                   <RechartsScatterChart>
                     <CartesianGrid stroke="#E5E7EB" />
-                    <XAxis dataKey="quantity" name="Số lượng" tick={{ fontSize: 11 }} />
-                    <YAxis dataKey="value" name="Doanh số" tick={{ fontSize: 11 }} />
+                    <XAxis
+                      type="number"
+                      dataKey="secondaryMetric"
+                      name={secondaryMeasureLabel}
+                      tick={{ fontSize: 11 }}
+                    />
+                    <YAxis
+                      type="number"
+                      dataKey="metric"
+                      name={primaryMeasureLabel}
+                      tick={{ fontSize: 11 }}
+                    />
                     <Tooltip cursor={{ strokeDasharray: "3 3" }} />
-                    <Scatter name="Doanh thu" data={queryRows} fill="#C62828" />
+                    <Legend />
+                    <Scatter
+                      name={`${activeDimLabel} (${primaryMeasureLabel} vs ${secondaryMeasureLabel})`}
+                      data={chartData}
+                      fill="#C62828"
+                    />
                   </RechartsScatterChart>
                 </ResponsiveContainer>
+              ) : selectedChartType === "TABLE" ? (
+                <div className="h-full overflow-auto rounded-lg border">
+                  <table className="w-full text-left text-xs">
+                    <thead className="sticky top-0 bg-muted text-ink">
+                      <tr>
+                        <th className="border-b px-4 py-2.5 font-semibold">{activeDimLabel}</th>
+                        <th className="border-b px-4 py-2.5 text-right font-semibold">
+                          {primaryMeasureLabel}
+                        </th>
+                        {activeMeasures.length > 1 && (
+                          <th className="border-b px-4 py-2.5 text-right font-semibold">
+                            {secondaryMeasureLabel}
+                          </th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {chartData.map((row) => (
+                        <tr key={row.label} className="border-b hover:bg-muted/40">
+                          <td className="px-4 py-2 font-medium text-ink">{row.label}</td>
+                          <td className="px-4 py-2 text-right tabular-nums">
+                            {row.metric.toLocaleString("vi-VN")}
+                          </td>
+                          {activeMeasures.length > 1 && (
+                            <td className="px-4 py-2 text-right tabular-nums">
+                              {row.secondaryMetric.toLocaleString("vi-VN")}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="bg-muted/60 font-semibold">
+                      <tr>
+                        <td className="px-4 py-2.5">Tổng cộng ({chartData.length} nhóm)</td>
+                        <td className="px-4 py-2.5 text-right tabular-nums">
+                          {tableTotalMetric.toLocaleString("vi-VN")}
+                        </td>
+                        {activeMeasures.length > 1 && <td className="px-4 py-2.5 text-right">—</td>}
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
               ) : (
                 <ResponsiveContainer width="100%" height="95%">
-                  <BarChart data={queryRows}>
+                  <BarChart data={chartData}>
                     <CartesianGrid stroke="#E5E7EB" vertical={false} />
-                    <XAxis dataKey="month" tick={{ fontSize: 11, fill: "#6B7280" }} />
+                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6B7280" }} />
                     <YAxis tick={{ fontSize: 11, fill: "#6B7280" }} />
                     <Tooltip
                       contentStyle={{
@@ -405,9 +698,13 @@ export default function SheetBuilderPage() {
                         fontSize: "12px",
                       }}
                     />
-                    <Bar dataKey="value">
-                      {queryRows.map((_, i) => (
-                        <Cell key={i} fill={i === queryRows.length - 1 ? "#C62828" : "#1F2937"} />
+                    <Legend />
+                    <Bar dataKey="metric" name={primaryMeasureLabel} radius={[4, 4, 0, 0]}>
+                      {chartData.map((entry, i) => (
+                        <Cell
+                          key={`bar-${entry.label}-${i}`}
+                          fill={CHART_PALETTE[i % CHART_PALETTE.length]}
+                        />
                       ))}
                     </Bar>
                   </BarChart>
@@ -493,10 +790,14 @@ export default function SheetBuilderPage() {
 
             <div>
               <Label>Sắp xếp</Label>
-              <Select className="w-full text-xs">
-                <option>Mặc định theo nguồn</option>
-                <option>Sắp xếp tăng dần theo giá trị</option>
-                <option>Sắp xếp giảm dần theo giá trị</option>
+              <Select
+                className="w-full text-xs"
+                value={sortOrder}
+                onChange={(e) => setSortOrder(e.target.value as "default" | "asc" | "desc")}
+              >
+                <option value="default">Mặc định theo nguồn</option>
+                <option value="asc">Sắp xếp tăng dần theo giá trị</option>
+                <option value="desc">Sắp xếp giảm dần theo giá trị</option>
               </Select>
             </div>
 
@@ -601,12 +902,14 @@ function Shelf({
   active,
   onOver,
   onDrop,
+  onRemove,
 }: {
   name: string;
   value: Field[];
   active: boolean;
   onOver: (e: React.DragEvent) => void;
   onDrop: (e: React.DragEvent) => void;
+  onRemove: (idx: number) => void;
 }) {
   return (
     <div
@@ -621,10 +924,21 @@ function Shelf({
         {value.map((f, i) => (
           <div
             key={`${f.name}-${i}`}
-            className="flex items-center gap-1.5 rounded-full border bg-muted px-2.5 py-1 text-xs font-medium"
+            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
+              f.kind === "dimension"
+                ? "border-blue-200 bg-blue-50 text-blue-800"
+                : "border-emerald-200 bg-emerald-50 text-emerald-800"
+            }`}
           >
             <span>{f.name}</span>
-            <ChevronDown className="size-3 text-muted-foreground" />
+            <button
+              type="button"
+              aria-label={`Xóa ${f.name}`}
+              onClick={() => onRemove(i)}
+              className="rounded-full p-0.5 hover:bg-black/10"
+            >
+              <X className="size-3" />
+            </button>
           </div>
         ))}
         {!value.length && (
