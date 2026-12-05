@@ -101,6 +101,9 @@ public interface UserCreationService {
     }
 
 
-    public record ProvisionResult(UUID userId, String status) {
+    public record ProvisionResult(UUID userId, String status, String activationLink) {
+        public ProvisionResult(UUID userId, String status) {
+            this(userId, status, null);
+        }
     }
 }

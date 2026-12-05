@@ -240,6 +240,39 @@ export interface TrustedDomainsResponse {
   domains: string[];
 }
 
+function fromBackendTile(t: DashboardTileDto): DashboardTileDto {
+  return {
+    ...t,
+    tileType: t.tileType || t.type || "SHEET",
+    type: t.type || t.tileType || "SHEET",
+    width: t.width ?? t.w ?? 6,
+    height: t.height ?? t.h ?? 4,
+    w: t.w ?? t.width ?? 6,
+    h: t.h ?? t.height ?? 4,
+  };
+}
+
+function fromBackendAction(a: DashboardActionDto): DashboardActionDto {
+  return {
+    ...a,
+    actionType: a.actionType || a.type || "FILTER",
+    type: a.type || a.actionType || "FILTER",
+    triggerEvent: a.triggerEvent || a.trigger || "SELECT",
+    trigger: a.trigger || a.triggerEvent || "SELECT",
+  };
+}
+
+function normalizeDashboard(d: DashboardDto, fallbackSizeMode = "FIXED"): DashboardDto {
+  return {
+    ...d,
+    sizeMode: d.sizeMode ?? d.sizeType ?? fallbackSizeMode,
+    customWidth: d.customWidth ?? d.width ?? 1366,
+    customHeight: d.customHeight ?? d.height ?? 768,
+    tiles: Array.isArray(d.tiles) ? d.tiles.map(fromBackendTile) : [],
+    actions: Array.isArray(d.actions) ? d.actions.map(fromBackendAction) : [],
+  };
+}
+
 function toBackendTile(t: DashboardTileDto) {
   return {
     id: t.id,
@@ -500,12 +533,7 @@ export const vizService = {
     const res = await client.get<DashboardDto[]>(
       `/v1/workbooks/${wbId}/dashboards`,
     );
-    return res.data.map((d) => ({
-      ...d,
-      sizeMode: d.sizeMode ?? d.sizeType ?? "FIXED",
-      customWidth: d.customWidth ?? d.width ?? 1366,
-      customHeight: d.customHeight ?? d.height ?? 768,
-    }));
+    return res.data.map((d) => normalizeDashboard(d));
   },
 
   getDashboard: async (
@@ -516,12 +544,7 @@ export const vizService = {
     const res = await client.get<DashboardDto>(
       `/v1/workbooks/${wbId}/dashboards/${dashboardId}`,
     );
-    return {
-      ...res.data,
-      sizeMode: res.data.sizeMode ?? res.data.sizeType ?? "FIXED",
-      customWidth: res.data.customWidth ?? res.data.width ?? 1366,
-      customHeight: res.data.customHeight ?? res.data.height ?? 768,
-    };
+    return normalizeDashboard(res.data);
   },
 
   saveDashboard: async (
@@ -541,12 +564,7 @@ export const vizService = {
         actions: (payload.actions ?? []).map(toBackendAction),
       },
     );
-    return {
-      ...res.data,
-      sizeMode: res.data.sizeType ?? payload.sizeMode ?? "FIXED",
-      customWidth: res.data.width ?? payload.customWidth ?? 1366,
-      customHeight: res.data.height ?? payload.customHeight ?? 768,
-    };
+    return normalizeDashboard(res.data, payload.sizeMode ?? "FIXED");
   },
 
   updateDashboard: async (
@@ -567,10 +585,7 @@ export const vizService = {
         actions: (payload.actions ?? []).map(toBackendAction),
       },
     );
-    return {
-      ...res.data,
-      sizeMode: res.data.sizeType ?? payload.sizeMode ?? "FIXED",
-    };
+    return normalizeDashboard(res.data, payload.sizeMode ?? "FIXED");
   },
 
   deleteDashboard: async (

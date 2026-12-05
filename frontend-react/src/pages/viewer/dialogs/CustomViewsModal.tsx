@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Eye, Plus, Share2, Trash2 } from "lucide-react";
 import { Button, Dialog, Input, Label } from "../../../components/ui";
 import { customViewService, type CustomViewDto } from "../../../services/custom-view.service";
+import { extractApiError } from "../../../lib/axios/client";
 
 interface CustomViewsModalProps {
   open: boolean;
@@ -55,7 +56,10 @@ export default function CustomViewsModal({
       setShowCreate(false);
       await onRefreshViews();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Không thể tạo view tùy chỉnh";
+      const apiErr = extractApiError(err);
+      const msg = apiErr?.code
+        ? `${apiErr.code}: ${apiErr.message}`
+        : apiErr?.message || "Không thể tạo view tùy chỉnh.";
       setError(msg);
     } finally {
       setLoading(false);
@@ -75,8 +79,13 @@ export default function CustomViewsModal({
     try {
       await customViewService.setShared(viewId, !currentShared);
       await onRefreshViews();
-    } catch {
-      // Ignore
+    } catch (err: unknown) {
+      const apiErr = extractApiError(err);
+      setError(
+        apiErr?.code
+          ? `${apiErr.code}: ${apiErr.message}`
+          : apiErr?.message || "Không thể cập nhật chia sẻ view.",
+      );
     }
   };
 

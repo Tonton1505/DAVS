@@ -18,6 +18,7 @@ import vn.edu.davs.backend.enu.ChartType;
 import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -82,8 +83,9 @@ public class JdbcVizRepository implements VizRepository {
                 INSERT INTO sheets (id, workbook_id, name, chart_type, definition, tooltip_config, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?)
                 """;
+        Timestamp ts = Timestamp.from(now);
         jdbcTemplate.update(sql, id, workbookId, request.name().trim(), request.chartType().name(),
-                defJson, tooltipJson, now, now);
+                defJson, tooltipJson, ts, ts);
         return new SheetDto(id, workbookId, request.name().trim(), request.chartType(),
                 request.definition(), request.tooltipConfig(), now, now);
     }
@@ -98,7 +100,8 @@ public class JdbcVizRepository implements VizRepository {
                 SET name = ?, chart_type = ?, definition = ?::jsonb, tooltip_config = ?::jsonb, updated_at = ?
                 WHERE id = ?
                 """;
-        jdbcTemplate.update(sql, request.name().trim(), request.chartType().name(), defJson, tooltipJson, now, id);
+        jdbcTemplate.update(sql, request.name().trim(), request.chartType().name(),
+                defJson, tooltipJson, Timestamp.from(now), id);
         return findSheetById(id).orElse(null);
     }
 
@@ -109,7 +112,7 @@ public class JdbcVizRepository implements VizRepository {
     public boolean updateSheetTooltip(UUID sheetId, TooltipConfigDto tooltipConfig) {
         String tooltipJson = tooltipConfig != null ? toJson(tooltipConfig) : null;
         String sql = "UPDATE sheets SET tooltip_config = ?::jsonb, updated_at = ? WHERE id = ?";
-        return jdbcTemplate.update(sql, tooltipJson, Instant.now(), sheetId) > 0;
+        return jdbcTemplate.update(sql, tooltipJson, Timestamp.from(Instant.now()), sheetId) > 0;
     }
 
     private SheetDto mapSheetRow(ResultSet rs, int rowNum) throws SQLException {
@@ -164,8 +167,9 @@ public class JdbcVizRepository implements VizRepository {
                 INSERT INTO calculated_fields (id, datasource_id, name, formula, return_type, role, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """;
+        Timestamp ts = Timestamp.from(now);
         jdbcTemplate.update(sql, id, datasourceId, request.name().trim(), request.formula().trim(),
-                request.returnType(), request.role(), now, now);
+                request.returnType(), request.role(), ts, ts);
         return new CalculatedFieldDto(id, datasourceId, request.name().trim(), request.formula().trim(),
                 request.returnType(), request.role(), now, now);
     }
@@ -177,7 +181,8 @@ public class JdbcVizRepository implements VizRepository {
                 SET name = ?, formula = ?, return_type = ?, role = ?, updated_at = ?
                 WHERE id = ?
                 """;
-        jdbcTemplate.update(sql, request.name().trim(), request.formula().trim(), request.returnType(), request.role(), now, id);
+        jdbcTemplate.update(sql, request.name().trim(), request.formula().trim(),
+                request.returnType(), request.role(), Timestamp.from(now), id);
         return findCalculatedFieldById(id).orElse(null);
     }
 
@@ -243,8 +248,9 @@ public class JdbcVizRepository implements VizRepository {
                                         created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?)
                 """;
+        Timestamp ts = Timestamp.from(now);
         jdbcTemplate.update(sql, id, workbookId, request.name().trim(), request.dataType(), request.allowableValuesType(),
-                listJson, request.rangeMin(), request.rangeMax(), request.rangeStep(), request.currentValue(), now, now);
+                listJson, request.rangeMin(), request.rangeMax(), request.rangeStep(), request.currentValue(), ts, ts);
         return new ParameterDto(id, workbookId, request.name().trim(), request.dataType(), request.allowableValuesType(),
                 request.listValues(), request.rangeMin(), request.rangeMax(), request.rangeStep(), request.currentValue(), now, now);
     }
@@ -260,7 +266,8 @@ public class JdbcVizRepository implements VizRepository {
                 WHERE id = ?
                 """;
         jdbcTemplate.update(sql, request.name().trim(), request.dataType(), request.allowableValuesType(),
-                listJson, request.rangeMin(), request.rangeMax(), request.rangeStep(), request.currentValue(), now, id);
+                listJson, request.rangeMin(), request.rangeMax(), request.rangeStep(),
+                request.currentValue(), Timestamp.from(now), id);
         return findParameterById(id).orElse(null);
     }
 
@@ -329,8 +336,9 @@ public class JdbcVizRepository implements VizRepository {
                                         height, tiles, actions, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?)
                 """;
+        Timestamp ts = Timestamp.from(now);
         jdbcTemplate.update(sql, id, workbookId, request.name().trim(), request.description(), request.sizeType(),
-                request.width(), request.height(), tilesJson, actionsJson, now, now);
+                request.width(), request.height(), tilesJson, actionsJson, ts, ts);
         return new DashboardDto(id, workbookId, request.name().trim(), request.description(), request.sizeType(),
                 request.width(), request.height(), request.tiles(), request.actions(), now, now);
     }
@@ -347,7 +355,7 @@ public class JdbcVizRepository implements VizRepository {
                 WHERE id = ?
                 """;
         jdbcTemplate.update(sql, request.name().trim(), request.description(), request.sizeType(),
-                request.width(), request.height(), tilesJson, actionsJson, now, id);
+                request.width(), request.height(), tilesJson, actionsJson, Timestamp.from(now), id);
         return findDashboardById(id).orElse(null);
     }
 
@@ -358,7 +366,7 @@ public class JdbcVizRepository implements VizRepository {
     public boolean updateDashboardActions(UUID dashboardId, List<DashboardActionDto> actions) {
         String actionsJson = toJson(actions);
         String sql = "UPDATE dashboards SET actions = ?::jsonb, updated_at = ? WHERE id = ?";
-        return jdbcTemplate.update(sql, actionsJson, Instant.now(), dashboardId) > 0;
+        return jdbcTemplate.update(sql, actionsJson, Timestamp.from(Instant.now()), dashboardId) > 0;
     }
 
     private DashboardDto mapDashboardRow(ResultSet rs, int rowNum) throws SQLException {

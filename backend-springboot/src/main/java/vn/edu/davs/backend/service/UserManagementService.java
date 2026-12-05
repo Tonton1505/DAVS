@@ -1,5 +1,6 @@
 package vn.edu.davs.backend.service;
 
+import vn.edu.davs.backend.dto.ActivationLinkResponse;
 import vn.edu.davs.backend.dto.PageResponse;
 import vn.edu.davs.backend.dto.UserManagementDto;
 import vn.edu.davs.backend.enu.SiteRole;
@@ -48,6 +49,10 @@ public interface UserManagementService {
 
     @Transactional
     UserManagementDto resendInvite(UUID userId, DavsUser actor);
+
+
+    @Transactional
+    ActivationLinkResponse generateActivationLink(UUID userId, DavsUser actor);
 
 
     @Transactional

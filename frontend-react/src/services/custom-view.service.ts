@@ -38,7 +38,10 @@ export const customViewService = {
   },
 
   create: async (dashboardId: string, data: CreateCustomViewRequest) => {
-    const res = await client.post<CustomViewDto>(`/v1/dashboards/${dashboardId}/custom-views`, data);
+    const res = await client.post<CustomViewDto>("/v1/custom-views", {
+      ...data,
+      dashboardId: data.dashboardId || dashboardId,
+    });
     return res.data;
   },
 
@@ -47,7 +50,7 @@ export const customViewService = {
   },
 
   setShared: async (id: string, shared: boolean) => {
-    await client.put(`/v1/custom-views/${id}/share`, null, {
+    await client.post(`/v1/custom-views/${id}/share`, null, {
       params: { shared },
     });
   },

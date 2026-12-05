@@ -13,7 +13,10 @@ public record CreateUsersResponse(
         List<CreatedUserItem> created,
         List<SkippedUserItem> skipped
 ) {
-    public record CreatedUserItem(UUID id, String email, String status) {
+    public record CreatedUserItem(UUID id, String email, String status, String activationLink) {
+        public CreatedUserItem(UUID id, String email, String status) {
+            this(id, email, status, null);
+        }
     }
 
     public record SkippedUserItem(String email, String code, String message) {

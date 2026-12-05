@@ -22,8 +22,16 @@ export interface CreateUsersResponse {
   createdCount: number;
   skippedCount: number;
   uninvitedCount: number;
-  created: { id: string; email: string; status: string }[];
+  created: { id: string; email: string; status: string; activationLink?: string | null }[];
   skipped: { email: string; code: string; message: string }[];
+}
+
+export interface ActivationLinkResponse {
+  userId: string;
+  email: string;
+  status: string;
+  activationLink: string;
+  expiresAt: string;
 }
 
 export interface ImportJobResponse {
@@ -120,6 +128,13 @@ export const userService = {
 
   async resendInvite(userId: string): Promise<UserManagementDto> {
     const { data } = await client.post<UserManagementDto>(`/v1/users/${userId}/resend-invite`);
+    return data;
+  },
+
+  async generateActivationLink(userId: string): Promise<ActivationLinkResponse> {
+    const { data } = await client.post<ActivationLinkResponse>(
+      `/v1/users/${userId}/activation-link`,
+    );
     return data;
   },
 

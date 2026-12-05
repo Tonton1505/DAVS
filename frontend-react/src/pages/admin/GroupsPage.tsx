@@ -5,7 +5,7 @@ import { groupService, type GroupDetailDto, type GroupDto } from "../../services
 import { userService, type UserManagementDto } from "../../services/user.service";
 import { useUIStore } from "../../stores/ui.store";
 import { formatSiteRoleLabel } from "../../common/constants/app-constants";
-import GroupDialog from "./GroupDialog";
+import GroupDialog, { resolveGroupErrorMessage } from "./GroupDialog";
 
 const FALLBACK_GROUPS: GroupDto[] = [
   {
@@ -82,7 +82,7 @@ export default function GroupsPage() {
       const usersPage = await userService.searchUsers({ page: 0, size: 50 });
       setCandidateUsers(usersPage.content ?? []);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Không thể tải danh sách thành viên");
+      setErrorMessage(resolveGroupErrorMessage(err, "Không thể tải danh sách thành viên."));
     }
   }
 
@@ -94,7 +94,7 @@ export default function GroupsPage() {
       setMemberModalGroup(refreshed);
       await loadGroups();
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Không thể thêm thành viên");
+      setErrorMessage(resolveGroupErrorMessage(err, "Không thể thêm thành viên."));
     }
   }
 
@@ -110,7 +110,7 @@ export default function GroupsPage() {
       setMemberModalGroup(refreshed);
       await loadGroups();
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Không thể gỡ thành viên");
+      setErrorMessage(resolveGroupErrorMessage(err, "Không thể gỡ thành viên."));
     }
   }
 
@@ -124,7 +124,7 @@ export default function GroupsPage() {
       toast(`Đã xóa nhóm ${group.name}`);
       await loadGroups();
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Không thể xóa nhóm");
+      setErrorMessage(resolveGroupErrorMessage(err, "Không thể xóa nhóm."));
     }
   }
 
@@ -234,6 +234,7 @@ export default function GroupsPage() {
       >
         {memberModalGroup && (
           <div className="space-y-4">
+            {errorMessage && <Alert>{errorMessage}</Alert>}
             <div>
               <Input
                 placeholder="Tìm người dùng để thêm vào nhóm…"
