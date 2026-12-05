@@ -1,10 +1,8 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Dialog, Input, Label, Select, Textarea } from "../../components/ui";
+import { formatSiteRoleLabel } from "../../common/constants/app-constants";
 import type { BackendSiteRole } from "../../services/auth.service";
-import {
-  groupService,
-  type GroupDto,
-} from "../../services/group.service";
+import { groupService, type GroupDto } from "../../services/group.service";
 import { userService, type UserManagementDto } from "../../services/user.service";
 import { useUIStore } from "../../stores/ui.store";
 
@@ -102,9 +100,8 @@ export default function GroupDialog({
   const isNameValid = trimmedName.length >= 3 && trimmedName.length <= 100;
 
   const promotedCount = minRole
-    ? selectedUsers.filter(
-        (u) => (ROLE_WEIGHT[u.siteRole] ?? 1) < (ROLE_WEIGHT[minRole] ?? 1),
-      ).length
+    ? selectedUsers.filter((u) => (ROLE_WEIGHT[u.siteRole] ?? 1) < (ROLE_WEIGHT[minRole] ?? 1))
+        .length
     : 0;
 
   function addMemberChip(user: UserManagementDto) {
@@ -126,7 +123,7 @@ export default function GroupDialog({
 
   async function handleSubmit() {
     if (!isNameValid) {
-      setErrorMessage("Tên nhóm phải từ 3 đến 100 ký tự (VAL-GRP-01).");
+      setErrorMessage("Tên nhóm phải từ 3 đến 100 ký tự.");
       return;
     }
     setSubmitting(true);
@@ -212,9 +209,9 @@ export default function GroupDialog({
             onChange={(e) => setMinRole(e.target.value as BackendSiteRole | "")}
           >
             <option value="">Không áp dụng</option>
-            <option value="VIEWER">Viewer</option>
-            <option value="EXPLORER">Explorer</option>
-            <option value="CREATOR">Creator</option>
+            <option value="VIEWER">{formatSiteRoleLabel("VIEWER")}</option>
+            <option value="EXPLORER">{formatSiteRoleLabel("EXPLORER")}</option>
+            <option value="CREATOR">{formatSiteRoleLabel("CREATOR")}</option>
           </Select>
         </div>
         {!editingGroup && (
@@ -231,12 +228,9 @@ export default function GroupDialog({
                 {availableUsers.map((u) => {
                   const chosen = selectedUsers.some((s) => s.id === u.id);
                   return (
-                    <div
-                      key={u.id}
-                      className="flex items-center justify-between py-1"
-                    >
+                    <div key={u.id} className="flex items-center justify-between py-1">
                       <span>
-                        {u.fullName} ({u.email}) · {u.siteRole}
+                        {u.fullName} ({u.email}) · {formatSiteRoleLabel(u.siteRole)}
                       </span>
                       <Button
                         className="h-7 px-2 text-xs"
@@ -258,7 +252,7 @@ export default function GroupDialog({
                   onClick={() => removeMemberChip(u.id)}
                   className="rounded-full bg-muted px-3 py-1 text-xs"
                 >
-                  {u.fullName} ({u.siteRole}) ×
+                  {u.fullName} ({formatSiteRoleLabel(u.siteRole)}) ×
                 </button>
               ))}
             </div>
@@ -267,18 +261,14 @@ export default function GroupDialog({
         {minRole && (
           <Alert>
             {promotedCount > 0
-              ? `${promotedCount} người sẽ được nâng vai trò lên ${minRole} khi áp dụng mức tối thiểu này.`
-              : `Thành viên có vai trò thấp hơn ${minRole} sẽ được tự động nâng lên ${minRole} (BUS-GRP-01).`}
+              ? `${promotedCount} người sẽ được nâng vai trò lên ${formatSiteRoleLabel(minRole)} khi áp dụng mức tối thiểu này.`
+              : `Thành viên có vai trò thấp hơn ${formatSiteRoleLabel(minRole)} sẽ được tự động nâng lên ${formatSiteRoleLabel(minRole)}.`}
           </Alert>
         )}
       </div>
       <div className="mt-6 flex justify-end gap-2">
         <Button onClick={() => onOpenChange(false)}>Hủy</Button>
-        <Button
-          variant="primary"
-          disabled={!isNameValid || submitting}
-          onClick={handleSubmit}
-        >
+        <Button variant="primary" disabled={!isNameValid || submitting} onClick={handleSubmit}>
           {submitting ? "Đang lưu…" : editingGroup ? "Lưu thay đổi" : "Tạo nhóm"}
         </Button>
       </div>
