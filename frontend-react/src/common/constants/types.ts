@@ -1,3 +1,5 @@
+import type { ConnectionSummaryDto, RefreshScheduleDto } from "../../services/datasource.service";
+
 export type Role = "admin" | "creator" | "explorer" | "viewer";
 export type User = {
   id: string;
@@ -21,9 +23,16 @@ export type DataSource = {
   name: string;
   type: string;
   mode: "Live" | "Extract";
+  suggestedMode?: "LIVE" | "EXTRACT";
   refreshed: string;
   status: "Thành công" | "Thất bại" | "Đang chạy" | "Tạm dừng";
   workbooks: number;
+  rowCount?: number;
+  certified?: boolean;
+  qualityWarning?: string | null;
+  sensitivity?: string | null;
+  connection?: ConnectionSummaryDto | null;
+  schedule?: RefreshScheduleDto | null;
 };
 export type Notification = { id: string; title: string; detail: string; unread: boolean };
 export type Comment = {

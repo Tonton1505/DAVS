@@ -6,6 +6,7 @@ import DataPrepPage from "../DataPrepPage";
 import DataModelPage from "../DataModelPage";
 import DataSourcesPage from "../DataSourcesPage";
 import { datasourceService } from "../../../services/datasource.service";
+import { labelService } from "../../../services/label.service";
 import { prepService } from "../../../services/prep.service";
 import { buildValidXlsxBlob } from "../../../utils/excel-parser";
 
@@ -53,9 +54,16 @@ vi.mock("../../../services/prep.service", () => ({
   },
 }));
 
+vi.mock("../../../services/label.service", () => ({
+  labelService: {
+    listLabelsForTarget: vi.fn(),
+  },
+}));
+
 describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(labelService.listLabelsForTarget).mockResolvedValue([]);
     vi.mocked(prepService.getFlow).mockResolvedValue({
       id: "flow-1",
       datasourceId: "ds-1",
@@ -718,5 +726,199 @@ describe("Datasource, Prep, Model & Refresh (UC11, UC12, UC13, UC14)", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Lưu mô hình/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("ERR-DAT-06");
+  });
+
+  it("UC14 [3b] & VAL-DAT-19: confirms performance impact before Extract->Live switch, supports HOURLY frequency, and renders real labels", async () => {
+    vi.mocked(datasourceService.list).mockResolvedValue([
+      {
+        id: "ds-extract-1",
+        name: "Kho_Lon",
+        description: null,
+        connectorType: "POSTGRESQL",
+        mode: "EXTRACT",
+        suggestedMode: "EXTRACT",
+        status: "ACTIVE",
+        ownerId: "u1",
+        projectId: "proj-1",
+        fileName: null,
+        rowCount: 1500000,
+        certified: false,
+        qualityWarning: "Dữ liệu chưa kiểm định",
+        sensitivity: "Nội bộ",
+        dependentWorkbooksCount: 1,
+        connection: {
+          host: "db.local",
+          port: 5432,
+          databaseName: "sales",
+          schemaName: "public",
+          username: "reader",
+          hasPassword: true,
+        },
+        schedule: {
+          frequency: "HOURLY",
+          runTime: "01:15",
+          timezone: "Asia/Ho_Chi_Minh",
+          refreshType: "FULL",
+          incrementalColumn: null,
+          alertEmails: "ops@davs.local",
+          enabled: true,
+          paused: false,
+          consecutiveFailures: 0,
+          nextRunAt: null,
+        },
+        lastRefreshedAt: "2026-12-05T07:00:00Z",
+        createdAt: "2026-12-05T07:00:00Z",
+        updatedAt: "2026-12-05T07:00:00Z",
+      },
+      {
+        id: "ds-plain-2",
+        name: "Tep_Thuong",
+        description: null,
+        connectorType: "CSV",
+        mode: "LIVE",
+        suggestedMode: "LIVE",
+        status: "ACTIVE",
+        ownerId: "u1",
+        projectId: "proj-1",
+        fileName: "a.csv",
+        rowCount: 10,
+        certified: false,
+        qualityWarning: null,
+        sensitivity: null,
+        dependentWorkbooksCount: 0,
+        connection: null,
+        schedule: null,
+        lastRefreshedAt: null,
+        createdAt: "2026-12-05T07:00:00Z",
+        updatedAt: "2026-12-05T07:00:00Z",
+      },
+    ]);
+    vi.mocked(labelService.listLabelsForTarget).mockImplementation(async (_type, id) => {
+      if (id === "ds-extract-1") {
+        return [
+          {
+            id: "lbl-1",
+            categoryId: "cat-1",
+            categoryName: "Phân loại",
+            value: "Tài chính",
+            description: null,
+            isWarning: false,
+            assignedCount: 1,
+            createdBy: null,
+            createdAt: "2026-12-05T07:00:00Z",
+            updatedAt: "2026-12-05T07:00:00Z",
+          },
+        ];
+      }
+      return [];
+    });
+    vi.mocked(datasourceService.listDependents).mockResolvedValueOnce([
+      {
+        id: "wb-101",
+        name: "Dashboard BanHang",
+        projectId: "proj-1",
+        ownerId: "u1",
+        status: "PUBLISHED",
+        updatedAt: "2026-12-05T07:00:00Z",
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <DataSourcesPage />
+      </MemoryRouter>,
+    );
+
+    // Labels column renders real labels instead of hardcoded "Đã chứng nhận" for all rows
+    expect(await screen.findByText("Dữ liệu chưa kiểm định")).toBeInTheDocument();
+    expect(screen.getByText("Nội bộ")).toBeInTheDocument();
+    expect(await screen.findByText("Phân loại: Tài chính")).toBeInTheDocument();
+    expect(screen.getByText("Chưa gắn nhãn")).toBeInTheDocument();
+    expect(screen.queryByText("Đã chứng nhận")).not.toBeInTheDocument();
+
+    // Clicking Extract does NOT switch directly to LIVE; shows performance warning + dependents confirmation
+    fireEvent.click(screen.getByRole("button", { name: /Chuyển chế độ Kho_Lon \(Extract\)/i }));
+    expect(datasourceService.updateMode).not.toHaveBeenCalled();
+    expect(await screen.findByText(/Cảnh báo hiệu năng \(UC14 \[3b\]\)/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Dashboard BanHang/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
+    expect(datasourceService.updateMode).not.toHaveBeenCalled();
+
+    // Confirming switch triggers updateMode("ds-extract-1", "LIVE")
+    vi.mocked(datasourceService.listDependents).mockResolvedValueOnce([]);
+    vi.mocked(datasourceService.updateMode).mockResolvedValueOnce(
+      {} as Awaited<ReturnType<typeof datasourceService.updateMode>>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Chuyển chế độ Kho_Lon \(Extract\)/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Xác nhận chuyển sang Live/i }));
+
+    await waitFor(() => {
+      expect(datasourceService.updateMode).toHaveBeenCalledWith("ds-extract-1", "LIVE");
+    });
+
+    // VAL-DAT-19: Frequency select supports all 4 values including HOURLY
+    fireEvent.click(screen.getByRole("button", { name: /Đặt lịch làm mới Kho_Lon/i }));
+    const freqSelect = (await screen.findByLabelText("Tần suất")) as HTMLSelectElement;
+    expect(Array.from(freqSelect.options).map((o) => o.value)).toEqual([
+      "HOURLY",
+      "DAILY",
+      "WEEKLY",
+      "MONTHLY",
+    ]);
+    expect(freqSelect.value).toBe("HOURLY");
+
+    vi.mocked(datasourceService.updateSchedule).mockResolvedValueOnce(
+      {} as Awaited<ReturnType<typeof datasourceService.updateSchedule>>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Lưu lịch/i }));
+    await waitFor(() => {
+      expect(datasourceService.updateSchedule).toHaveBeenCalledWith(
+        "ds-extract-1",
+        expect.objectContaining({ frequency: "HOURLY" }),
+      );
+    });
+  });
+
+  it("DataSourcesPage surfaces real API errors instead of swallowing failures into fake success or mock data", async () => {
+    vi.mocked(datasourceService.list).mockResolvedValueOnce([
+      {
+        id: "ds-err-1",
+        name: "Nguon_Loi",
+        description: null,
+        connectorType: "POSTGRESQL",
+        mode: "EXTRACT",
+        suggestedMode: "EXTRACT",
+        status: "ACTIVE",
+        ownerId: "u1",
+        projectId: "proj-1",
+        fileName: null,
+        rowCount: 100,
+        certified: false,
+        qualityWarning: null,
+        sensitivity: null,
+        dependentWorkbooksCount: 0,
+        connection: null,
+        schedule: null,
+        lastRefreshedAt: null,
+        createdAt: "2026-12-05T07:00:00Z",
+        updatedAt: "2026-12-05T07:00:00Z",
+      },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <DataSourcesPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Nguon_Loi")).toBeInTheDocument();
+
+    vi.mocked(datasourceService.listRefreshRuns).mockRejectedValueOnce({
+      response: { data: { code: "ERR-SYS-01", message: "Không thể truy vấn lịch sử chạy." } },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Lịch sử" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERR-SYS-01");
+    expect(screen.queryByText(/1\.204\.330 dòng/)).not.toBeInTheDocument();
   });
 });

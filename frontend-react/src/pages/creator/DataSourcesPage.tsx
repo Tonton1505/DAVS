@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Database,
   GitFork,
   History,
@@ -12,6 +13,8 @@ import {
 import { useNavigate } from "react-router";
 import type { DataSource } from "../../common/constants/types";
 import {
+  Alert,
+  Badge,
   Button,
   DataTable,
   Dialog,
@@ -27,134 +30,244 @@ import {
   type DependentWorkbookDto,
   type RefreshRunDto,
 } from "../../services/datasource.service";
+import { labelService, type LabelDto } from "../../services/label.service";
 import { useDatasourceStore } from "../../stores/datasource.store";
 import { useUIStore } from "../../stores/ui.store";
 import { formatApiErrorMessage } from "../../utils/semantic-types";
 
+type RefreshFrequency = "HOURLY" | "DAILY" | "WEEKLY" | "MONTHLY";
+
+const VALID_FREQUENCIES: ReadonlySet<string> = new Set(["HOURLY", "DAILY", "WEEKLY", "MONTHLY"]);
+
+function normalizeFrequency(raw?: string | null): RefreshFrequency {
+  const upper = (raw ?? "DAILY").trim().toUpperCase();
+  return VALID_FREQUENCIES.has(upper) ? (upper as RefreshFrequency) : "DAILY";
+}
+
 export default function DataSourcesPage() {
   const nav = useNavigate();
-  const { items, loading, load } = useDatasourceStore();
+  const { items, loading, error: storeError, load } = useDatasourceStore();
   const toast = useUIStore((s) => s.toast);
 
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [labelsByDsId, setLabelsByDsId] = useState<Record<string, LabelDto[]>>({});
+
+  // Live switch confirmation state (UC14 [3b])
+  const [modeSwitchTarget, setModeSwitchTarget] = useState<DataSource | null>(null);
+  const [modeSwitchDependents, setModeSwitchDependents] = useState<DependentWorkbookDto[]>([]);
+  const [modeSwitchDepsError, setModeSwitchDepsError] = useState<string | null>(null);
+  const [modeSwitchError, setModeSwitchError] = useState<string | null>(null);
+  const [modeSwitchLoadingDeps, setModeSwitchLoadingDeps] = useState(false);
+  const [modeSwitchSubmitting, setModeSwitchSubmitting] = useState(false);
+
+  // Refresh Schedule state (VAL-DAT-19)
   const [scheduleTarget, setScheduleTarget] = useState<DataSource | null>(null);
-  const [frequency, setFrequency] = useState<"DAILY" | "WEEKLY" | "MONTHLY">("DAILY");
+  const [frequency, setFrequency] = useState<RefreshFrequency>("DAILY");
   const [runTime, setRunTime] = useState("02:00");
   const [timezone, setTimezone] = useState("Asia/Ho_Chi_Minh");
   const [refreshType, setRefreshType] = useState<"FULL" | "INCREMENTAL">("FULL");
   const [incrementalColumn, setIncrementalColumn] = useState("updated_at");
   const [alertEmails, setAlertEmails] = useState("ha.le@congty.vn");
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
 
+  // Extract history modal state
   const [historyTarget, setHistoryTarget] = useState<DataSource | null>(null);
   const [refreshRuns, setRefreshRuns] = useState<RefreshRunDto[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
+  // Edit connection modal state
   const [connectionTarget, setConnectionTarget] = useState<DataSource | null>(null);
   const [dependents, setDependents] = useState<DependentWorkbookDto[]>([]);
-  const [connHost, setConnHost] = useState("postgres.congty.vn");
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [connHost, setConnHost] = useState("");
   const [connPort, setConnPort] = useState("5432");
-  const [connDb, setConnDb] = useState("davs_sales");
-  const [connUser, setConnUser] = useState("davs_reader");
+  const [connDb, setConnDb] = useState("");
+  const [connUser, setConnUser] = useState("");
   const [connPassword, setConnPassword] = useState("");
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function fetchLabelsForDatasources() {
+      if (items.length === 0 || typeof labelService?.listLabelsForTarget !== "function") {
+        return;
+      }
+      const results = await Promise.allSettled(
+        items.map(async (item) => ({
+          id: item.id,
+          labels: await labelService.listLabelsForTarget("DATASOURCE", item.id),
+        })),
+      );
+      if (cancelled) return;
+      const next: Record<string, LabelDto[]> = {};
+      for (const res of results) {
+        if (res.status === "fulfilled" && Array.isArray(res.value.labels)) {
+          next[res.value.id] = res.value.labels;
+        }
+      }
+      setLabelsByDsId(next);
+    }
+
+    void fetchLabelsForDatasources();
+    return () => {
+      cancelled = true;
+    };
+  }, [items]);
 
   const warningSources = items.filter((x) => x.status === "Thất bại" || x.status === "Tạm dừng");
 
   async function handleRefreshNow(row: DataSource) {
+    setActionError(null);
     try {
       await datasourceService.triggerRefresh(row.id);
       toast(`Đã bắt đầu làm mới dữ liệu · ${row.name}`);
-      load();
+      await load();
     } catch (err) {
-      toast(formatApiErrorMessage(err, `Không thể làm mới dữ liệu · ${row.name}`).message, "error");
+      const msg = formatApiErrorMessage(err, `Không thể làm mới dữ liệu · ${row.name}`).message;
+      setActionError(msg);
+      toast(msg, "error");
+    }
+  }
+
+  async function executeUpdateMode(id: string, nextMode: "LIVE" | "EXTRACT", name: string) {
+    await datasourceService.updateMode(id, nextMode);
+    toast(`Đã chuyển ${name} sang chế độ ${nextMode}`);
+    await load();
+  }
+
+  async function openSwitchToLiveDialog(row: DataSource) {
+    setActionError(null);
+    setModeSwitchTarget(row);
+    setModeSwitchDependents([]);
+    setModeSwitchDepsError(null);
+    setModeSwitchError(null);
+    setModeSwitchLoadingDeps(true);
+    try {
+      const list = await datasourceService.listDependents(row.id);
+      setModeSwitchDependents(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setModeSwitchDepsError(
+        formatApiErrorMessage(err, "Không thể tải danh sách workbook phụ thuộc.").message,
+      );
+    } finally {
+      setModeSwitchLoadingDeps(false);
+    }
+  }
+
+  async function handleConfirmSwitchToLive() {
+    if (!modeSwitchTarget) return;
+    setModeSwitchError(null);
+    setModeSwitchSubmitting(true);
+    try {
+      await executeUpdateMode(modeSwitchTarget.id, "LIVE", modeSwitchTarget.name);
+      setModeSwitchTarget(null);
+    } catch (err) {
+      const msg = formatApiErrorMessage(
+        err,
+        `Không thể chuyển ${modeSwitchTarget.name} sang chế độ LIVE`,
+      ).message;
+      setModeSwitchError(msg);
+      toast(msg, "error");
+    } finally {
+      setModeSwitchSubmitting(false);
     }
   }
 
   async function handleToggleMode(row: DataSource) {
-    const nextMode = row.mode === "Live" ? "EXTRACT" : "LIVE";
-    try {
-      await datasourceService.updateMode(row.id, nextMode);
-      toast(`Đã chuyển ${row.name} sang chế độ ${nextMode}`);
-      load();
-    } catch (err) {
-      toast(formatApiErrorMessage(err, `Không thể chuyển chế độ ${row.name}`).message, "error");
+    setActionError(null);
+    if (row.mode === "Extract") {
+      await openSwitchToLiveDialog(row);
+      return;
     }
+    try {
+      await executeUpdateMode(row.id, "EXTRACT", row.name);
+    } catch (err) {
+      const msg = formatApiErrorMessage(err, `Không thể chuyển chế độ ${row.name}`).message;
+      setActionError(msg);
+      toast(msg, "error");
+    }
+  }
+
+  function openScheduleModal(row: DataSource) {
+    setScheduleError(null);
+    setScheduleTarget(row);
+    const sched = row.schedule;
+    setFrequency(normalizeFrequency(sched?.frequency));
+    setRunTime(sched?.runTime || "02:00");
+    setTimezone(sched?.timezone || "Asia/Ho_Chi_Minh");
+    setRefreshType(sched?.refreshType?.toUpperCase() === "INCREMENTAL" ? "INCREMENTAL" : "FULL");
+    setIncrementalColumn(sched?.incrementalColumn ?? "updated_at");
+    setAlertEmails(sched?.alertEmails ?? "ha.le@congty.vn");
   }
 
   async function openHistoryModal(row: DataSource) {
     setHistoryTarget(row);
+    setHistoryError(null);
+    setRefreshRuns([]);
     try {
       const runs = await datasourceService.listRefreshRuns(row.id);
-      setRefreshRuns(runs);
-    } catch {
-      setRefreshRuns([
-        {
-          id: "run-1",
-          datasourceId: row.id,
-          jobId: "job-1",
-          refreshType: "FULL",
-          triggerType: "MANUAL",
-          status: row.status === "Thất bại" ? "FAILED" : "COMPLETED",
-          rowsProcessed: 1204330,
-          errorCode: row.status === "Thất bại" ? "ERR-DAT-07" : null,
-          errorMessage:
-            row.status === "Thất bại" ? "[ERR-DAT-07] Hết thời gian chờ từ máy chủ đích" : null,
-          startedAt: new Date().toISOString(),
-          finishedAt: new Date().toISOString(),
-        },
-      ]);
+      setRefreshRuns(Array.isArray(runs) ? runs : []);
+    } catch (err) {
+      const msg = formatApiErrorMessage(err, "Không thể tải lịch sử chạy Extract").message;
+      setHistoryError(msg);
+      toast(msg, "error");
     }
   }
 
   async function openConnectionModal(row: DataSource) {
     setConnectionTarget(row);
+    setConnectionError(null);
+    setDependents([]);
+    setConnHost(row.connection?.host ?? "");
+    setConnPort(String(row.connection?.port ?? 5432));
+    setConnDb(row.connection?.databaseName ?? "");
+    setConnUser(row.connection?.username ?? "");
+    setConnPassword("");
     try {
       const list = await datasourceService.listDependents(row.id);
-      setDependents(list);
-    } catch {
-      setDependents([
-        {
-          id: "wb-1",
-          name: "Báo cáo Doanh số Q4",
-          status: "PUBLISHED",
-          projectId: "proj-1",
-          ownerId: "user-1",
-          updatedAt: "2026-10-31T09:00:00Z",
-        },
-        {
-          id: "wb-2",
-          name: "Phân tích Kênh Phân phối",
-          status: "PUBLISHED",
-          projectId: "proj-1",
-          ownerId: "user-1",
-          updatedAt: "2026-10-31T09:00:00Z",
-        },
-      ]);
+      setDependents(Array.isArray(list) ? list : []);
+    } catch (err) {
+      const msg = formatApiErrorMessage(err, "Không thể tải danh sách workbook phụ thuộc").message;
+      setConnectionError(msg);
+      toast(msg, "error");
     }
   }
 
   async function handleSaveSchedule() {
     if (!scheduleTarget) return;
+    setScheduleError(null);
+    if (refreshType === "INCREMENTAL" && !incrementalColumn.trim()) {
+      const msg = "Vui lòng nhập trường khóa tăng dần (Incremental Column).";
+      setScheduleError(msg);
+      toast(msg, "error");
+      return;
+    }
     try {
       await datasourceService.updateSchedule(scheduleTarget.id, {
         frequency,
         runTime,
         timezone,
         refreshType,
-        incrementalColumn: refreshType === "INCREMENTAL" ? incrementalColumn : undefined,
+        incrementalColumn: refreshType === "INCREMENTAL" ? incrementalColumn.trim() : undefined,
         alertEmails,
       });
       toast("Đã lưu lịch làm mới");
       setScheduleTarget(null);
-      load();
+      await load();
     } catch (err) {
-      toast(formatApiErrorMessage(err, "Không thể lưu lịch làm mới").message, "error");
+      const msg = formatApiErrorMessage(err, "Không thể lưu lịch làm mới").message;
+      setScheduleError(msg);
+      toast(msg, "error");
     }
   }
 
   async function handleSaveConnection() {
     if (!connectionTarget) return;
+    setConnectionError(null);
     try {
       await datasourceService.updateConnection(connectionTarget.id, {
         host: connHost,
@@ -165,11 +278,15 @@ export default function DataSourcesPage() {
       });
       toast(`Đã cập nhật thông tin kết nối cho ${connectionTarget.name}`);
       setConnectionTarget(null);
-      load();
+      await load();
     } catch (err) {
-      toast(formatApiErrorMessage(err, "Không thể cập nhật thông tin kết nối").message, "error");
+      const msg = formatApiErrorMessage(err, "Không thể cập nhật thông tin kết nối").message;
+      setConnectionError(msg);
+      toast(msg, "error");
     }
   }
+
+  const displayedPageError = storeError ?? actionError;
 
   return (
     <>
@@ -182,6 +299,12 @@ export default function DataSourcesPage() {
           </Button>
         }
       />
+
+      {displayedPageError && (
+        <div className="mb-4">
+          <Alert role="alert">{displayedPageError}</Alert>
+        </div>
+      )}
 
       {warningSources.length > 0 && (
         <div className="mb-4 rounded-lg border border-primary-border bg-primary-tint p-4 text-sm">
@@ -210,171 +333,272 @@ export default function DataSourcesPage() {
         loading={loading}
         count={items.length}
       >
-        {items.map((x) => (
-          <tr key={x.id} className="hover:bg-muted">
-            <Td>
-              <div className="flex items-center gap-2 font-medium">
-                <Database className="size-4" />
-                {x.name}
-              </div>
-            </Td>
-            <Td>{x.type}</Td>
-            <Td>
-              <button
-                type="button"
-                onClick={() => void handleToggleMode(x)}
-                title="Nhấn để chuyển đổi Live / Extract"
-                className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium hover:bg-border"
-              >
-                {x.mode}
-              </button>
-            </Td>
-            <Td className={x.status === "Thất bại" ? "text-primary" : ""}>{x.refreshed}</Td>
-            <Td>
-              <StatusBadge status={x.status} />
-            </Td>
-            <Td>{x.workbooks}</Td>
-            <Td>
-              <span className="rounded bg-muted px-2 py-1 text-xs">Đã chứng nhận</span>
-            </Td>
-            <Td>
-              <div className="flex flex-wrap items-center gap-1.5">
+        {items.map((x) => {
+          const customLabels = labelsByDsId[x.id] ?? [];
+          const hasAnyLabel =
+            Boolean(x.certified) ||
+            Boolean(x.qualityWarning) ||
+            Boolean(x.sensitivity) ||
+            customLabels.length > 0;
+
+          return (
+            <tr key={x.id} className="hover:bg-muted">
+              <Td>
+                <div className="flex items-center gap-2 font-medium">
+                  <Database className="size-4" />
+                  {x.name}
+                </div>
+              </Td>
+              <Td>{x.type}</Td>
+              <Td>
                 <button
                   type="button"
-                  aria-label={`Chuẩn bị dữ liệu ${x.name}`}
-                  title="Chuẩn bị dữ liệu (/prep)"
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
-                  onClick={() => nav(`/datasources/${x.id}/prep`)}
+                  onClick={() => void handleToggleMode(x)}
+                  title="Nhấn để chuyển đổi Live / Extract"
+                  aria-label={`Chuyển chế độ ${x.name} (${x.mode})`}
+                  className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium hover:bg-border"
                 >
-                  <SlidersHorizontal className="size-3.5" />
-                  <span>Chuẩn bị dữ liệu</span>
+                  {x.mode}
                 </button>
-                <button
-                  type="button"
-                  aria-label={`Mô hình hóa ${x.name}`}
-                  title="Mô hình hóa (/model)"
-                  className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
-                  onClick={() => nav(`/datasources/${x.id}/model`)}
-                >
-                  <GitFork className="size-3.5" />
-                  <span>Mô hình hóa</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Làm mới"
-                  className="p-2"
-                  onClick={() => void handleRefreshNow(x)}
-                >
-                  <RefreshCw className="size-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Lịch sử"
-                  className="p-2"
-                  onClick={() => void openHistoryModal(x)}
-                >
-                  <History className="size-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Sửa kết nối ${x.name}`}
-                  className="p-2"
-                  onClick={() => void openConnectionModal(x)}
-                >
-                  <Settings2 className="size-4" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Thao tác"
-                  className="p-2"
-                  onClick={() => setScheduleTarget(x)}
-                >
-                  <MoreHorizontal className="size-4" />
-                </button>
-              </div>
-            </Td>
-          </tr>
-        ))}
+              </Td>
+              <Td className={x.status === "Thất bại" ? "text-primary" : ""}>{x.refreshed}</Td>
+              <Td>
+                <StatusBadge status={x.status} />
+              </Td>
+              <Td>{x.workbooks}</Td>
+              <Td>
+                {!hasAnyLabel ? (
+                  <span className="text-xs text-muted-foreground">Chưa gắn nhãn</span>
+                ) : (
+                  <div className="flex flex-wrap gap-1">
+                    {x.certified && <Badge variant="success">Đã chứng nhận</Badge>}
+                    {x.qualityWarning && <Badge variant="danger">{x.qualityWarning}</Badge>}
+                    {x.sensitivity && <Badge variant="info">{x.sensitivity}</Badge>}
+                    {customLabels.map((lbl) => (
+                      <Badge key={lbl.id} variant={lbl.isWarning ? "danger" : "default"}>
+                        {lbl.categoryName ? `${lbl.categoryName}: ${lbl.value}` : lbl.value}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </Td>
+              <Td>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label={`Chuẩn bị dữ liệu ${x.name}`}
+                    title="Chuẩn bị dữ liệu (/prep)"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
+                    onClick={() => nav(`/datasources/${x.id}/prep`)}
+                  >
+                    <SlidersHorizontal className="size-3.5" />
+                    <span>Chuẩn bị dữ liệu</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Mô hình hóa ${x.name}`}
+                    title="Mô hình hóa (/model)"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
+                    onClick={() => nav(`/datasources/${x.id}/model`)}
+                  >
+                    <GitFork className="size-3.5" />
+                    <span>Mô hình hóa</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Làm mới"
+                    className="p-2"
+                    onClick={() => void handleRefreshNow(x)}
+                  >
+                    <RefreshCw className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Lịch sử"
+                    className="p-2"
+                    onClick={() => void openHistoryModal(x)}
+                  >
+                    <History className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Sửa kết nối ${x.name}`}
+                    className="p-2"
+                    onClick={() => void openConnectionModal(x)}
+                  >
+                    <Settings2 className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Đặt lịch làm mới ${x.name}`}
+                    title="Đặt lịch làm mới"
+                    className="p-2"
+                    onClick={() => openScheduleModal(x)}
+                  >
+                    <MoreHorizontal className="size-4" />
+                  </button>
+                </div>
+              </Td>
+            </tr>
+          );
+        })}
       </DataTable>
 
+      {/* UC14 [3b]: Confirmation Dialog & Performance Warning when switching Extract -> Live */}
+      <Dialog
+        open={!!modeSwitchTarget}
+        onOpenChange={(v) => !v && setModeSwitchTarget(null)}
+        title={`Xác nhận chuyển sang chế độ Live · ${modeSwitchTarget?.name ?? ""}`}
+        className="max-w-xl"
+      >
+        <div className="space-y-4">
+          <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" />
+              <div className="space-y-1">
+                <div className="font-semibold">Cảnh báo hiệu năng (UC14 [3b])</div>
+                <p className="text-xs leading-relaxed">
+                  Khi chuyển từ Extract sang chế độ Live, mọi thao tác lọc và truy vấn trên
+                  dashboard sẽ gửi câu lệnh trực tiếp đến nguồn dữ liệu gốc theo thời gian thực, có
+                  thể làm tăng độ trễ và tải cho máy chủ dữ liệu.
+                </p>
+                {modeSwitchTarget?.rowCount != null && modeSwitchTarget.rowCount >= 1_000_000 && (
+                  <p className="text-xs font-medium text-amber-900">
+                    Nguồn dữ liệu hiện có {modeSwitchTarget.rowCount.toLocaleString("vi-VN")} dòng —
+                    hệ thống khuyến nghị duy trì chế độ Extract để đảm bảo tốc độ phản hồi.
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {modeSwitchDepsError ? (
+            <Alert role="alert">{modeSwitchDepsError}</Alert>
+          ) : modeSwitchLoadingDeps ? (
+            <div className="text-xs text-muted-foreground">
+              Đang kiểm tra các workbook phụ thuộc…
+            </div>
+          ) : modeSwitchDependents.length > 0 ? (
+            <div className="rounded-lg border p-3 text-xs">
+              <div className="font-semibold">
+                Workbook phụ thuộc ({modeSwitchDependents.length}) sẽ chịu ảnh hưởng hiệu năng:
+              </div>
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
+                {modeSwitchDependents.map((wb) => (
+                  <li key={wb.id}>
+                    {wb.name} ({wb.status})
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
+              {modeSwitchTarget && modeSwitchTarget.workbooks > 0
+                ? `Có ${modeSwitchTarget.workbooks} workbook phụ thuộc nguồn dữ liệu này.`
+                : "Hiện chưa có workbook nào phụ thuộc vào nguồn dữ liệu này."}
+            </div>
+          )}
+
+          {modeSwitchError && <Alert role="alert">{modeSwitchError}</Alert>}
+
+          <div className="flex justify-end gap-2">
+            <Button disabled={modeSwitchSubmitting} onClick={() => setModeSwitchTarget(null)}>
+              Hủy
+            </Button>
+            <Button
+              variant="primary"
+              loading={modeSwitchSubmitting}
+              onClick={() => void handleConfirmSwitchToLive()}
+            >
+              Xác nhận chuyển sang Live
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      {/* VAL-DAT-19: Refresh Schedule Dialog */}
       <Dialog
         open={!!scheduleTarget}
         onOpenChange={(v) => !v && setScheduleTarget(null)}
         title={`Đặt lịch làm mới · ${scheduleTarget?.name ?? ""}`}
       >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <Label>Tần suất</Label>
-            <Select
-              aria-label="Tần suất"
-              className="w-full"
-              value={frequency}
-              onChange={(e) => setFrequency(e.target.value as "DAILY" | "WEEKLY" | "MONTHLY")}
-            >
-              <option value="DAILY">Hằng ngày</option>
-              <option value="WEEKLY">Hằng tuần</option>
-              <option value="MONTHLY">Hằng tháng</option>
-            </Select>
-          </div>
-          <div>
-            <Label>Giờ chạy</Label>
-            <Input
-              aria-label="Giờ chạy"
-              type="time"
-              value={runTime}
-              onChange={(e) => setRunTime(e.target.value)}
-            />
-          </div>
-          <div className="sm:col-span-2">
-            <Label>Múi giờ</Label>
-            <Select
-              aria-label="Múi giờ"
-              className="w-full"
-              value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
-            >
-              <option value="Asia/Ho_Chi_Minh">(UTC+07:00) Hà Nội</option>
-              <option value="UTC">(UTC+00:00) UTC</option>
-            </Select>
-          </div>
-          <div>
-            <Label>Kiểu làm mới</Label>
-            <Select
-              aria-label="Kiểu làm mới"
-              className="w-full"
-              value={refreshType}
-              onChange={(e) => setRefreshType(e.target.value as "FULL" | "INCREMENTAL")}
-            >
-              <option value="FULL">Đầy đủ (Full)</option>
-              <option value="INCREMENTAL">Tăng dần (Incremental)</option>
-            </Select>
-          </div>
-          <div>
-            <Label>Người nhận cảnh báo</Label>
-            <Input
-              aria-label="Người nhận cảnh báo"
-              placeholder="email@congty.vn"
-              value={alertEmails}
-              onChange={(e) => setAlertEmails(e.target.value)}
-            />
-          </div>
-          {refreshType === "INCREMENTAL" && (
-            <div className="sm:col-span-2">
-              <Label required>Trường khóa tăng dần (Incremental Column)</Label>
+        <div className="space-y-4">
+          {scheduleError && <Alert role="alert">{scheduleError}</Alert>}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <Label>Tần suất</Label>
+              <Select
+                aria-label="Tần suất"
+                className="w-full"
+                value={frequency}
+                onChange={(e) => setFrequency(normalizeFrequency(e.target.value))}
+              >
+                <option value="HOURLY">Hằng giờ</option>
+                <option value="DAILY">Hằng ngày</option>
+                <option value="WEEKLY">Hằng tuần</option>
+                <option value="MONTHLY">Hằng tháng</option>
+              </Select>
+            </div>
+            <div>
+              <Label>{frequency === "HOURLY" ? "Phút chạy mỗi giờ" : "Giờ chạy"}</Label>
               <Input
-                aria-label="Trường khóa tăng dần"
-                value={incrementalColumn}
-                onChange={(e) => setIncrementalColumn(e.target.value)}
-                placeholder="updated_at hoặc order_id"
+                aria-label="Giờ chạy"
+                type="time"
+                value={runTime}
+                onChange={(e) => setRunTime(e.target.value)}
               />
             </div>
-          )}
-        </div>
-        <div className="mt-6 flex justify-end gap-2">
-          <Button onClick={() => setScheduleTarget(null)}>Hủy</Button>
-          <Button variant="primary" onClick={() => void handleSaveSchedule()}>
-            Lưu lịch
-          </Button>
+            <div className="sm:col-span-2">
+              <Label>Múi giờ</Label>
+              <Select
+                aria-label="Múi giờ"
+                className="w-full"
+                value={timezone}
+                onChange={(e) => setTimezone(e.target.value)}
+              >
+                <option value="Asia/Ho_Chi_Minh">(UTC+07:00) Hà Nội</option>
+                <option value="UTC">(UTC+00:00) UTC</option>
+              </Select>
+            </div>
+            <div>
+              <Label>Kiểu làm mới</Label>
+              <Select
+                aria-label="Kiểu làm mới"
+                className="w-full"
+                value={refreshType}
+                onChange={(e) => setRefreshType(e.target.value as "FULL" | "INCREMENTAL")}
+              >
+                <option value="FULL">Đầy đủ (Full)</option>
+                <option value="INCREMENTAL">Tăng dần (Incremental)</option>
+              </Select>
+            </div>
+            <div>
+              <Label>Người nhận cảnh báo</Label>
+              <Input
+                aria-label="Người nhận cảnh báo"
+                placeholder="email@congty.vn"
+                value={alertEmails}
+                onChange={(e) => setAlertEmails(e.target.value)}
+              />
+            </div>
+            {refreshType === "INCREMENTAL" && (
+              <div className="sm:col-span-2">
+                <Label required>Trường khóa tăng dần (Incremental Column)</Label>
+                <Input
+                  aria-label="Trường khóa tăng dần"
+                  value={incrementalColumn}
+                  onChange={(e) => setIncrementalColumn(e.target.value)}
+                  placeholder="updated_at hoặc order_id"
+                />
+              </div>
+            )}
+          </div>
+          <div className="mt-6 flex justify-end gap-2">
+            <Button onClick={() => setScheduleTarget(null)}>Hủy</Button>
+            <Button variant="primary" onClick={() => void handleSaveSchedule()}>
+              Lưu lịch
+            </Button>
+          </div>
         </div>
       </Dialog>
 
@@ -385,7 +609,9 @@ export default function DataSourcesPage() {
         className="max-w-xl"
       >
         <div className="space-y-3 text-xs">
-          {refreshRuns.length === 0 ? (
+          {historyError ? (
+            <Alert role="alert">{historyError}</Alert>
+          ) : refreshRuns.length === 0 ? (
             <div className="p-4 text-center text-muted-foreground">
               Chưa có lịch sử làm mới nào.
             </div>
@@ -412,6 +638,7 @@ export default function DataSourcesPage() {
         className="max-w-xl"
       >
         <div className="space-y-4">
+          {connectionError && <Alert role="alert">{connectionError}</Alert>}
           {(dependents ?? []).length > 0 && (
             <div className="rounded-lg border border-primary-border bg-primary-tint p-4 text-sm text-foreground">
               <div>
