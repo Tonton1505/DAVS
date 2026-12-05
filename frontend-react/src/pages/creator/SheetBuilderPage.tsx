@@ -46,6 +46,8 @@ import {
   DEFAULT_SALES_2026_ROWS,
   DEFAULT_WORKBOOK_ID,
   vizService,
+  type CalculatedFieldDto,
+  type ParameterDto,
   type Sales2026Row,
   type TooltipConfigDto,
 } from "../../services/viz.service";
@@ -167,6 +169,8 @@ export default function SheetBuilderPage() {
   const [queryRows, setQueryRows] = useState<Sales2026Row[]>(DEFAULT_SALES_2026_ROWS);
   const [queryMarkCount, setQueryMarkCount] = useState<number | null>(null);
   const [queryWarning, setQueryWarning] = useState<string | null>(null);
+  const [calculatedFields, setCalculatedFields] = useState<CalculatedFieldDto[]>([]);
+  const [parameters, setParameters] = useState<ParameterDto[]>([]);
   const [tooltipModalOpen, setTooltipModalOpen] = useState(false);
   const [tooltipConfig, setTooltipConfig] = useState<TooltipConfigDto>({
     showTooltip: true,
@@ -175,6 +179,33 @@ export default function SheetBuilderPage() {
   });
 
   const toast = useUIStore((s) => s.toast);
+
+  const loadCalculatedAndParameters = () => {
+    const cfPromise = vizService.getCalculatedFields?.(DEFAULT_DATASOURCE_ID);
+    if (cfPromise && typeof cfPromise.then === "function") {
+      cfPromise
+        .then((list) => {
+          if (Array.isArray(list)) setCalculatedFields(list);
+        })
+        .catch(() => {
+          // Ignore when offline
+        });
+    }
+    const paramPromise = vizService.getParameters?.(DEFAULT_WORKBOOK_ID);
+    if (paramPromise && typeof paramPromise.then === "function") {
+      paramPromise
+        .then((list) => {
+          if (Array.isArray(list)) setParameters(list);
+        })
+        .catch(() => {
+          // Ignore when offline
+        });
+    }
+  };
+
+  useEffect(() => {
+    loadCalculatedAndParameters();
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -209,10 +240,29 @@ export default function SheetBuilderPage() {
     };
   }, [columns, rows, marks]);
 
+  const allFields = useMemo<Field[]>(() => {
+    const map = new Map<string, Field>();
+    for (const f of initialFields) {
+      map.set(f.name.toLowerCase(), f);
+    }
+    for (const cf of calculatedFields) {
+      const isDim =
+        cf.role === "DIMENSION" ||
+        cf.returnType === "STRING" ||
+        cf.returnType === "DATE" ||
+        cf.returnType === "BOOLEAN";
+      map.set(cf.name.toLowerCase(), {
+        name: cf.name,
+        kind: isDim ? "dimension" : "measure",
+      });
+    }
+    return Array.from(map.values());
+  }, [calculatedFields]);
+
   const filteredFields = useMemo(() => {
-    if (!search.trim()) return initialFields;
-    return initialFields.filter((f) => f.name.toLowerCase().includes(search.toLowerCase()));
-  }, [search]);
+    if (!search.trim()) return allFields;
+    return allFields.filter((f) => f.name.toLowerCase().includes(search.toLowerCase()));
+  }, [search, allFields]);
 
   // Active Dimension & Measure resolved from the latest dropped pills on Columns / Rows shelves
   const activeDimension = useMemo(() => {
@@ -496,6 +546,27 @@ export default function SheetBuilderPage() {
             <Calculator className="size-4" />
             Tạo trường tính toán (UC16)
           </Button>
+
+          {parameters.length > 0 && (
+            <div className="mt-5 border-t pt-4">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Parameters
+              </div>
+              <div className="mt-2 space-y-1.5">
+                {parameters.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="truncate font-medium text-ink">{p.name}</span>
+                    <span className="ml-2 shrink-0 rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-primary border">
+                      {p.currentValue}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Interactive Marks Card (Color, Size, Label, Detail, Tooltip) */}
           <div className="mt-5 border-t pt-4">
@@ -971,7 +1042,25 @@ export default function SheetBuilderPage() {
       </div>
 
       {/* Calculated Field Dialog */}
-      <CalculatedFieldDialog open={calc} onOpenChange={setCalc} />
+      <CalculatedFieldDialog
+        open={calc}
+        onOpenChange={setCalc}
+        datasourceId={DEFAULT_DATASOURCE_ID}
+        workbookId={DEFAULT_WORKBOOK_ID}
+        onFieldCreated={(created) => {
+          setCalculatedFields((prev) => [
+            ...prev.filter((f) => f.name.toLowerCase() !== created.name.toLowerCase()),
+            created,
+          ]);
+        }}
+        onParameterCreated={(created) => {
+          setParameters((prev) => [
+            ...prev.filter((p) => p.name.toLowerCase() !== created.name.toLowerCase()),
+            created,
+          ]);
+        }}
+        onSuccess={loadCalculatedAndParameters}
+      />
 
       {/* Tooltip Configuration Dialog */}
       <Dialog

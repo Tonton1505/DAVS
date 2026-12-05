@@ -74,6 +74,35 @@ class FormulaServiceTests {
     }
 
     @Test
+    void testFormulaNonExistentEnglishOrCustomFieldsFailWithErrViz03() {
+        UUID dsId = UUID.randomUUID();
+        DavsException exSales = assertThrows(DavsException.class, () ->
+                formulaService.validateFormula(dsId, "SUM([Sales]) / SUM([Profit])", "Margin")
+        );
+        assertEquals(ErrorCode.ERR_VIZ_03, exSales.getErrorCode(), "Non-existent [Sales]/[Profit] must throw ERR-VIZ-03");
+
+        DavsException exCustom = assertThrows(DavsException.class, () ->
+                formulaService.validateFormula(dsId, "[KhongTonTai] * 2", "Test")
+        );
+        assertEquals(ErrorCode.ERR_VIZ_03, exCustom.getErrorCode(), "Non-existent [KhongTonTai] must throw ERR-VIZ-03");
+    }
+
+    @Test
+    void testCreateCalculatedFieldBlankNameFails() {
+        UUID dsId = UUID.randomUUID();
+        SaveCalculatedFieldRequest req = new SaveCalculatedFieldRequest(
+                "   ",
+                "SUM([Doanh số]) / SUM([Lợi nhuận])",
+                "NUMBER",
+                "MEASURE"
+        );
+        DavsException ex = assertThrows(DavsException.class, () ->
+                formulaService.createCalculatedField(dsId, req)
+        );
+        assertEquals(ErrorCode.ERR_VIZ_01, ex.getErrorCode(), "Blank calculated field name must be rejected");
+    }
+
+    @Test
     void testCreateCalculatedFieldDuplicateNameFails() {
         UUID dsId = UUID.randomUUID();
         SaveCalculatedFieldRequest req = new SaveCalculatedFieldRequest(
