@@ -4,8 +4,10 @@ import {
   Copy,
   Download,
   Edit3,
+  ExternalLink,
   Layers,
   MessageSquare,
+  MousePointerClick,
   RotateCcw,
   Share2,
   SlidersHorizontal,
@@ -36,6 +38,14 @@ import CustomViewsModal from "./dialogs/CustomViewsModal";
 import SaveAsWorkbookModal from "./dialogs/SaveAsWorkbookModal";
 import { dashboardService, type DashboardViewDto } from "../../services/dashboard.service";
 import { customViewService, type CustomViewDto } from "../../services/custom-view.service";
+import {
+  DEFAULT_WORKBOOK_ID,
+  vizService,
+  type DashboardActionDto,
+  type TooltipConfigDto,
+} from "../../services/viz.service";
+import { TOOLTIP_STORAGE_PREFIX } from "../creator/ActionsDrawer";
+import { useUIStore } from "../../stores/ui.store";
 
 const months = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"];
 const base = [82, 96, 105, 118, 126, 138, 148, 156, 172, 188, 205, 240];
@@ -60,8 +70,11 @@ export default function DashboardViewPage() {
 
   const nav = useNavigate();
   const role = useAuthStore((s) => s.role);
+  const toast = useUIStore((s) => s.toast);
 
   const [dashboardView, setDashboardView] = useState<DashboardViewDto | null>(null);
+  const [dashboardActions, setDashboardActions] = useState<DashboardActionDto[]>([]);
+  const [highlightedActionName, setHighlightedActionName] = useState<string | null>(null);
   const [loadedDashboardId, setLoadedDashboardId] = useState<string | null>(null);
   const [viewError, setViewError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -211,6 +224,88 @@ export default function DashboardViewPage() {
     };
   }, [activeDashboardId, role, applyCustomView, reloadNonce]);
 
+  const customTooltip = useMemo<TooltipConfigDto | null>(() => {
+    const wbId = dashboardView?.workbookId || DEFAULT_WORKBOOK_ID;
+    try {
+      const rawTip = localStorage.getItem(`${TOOLTIP_STORAGE_PREFIX}${wbId}`);
+      if (rawTip) {
+        return JSON.parse(rawTip) as TooltipConfigDto;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  }, [dashboardView?.workbookId]);
+
+  // Load UC18 configured interactive actions for Dashboard View
+  useEffect(() => {
+    let ignore = false;
+    const wbId = dashboardView?.workbookId || DEFAULT_WORKBOOK_ID;
+
+    if (typeof vizService.getDashboards === "function") {
+      vizService
+        .getDashboards(wbId)
+        .then((list) => {
+          if (ignore || !Array.isArray(list) || list.length === 0) return;
+          const match =
+            list.find((d) => d.id === activeDashboardId) ??
+            [...list].sort(
+              (a, b) =>
+                new Date(b.updatedAt || 0).getTime() - new Date(a.updatedAt || 0).getTime(),
+            )[0];
+          if (match && Array.isArray(match.actions)) {
+            setDashboardActions(match.actions);
+          }
+        })
+        .catch(() => {
+          // ignore if offline or mocked
+        });
+    }
+
+    return () => {
+      ignore = true;
+    };
+  }, [activeDashboardId, dashboardView?.workbookId]);
+
+  const executeDashboardAction = useCallback(
+    (action: DashboardActionDto) => {
+      if (dashboardView && !dashboardView.canInteract) return;
+      const type = (action.actionType || action.type || "FILTER").toUpperCase();
+      if (type === "URL") {
+        const rawUrl =
+          action.targetUrl ||
+          (typeof action.config?.url === "string" ? (action.config.url as string) : "");
+        if (!rawUrl || !rawUrl.toLowerCase().startsWith("https://")) {
+          toast("BUS-VIZ-12: Liên kết URL không hợp lệ hoặc không bảo mật.", "error");
+          return;
+        }
+        const monthVal = selected != null ? months[selected] : "T12";
+        const resolvedUrl = rawUrl
+          .replace(/\{Vung\}/gi, encodeURIComponent(region))
+          .replace(/\{Region\}/gi, encodeURIComponent(region))
+          .replace(/\{Month\}/gi, encodeURIComponent(monthVal));
+        window.open(resolvedUrl, "_blank", "noopener,noreferrer");
+        toast(`Đã thực thi URL Action "${action.name}"`);
+        return;
+      }
+      if (type === "HIGHLIGHT") {
+        setHighlightedActionName((prev) => (prev === action.name ? null : action.name));
+        toast(`Đã kích hoạt Highlight Action "${action.name}"`);
+        return;
+      }
+      if (type === "FILTER") {
+        const nextIdx = selected != null ? null : 11;
+        setSelected(nextIdx);
+        toast(
+          nextIdx != null
+            ? `Đã kích hoạt Filter Action "${action.name}" (Tháng ${months[nextIdx]})`
+            : `Đã bỏ lọc Filter Action "${action.name}"`,
+        );
+      }
+    },
+    [dashboardView, region, selected, toast],
+  );
+
   const update = (fn: () => void) => {
     if (dashboardView && !dashboardView.canFilter) return;
     fn();
@@ -227,7 +322,32 @@ export default function DashboardViewPage() {
     [region],
   );
 
-  const productData = products.slice(0, top).map((name, i) => ({ name, value: 210 - i * 14 }));
+  const productData = useMemo(() => {
+    const monthFactor = selected != null ? 0.65 + (selected / 12) * 0.55 : 1;
+    const regionFactor = region === "Miền Nam" ? 0.85 : region === "Miền Bắc" ? 0.92 : 1;
+    return products.slice(0, top).map((name, i) => ({
+      name,
+      value: Math.round((210 - i * 14) * monthFactor * regionFactor),
+    }));
+  }, [top, selected, region]);
+
+  const formatChartTooltip = useCallback(
+    (v: unknown, label?: string) => {
+      if (customTooltip && customTooltip.showTooltip === false) {
+        return ["", ""];
+      }
+      if (customTooltip?.template) {
+        const rendered = customTooltip.template
+          .replace(/<Doanh số>/gi, String(v ?? ""))
+          .replace(/<Lợi nhuận>/gi, String(Math.round(Number(v ?? 0) * 0.3)))
+          .replace(/<Vùng>/gi, region)
+          .replace(/<Ngày đặt hàng>/gi, label || (selected != null ? months[selected] : "T12"));
+        return [rendered, "Tooltip (UC18)"];
+      }
+      return [`${v} triệu`, "Doanh số"];
+    },
+    [customTooltip, region, selected],
+  );
 
   const currentFilters = useMemo(() => ({ region }), [region]);
   const currentParameters = useMemo(() => ({ top }), [top]);
@@ -666,6 +786,47 @@ export default function DashboardViewPage() {
         </Card>
       ) : (
       <div className="grid gap-4 xl:grid-cols-[1fr_240px]">
+        <div className="space-y-4">
+          {/* UC18 Interactive Actions Strip */}
+          {dashboardActions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-white px-4 py-2.5 text-xs shadow-sm">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+                <MousePointerClick className="size-3.5 text-primary" />
+                Hành động tương tác (UC18):
+              </span>
+              {dashboardActions.map((act) => {
+                const isUrl = (act.actionType || act.type || "").toUpperCase() === "URL";
+                const isActive =
+                  highlightedActionName === act.name ||
+                  ((act.actionType || act.type || "").toUpperCase() === "FILTER" && selected != null);
+                return (
+                  <button
+                    key={act.id}
+                    type="button"
+                    onClick={() => executeDashboardAction(act)}
+                    className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 transition-colors ${
+                      isActive
+                        ? "border-primary bg-primary-tint text-primary font-medium"
+                        : "bg-muted/40 text-ink hover:border-ink"
+                    }`}
+                  >
+                    {isUrl && <ExternalLink className="size-3" />}
+                    <span>{act.name}</span>
+                    <span className="text-[10px] text-muted-foreground">({act.actionType})</span>
+                  </button>
+                );
+              })}
+              {selected != null && (
+                <button
+                  type="button"
+                  onClick={() => setSelected(null)}
+                  className="ml-auto text-primary hover:underline"
+                >
+                  Đang lọc: {months[selected]} (Xóa lọc)
+                </button>
+              )}
+            </div>
+          )}
         <div className="grid gap-4 md:grid-cols-2">
           <ChartCard
             title="Doanh số theo tháng"
@@ -685,15 +846,17 @@ export default function DashboardViewPage() {
                 <CartesianGrid stroke="#E5E7EB" vertical={false} />
                 <XAxis dataKey="month" tick={{ fill: "#6B7280", fontSize: 11 }} />
                 <YAxis tick={{ fill: "#6B7280", fontSize: 11 }} />
-                <Tooltip
-                  contentStyle={{
-                    background: "#111827",
-                    border: 0,
-                    borderRadius: 8,
-                    color: "white",
-                  }}
-                  formatter={(v) => [`${v} triệu`, "Doanh số"]}
-                />
+                {customTooltip?.showTooltip !== false && (
+                  <Tooltip
+                    contentStyle={{
+                      background: "#111827",
+                      border: 0,
+                      borderRadius: 8,
+                      color: "white",
+                    }}
+                    formatter={(v) => formatChartTooltip(v)}
+                  />
+                )}
                 <Bar dataKey="value" radius={[3, 3, 0, 0]}>
                   {sales.map((_, i) => (
                     <Cell
@@ -754,7 +917,11 @@ export default function DashboardViewPage() {
                     color: "white",
                   }}
                 />
-                <Bar dataKey="value" fill="#4B5563" radius={[0, 4, 4, 0]} />
+                <Bar
+                  dataKey="value"
+                  fill={highlightedActionName ? "#C62828" : "#4B5563"}
+                  radius={[0, 4, 4, 0]}
+                />
               </BarChart>
             </ResponsiveContainer>
           </ChartCard>
@@ -788,6 +955,7 @@ export default function DashboardViewPage() {
               </PieChart>
             </ResponsiveContainer>
           </ChartCard>
+        </div>
         </div>
         <Card className="h-fit">
           <div className="mb-5 flex items-center gap-2 font-semibold">

@@ -136,6 +136,7 @@ export default function DashboardDesignerPage() {
   const [sizeMode, setSizeMode] = useState("AUTOMATIC");
   const [device, setDevice] = useState<"desktop" | "tablet" | "phone">("desktop");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<"actions" | "tooltip">("actions");
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
@@ -460,7 +461,12 @@ export default function DashboardDesignerPage() {
                 <Redo2 className="size-4" />
                 Làm lại
               </Button>
-              <Button onClick={() => setDrawerOpen(true)}>
+              <Button
+                onClick={() => {
+                  setDrawerTab("actions");
+                  setDrawerOpen(true);
+                }}
+              >
                 <MousePointerClick className="size-4" />
                 Hành động tương tác ({actions.length})
               </Button>
@@ -861,13 +867,26 @@ export default function DashboardDesignerPage() {
               </div>
             </div>
 
-            <div className="border-t pt-4">
+            <div className="border-t pt-4 space-y-2">
               <Button
                 className="w-full text-xs"
-                onClick={() => setDrawerOpen(true)}
+                onClick={() => {
+                  setDrawerTab("actions");
+                  setDrawerOpen(true);
+                }}
               >
                 <MousePointerClick className="size-4" />
                 Cấu hình tương tác (UC18)
+              </Button>
+              <Button
+                className="w-full text-xs"
+                onClick={() => {
+                  setDrawerTab("tooltip");
+                  setDrawerOpen(true);
+                }}
+              >
+                <Type className="size-4" />
+                Chỉnh sửa Tooltip (UC18)
               </Button>
             </div>
           </div>
@@ -878,8 +897,9 @@ export default function DashboardDesignerPage() {
         Vui lòng dùng máy tính để chỉnh sửa và thiết kế dashboard
       </div>
 
-      {/* UC18 Actions Drawer */}
+      {/* UC18 Actions & Tooltip Drawer */}
       <ActionsDrawer
+        key={`${drawerOpen}-${drawerTab}`}
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         sheets={
@@ -887,8 +907,12 @@ export default function DashboardDesignerPage() {
             ? activeSheetNames
             : availableSheets.map((s) => s.name)
         }
+        availableSheets={availableSheets}
         actions={actions}
         onActionsChange={handleActionsChange}
+        workbookId={activeWorkbookId}
+        dashboardId={savedDashboardId}
+        initialTab={drawerTab}
       />
     </div>
   );

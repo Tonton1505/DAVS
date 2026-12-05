@@ -85,13 +85,36 @@ class DashboardActionServiceTests {
                 1366, 768, List.of(), List.of(), Instant.now(), Instant.now());
         when(vizRepository.findDashboardById(dashId)).thenReturn(Optional.of(existing));
 
-        // Insecure http URL -> BUS-VIZ-12 must reject
+        // Insecure http URL -> BUS-VIZ-12 must reject with ERR-INT-02 (business-context message)
         DashboardActionDto httpAction = new DashboardActionDto(
                 "act-url", "Mở liên kết", "URL", null, null, "SELECT", "http://bao-cao.congty.vn/view", null, List.of()
         );
         SaveActionsRequest req = new SaveActionsRequest(List.of(httpAction));
 
-        assertThrows(DavsException.class, () -> actionService.saveActions(wbId, dashId, req));
+        DavsException httpEx = assertThrows(DavsException.class, () -> actionService.saveActions(wbId, dashId, req));
+        assertEquals(ErrorCode.ERR_INT_02, httpEx.getErrorCode());
+        assertTrue(httpEx.getMessage().contains("HTTPS"));
+
+        // Untrusted domain https://example.com/reports -> BUS-VIZ-12 & NFR-SEC-08 must reject with ERR-INT-02
+        DashboardActionDto untrustedAction = new DashboardActionDto(
+                "act-url-2", "Mở trang ngoài", "URL", null, null, "SELECT",
+                "https://example.com/reports", null, List.of()
+        );
+        DavsException untrustedEx = assertThrows(
+                DavsException.class,
+                () -> actionService.saveActions(wbId, dashId, new SaveActionsRequest(List.of(untrustedAction)))
+        );
+        assertEquals(ErrorCode.ERR_INT_02, untrustedEx.getErrorCode());
+        assertTrue(untrustedEx.getMessage().contains("example.com"));
+        assertTrue(untrustedEx.getMessage().contains("BUS-VIZ-12"));
+
+        // Trusted domain https://bao-cao.congty.vn/reports -> allowed
+        DashboardActionDto trustedAction = new DashboardActionDto(
+                "act-url-3", "Mở báo cáo nội bộ", "URL", null, null, "SELECT",
+                "https://bao-cao.congty.vn/reports", null, List.of()
+        );
+        actionService.saveActions(wbId, dashId, new SaveActionsRequest(List.of(trustedAction)));
+        verify(vizRepository).updateDashboardActions(dashId, List.of(trustedAction));
     }
 
     @Test
