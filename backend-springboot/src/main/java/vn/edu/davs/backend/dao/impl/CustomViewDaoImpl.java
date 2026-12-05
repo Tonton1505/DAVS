@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.edu.davs.backend.dto.CustomViewDto;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Collections;
 import java.util.List;
@@ -70,7 +71,9 @@ public class CustomViewDaoImpl implements ICustomViewDao {
                     id, dashboard_id, name, filters, parameters, is_default, is_shared, owner_id, created_at, updated_at
                 ) VALUES (?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, ?, ?, ?)
                 """;
-        jdbcTemplate.update(sql, id, dashboardId, name, filtersJson, paramsJson, isDefault, isShared, ownerId, now, now);
+        Timestamp ts = Timestamp.from(now);
+        jdbcTemplate.update(sql, id, dashboardId, name, filtersJson, paramsJson,
+                isDefault, isShared, ownerId, ts, ts);
         return new CustomViewDto(
                 id, dashboardId, name, parseMap(filtersJson), parseMap(paramsJson),
                 isDefault, isShared, ownerId, ownerName, now, now
