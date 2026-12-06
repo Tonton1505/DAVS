@@ -1,6 +1,7 @@
 package vn.edu.davs.backend.service;
 
 import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
+import vn.edu.davs.backend.dto.WorkbookDatasetDto;
 import vn.edu.davs.backend.dto.WorkbookDto;
 import vn.edu.davs.backend.dto.WorkbookVersionDto;
 import vn.edu.davs.backend.model.DavsUser;
@@ -29,6 +30,10 @@ public interface WorkbookService {
 
     @Transactional(readOnly = true)
     WorkbookDto getWorkbook(UUID workbookId, DavsUser actor);
+
+
+    @Transactional(readOnly = true)
+    WorkbookDatasetDto getWorkbookDataset(UUID workbookId, DavsUser actor);
 
 
     @Transactional(readOnly = true)

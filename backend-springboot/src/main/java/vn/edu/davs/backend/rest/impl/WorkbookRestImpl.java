@@ -1,6 +1,7 @@
 package vn.edu.davs.backend.rest.impl;
 
 import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
+import vn.edu.davs.backend.dto.WorkbookDatasetDto;
 import vn.edu.davs.backend.dto.WorkbookDto;
 import vn.edu.davs.backend.dto.WorkbookVersionDto;
 import vn.edu.davs.backend.model.DavsUser;
@@ -66,6 +67,14 @@ public class WorkbookRestImpl implements WorkbookRest {
             @AuthenticationPrincipal DavsUser actor
     ) {
         return ResponseEntity.ok(workbookService.getWorkbook(workbookId, actor));
+    }
+
+    @Override
+    public ResponseEntity<WorkbookDatasetDto> getWorkbookDataset(
+            @PathVariable("id") UUID workbookId,
+            @AuthenticationPrincipal DavsUser actor
+    ) {
+        return ResponseEntity.ok(workbookService.getWorkbookDataset(workbookId, actor));
     }
 
     @Override
