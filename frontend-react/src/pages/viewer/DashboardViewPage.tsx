@@ -48,6 +48,7 @@ import { TOOLTIP_STORAGE_PREFIX } from "../creator/ActionsDrawer";
 import { useUIStore } from "../../stores/ui.store";
 import { useFavoriteStore } from "../../stores/favorite.store";
 import { useI18n } from "../../i18n";
+import { extractApiError } from "../../lib/api/error";
 
 const months = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"];
 const base = [82, 96, 105, 118, 126, 138, 148, 156, 172, 188, 205, 240];
@@ -185,6 +186,17 @@ export default function DashboardViewPage() {
       })
       .catch((err: unknown) => {
         if (!ignore) {
+          const status =
+            err && typeof err === "object" && "response" in err
+              ? (err as { response?: { status?: number } }).response?.status
+              : undefined;
+          const apiError = extractApiError(err);
+          if (status === 403 || apiError?.code === "ERR-PRJ-03") {
+            setDashboardView(null);
+            setViewError(apiError?.message || "Bạn không có quyền xem dashboard này.");
+            setLoadedDashboardId(activeDashboardId);
+            return;
+          }
           if (activeDashboardId === DEFAULT_DASHBOARD_ID) {
             setDashboardView({
               id: activeDashboardId,
@@ -205,9 +217,10 @@ export default function DashboardViewPage() {
           } else {
             setDashboardView(null);
             const message =
-              err instanceof Error && err.message
+              apiError?.message ||
+              (err instanceof Error && err.message
                 ? err.message
-                : "Không thể tải dữ liệu biểu đồ của tài liệu này.";
+                : "Không thể tải dữ liệu biểu đồ của tài liệu này.");
             setViewError(message);
           }
           setLoadedDashboardId(activeDashboardId);
@@ -458,7 +471,10 @@ export default function DashboardViewPage() {
     if (parsedDef.previewType === "TABLEAU") {
       return `${parsedDef.fileName || "Workbook"} · Tableau (${parsedDef.sheets?.length ?? 0} sheet, ${parsedDef.dashboards?.length ?? 0} dashboard)`;
     }
-    const mb = parsedDef.sizeBytes != null ? ` · ${(parsedDef.sizeBytes / (1024 * 1024)).toFixed(2)} MB` : "";
+    const mb =
+      parsedDef.sizeBytes != null
+        ? ` · ${(parsedDef.sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+        : "";
     return `${parsedDef.fileName || wbDisplayName || "Tệp tải lên"}${mb}`;
   }, [parsedDef, wbDisplayName, isDefaultSampleDashboard]);
 
@@ -513,7 +529,7 @@ export default function DashboardViewPage() {
                 {t("dashboard.share")}
               </Button>
             )}
-            {dashboardView?.canDownload !== false && (
+            {!viewError && dashboardView?.canDownload !== false && (
               <Button onClick={() => setExp(true)}>
                 <Download className="size-4" />
                 {t("dashboard.download")}
@@ -583,9 +599,9 @@ export default function DashboardViewPage() {
         <Card className="p-8 text-center text-sm text-muted-foreground">
           Đang tải dữ liệu và biểu đồ của tài liệu...
         </Card>
-      ) : !isDefaultSampleDashboard && viewError ? (
+      ) : viewError ? (
         <Card className="p-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-semibold text-ink">
                 Không thể tải dữ liệu biểu đồ của tài liệu
@@ -624,7 +640,11 @@ export default function DashboardViewPage() {
             const matchCat = tabularCategory === "ALL" || labelVal === tabularCategory;
             const matchQuery =
               !queryLower ||
-              Object.values(row).some((v) => String(v ?? "").toLowerCase().includes(queryLower));
+              Object.values(row).some((v) =>
+                String(v ?? "")
+                  .toLowerCase()
+                  .includes(queryLower),
+              );
             return matchCat && matchQuery;
           });
 
@@ -817,7 +837,9 @@ export default function DashboardViewPage() {
       ) : isCustomWorkbook && parsedDef?.previewType === "TABLEAU" ? (
         <div className="grid gap-4 md:grid-cols-3">
           <Card>
-            <div className="font-semibold text-ink">Dashboards ({parsedDef.dashboards?.length ?? 0})</div>
+            <div className="font-semibold text-ink">
+              Dashboards ({parsedDef.dashboards?.length ?? 0})
+            </div>
             <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
               {(parsedDef.dashboards || []).length > 0 ? (
                 parsedDef.dashboards!.map((d) => <li key={d}>• {d}</li>)
@@ -827,7 +849,9 @@ export default function DashboardViewPage() {
             </ul>
           </Card>
           <Card>
-            <div className="font-semibold text-ink">Worksheets ({parsedDef.sheets?.length ?? 0})</div>
+            <div className="font-semibold text-ink">
+              Worksheets ({parsedDef.sheets?.length ?? 0})
+            </div>
             <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
               {(parsedDef.sheets || []).length > 0 ? (
                 parsedDef.sheets!.map((s) => <li key={s}>• {s}</li>)
@@ -837,7 +861,9 @@ export default function DashboardViewPage() {
             </ul>
           </Card>
           <Card>
-            <div className="font-semibold text-ink">Datasources ({parsedDef.datasources?.length ?? 0})</div>
+            <div className="font-semibold text-ink">
+              Datasources ({parsedDef.datasources?.length ?? 0})
+            </div>
             <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground">
               {(parsedDef.datasources || []).length > 0 ? (
                 parsedDef.datasources!.map((ds) => <li key={ds}>• {ds}</li>)
@@ -862,7 +888,8 @@ export default function DashboardViewPage() {
                 </p>
               ) : (
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Tài liệu này chưa có dữ liệu dạng bảng (.xlsx, .csv, .tsv, .json) để tự động sinh biểu đồ.
+                  Tài liệu này chưa có dữ liệu dạng bảng (.xlsx, .csv, .tsv, .json) để tự động sinh
+                  biểu đồ.
                 </p>
               )}
               {dashboardView?.description && (
@@ -875,7 +902,9 @@ export default function DashboardViewPage() {
               </Button>
               <Button
                 variant="primary"
-                onClick={() => nav(`/workbooks/${dashboardView?.workbookId || activeDashboardId}/versions`)}
+                onClick={() =>
+                  nav(`/workbooks/${dashboardView?.workbookId || activeDashboardId}/versions`)
+                }
               >
                 Lịch sử phiên bản & Tải xuống
               </Button>
@@ -1162,6 +1191,19 @@ export default function DashboardViewPage() {
       />
     </>
   );
+
+  if (viewError) {
+    return (
+      <Card className="p-6 text-center">
+        <div role="alert" className="text-sm font-medium text-red-600">
+          {viewError}
+        </div>
+        <Button className="mt-4" onClick={() => nav("/projects")}>
+          Quay lại Dự án
+        </Button>
+      </Card>
+    );
+  }
 
   return comments ? (
     <SplitScreen

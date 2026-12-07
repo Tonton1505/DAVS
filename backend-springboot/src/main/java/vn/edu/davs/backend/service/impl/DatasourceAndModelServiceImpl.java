@@ -39,6 +39,7 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -59,12 +60,22 @@ import vn.edu.davs.backend.service.NotificationService;
 import vn.edu.davs.backend.service.SecretCryptoService;
 import vn.edu.davs.backend.service.SettingsService;
 import vn.edu.davs.backend.service.StorageService;
+import vn.edu.davs.backend.util.FileUtil;
+import vn.edu.davs.backend.util.WorkbookDataExtractor;
 
 @RequiredArgsConstructor
 @Service
 public class DatasourceAndModelServiceImpl implements DatasourceAndModelService {
 
     private static final long EXTRACT_SUGGEST_ROW_THRESHOLD = 1_000_000L;
+
+    private static final long MAX_DATASOURCE_FILE_BYTES = 500L * 1024L * 1024L;
+
+    private static final long MAX_DATASOURCE_FILE_MB = 500L;
+
+    private static final int MAX_DATASOURCE_PREVIEW_ROWS = 100;
+
+    private static final Set<String> SUPPORTED_UPLOAD_EXTENSIONS = Set.of("xlsx", "xls", "csv", "txt");
 
     private static final Set<String> SUPPORTED_JOIN_TYPES = Set.of(
             "RELATIONSHIP", "INNER", "LEFT", "RIGHT", "FULL", "BLEND"
@@ -262,9 +273,12 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
         if (file == null || file.isEmpty()) {
             throw new DavsException(ErrorCode.ERR_DAT_04);
         }
+        if (file.getSize() > MAX_DATASOURCE_FILE_BYTES) {
+            throw new DavsException(ErrorCode.ERR_PRJ_05, MAX_DATASOURCE_FILE_MB);
+        }
         String origFilename = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "dataset.csv";
-        String lowerName = origFilename.toLowerCase(Locale.ROOT);
-        if (!lowerName.endsWith(".csv") && !lowerName.endsWith(".xlsx") && !lowerName.endsWith(".xls")) {
+        String ext = FileUtil.getFileExtension(origFilename);
+        if (!SUPPORTED_UPLOAD_EXTENSIONS.contains(ext)) {
             throw new DavsException(ErrorCode.ERR_DAT_04);
         }
 
@@ -274,21 +288,14 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
         } catch (IOException ex) {
             throw new DavsException(ErrorCode.ERR_DAT_04);
         }
-
-        // Check corrupted bytes (e.g. null bytes in CSV or invalid header)
-        if (lowerName.endsWith(".csv")) {
-            for (int i = 0; i < Math.min(rawBytes.length, 512); i++) {
-                if (rawBytes[i] == 0x00) {
-                    throw new DavsException(ErrorCode.ERR_DAT_04);
-                }
-            }
+        if (rawBytes.length > MAX_DATASOURCE_FILE_BYTES) {
+            throw new DavsException(ErrorCode.ERR_PRJ_05, MAX_DATASOURCE_FILE_MB);
         }
 
-        String csvContent = new String(rawBytes, StandardCharsets.UTF_8);
         String effectiveName = (name != null && !name.isBlank())
                 ? name.trim()
                 : origFilename.replaceFirst("\\.[^.]+$", "");
-        DiscoveredTableDto parsedTable = parseCsvToTable(effectiveName, csvContent);
+        DiscoveredTableDto parsedTable = parseUploadedFileToTable(effectiveName, ext, rawBytes);
 
         String bucketName = Bucket.DATASETS.getBucketName();
         String objectKey = "datasets/" + UUID.randomUUID() + "-" + origFilename;
@@ -313,7 +320,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
 
         String resolvedType = connectorType != null && !connectorType.isBlank()
                 ? connectorType.trim().toUpperCase(Locale.ROOT)
-                : (lowerName.endsWith(".csv") ? "CSV" : "EXCEL");
+                : ("csv".equals(ext) || "txt".equals(ext) ? "CSV" : "EXCEL");
         String effectiveMode = normalizeMode(mode, parsedTable.rowCount());
 
         UUID dsId = repository.insertDatasource(
@@ -366,8 +373,8 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     @Transactional(readOnly = true)
     @Override
     public List<DiscoveredTableDto> listTables(UUID datasourceId) {
-        getDatasource(datasourceId);
-        return repository.findTablesByDatasource(datasourceId);
+        DatasourceDto ds = getDatasource(datasourceId);
+        return resolvePhysicalTables(ds);
     }
 
 
@@ -378,7 +385,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     public DataModelDto getDataModel(UUID datasourceId) {
         DatasourceDto ds = getDatasource(datasourceId);
         IDatasourceDao.StoredModelRecord stored = repository.findDataModel(datasourceId).orElse(null);
-        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(datasourceId);
+        List<DiscoveredTableDto> physicalTables = resolvePhysicalTables(ds);
 
         List<DataModelDto.ModelTableDto> tables = stored != null && !stored.tables().isEmpty()
                 ? stored.tables()
@@ -407,7 +414,8 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     @Override
     public DataModelDto saveDataModel(UUID datasourceId, SaveDataModelRequest request, DavsUser actor) {
         DatasourceDto ds = getDatasource(datasourceId);
-        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(datasourceId);
+        List<DiscoveredTableDto> physicalTables = resolvePhysicalTables(ds);
+        List<DiscoveredTableDto> referencedTables = collectReferencedTables(datasourceId, physicalTables, request.relationships());
 
         List<DataModelDto.ModelTableDto> tables = request.tables() != null && !request.tables().isEmpty()
                 ? request.tables()
@@ -421,7 +429,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
                 datasourceId,
                 request.relationships(),
                 normalizedFields,
-                physicalTables
+                referencedTables
         );
 
         repository.upsertDataModel(datasourceId, tables, validatedRels, normalizedFields, actor.getId());
@@ -448,8 +456,8 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     @Transactional(readOnly = true)
     @Override
     public List<DataModelDto.ModelRelationshipDto> suggestRelationships(UUID datasourceId) {
-        getDatasource(datasourceId);
-        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(datasourceId);
+        DatasourceDto ds = getDatasource(datasourceId);
+        List<DiscoveredTableDto> physicalTables = resolvePhysicalTables(ds);
         return computeSuggestedRelationships(datasourceId, physicalTables);
     }
 
@@ -457,15 +465,20 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     @Transactional(readOnly = true)
     @Override
     public ModelPreviewResponse previewDataModel(UUID datasourceId, SaveDataModelRequest request) {
-        getDatasource(datasourceId);
-        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(datasourceId);
+        DatasourceDto ds = getDatasource(datasourceId);
+        List<DiscoveredTableDto> physicalTables = resolvePhysicalTables(ds);
         List<DataModelDto.ModelFieldDto> fields = normalizeModelFields(
                 request != null && request.fields() != null && !request.fields().isEmpty()
                         ? request.fields()
                         : toDefaultModelFields(physicalTables)
         );
         if (request != null && request.relationships() != null) {
-            validateAndNormalizeRelationships(datasourceId, request.relationships(), fields, physicalTables);
+            List<DiscoveredTableDto> referencedTables = collectReferencedTables(
+                    datasourceId,
+                    physicalTables,
+                    request.relationships()
+            );
+            validateAndNormalizeRelationships(datasourceId, request.relationships(), fields, referencedTables);
         }
 
         List<DataModelDto.ModelFieldDto> visibleFields = fields.stream()
@@ -492,7 +505,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
 
         repository.updateMode(datasourceId, nextMode);
         if ("EXTRACT".equals(nextMode)) {
-            List<DiscoveredTableDto> tables = repository.findTablesByDatasource(datasourceId);
+            List<DiscoveredTableDto> tables = resolvePhysicalTables(before);
             List<Map<String, Object>> rows = tables.isEmpty() ? List.of() : tables.get(0).previewRows();
             repository.upsertExtractSnapshot(datasourceId, before.rowCount(), rows);
         }
@@ -614,7 +627,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
             return repository.findRefreshRunById(runId).orElseThrow();
         }
 
-        List<DiscoveredTableDto> tables = repository.findTablesByDatasource(datasourceId);
+        List<DiscoveredTableDto> tables = resolvePhysicalTables(ds);
         List<Map<String, Object>> rows = tables.isEmpty() ? List.of() : tables.get(0).previewRows();
         long rowCount = Math.max(ds.rowCount(), rows.size());
 
@@ -944,7 +957,44 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     }
 
 
-    private static List<DiscoveredTableDto> buildDefaultDatabaseTables(long estimatedRowCount) {
+    private List<DiscoveredTableDto> resolvePhysicalTables(DatasourceDto ds) {
+        List<DiscoveredTableDto> physicalTables = repository.findTablesByDatasource(ds.id());
+        if (physicalTables.isEmpty() && isDatabaseConnector(ds.connectorType())) {
+            return buildDefaultDatabaseTables(Math.max(ds.rowCount(), 100L));
+        }
+        return physicalTables;
+    }
+
+    private List<DiscoveredTableDto> collectReferencedTables(
+            UUID primaryDatasourceId,
+            List<DiscoveredTableDto> primaryTables,
+            List<DataModelDto.ModelRelationshipDto> rels
+    ) {
+        if (rels == null || rels.isEmpty()) {
+            return primaryTables;
+        }
+        List<DiscoveredTableDto> all = new ArrayList<>(primaryTables);
+        Set<UUID> loadedIds = new LinkedHashSet<>();
+        loadedIds.add(primaryDatasourceId);
+        for (DataModelDto.ModelRelationshipDto rel : rels) {
+            for (UUID refId : new UUID[]{rel.leftDatasourceId(), rel.rightDatasourceId()}) {
+                if (refId != null && loadedIds.add(refId)) {
+                    repository.findById(refId).ifPresent(ds -> all.addAll(resolvePhysicalTables(ds)));
+                }
+            }
+        }
+        return all;
+    }
+
+    private static boolean isDatabaseConnector(String connectorType) {
+        if (connectorType == null) {
+            return false;
+        }
+        String upper = connectorType.trim().toUpperCase(Locale.ROOT);
+        return "POSTGRESQL".equals(upper) || "SQLSERVER".equals(upper) || "MYSQL".equals(upper);
+    }
+
+    public static List<DiscoveredTableDto> buildDefaultDatabaseTables(long estimatedRowCount) {
         String suggested = suggestMode(estimatedRowCount);
         DiscoveredTableDto orders = new DiscoveredTableDto(
                 "DonHang",
@@ -1031,9 +1081,139 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
             case "DATE" -> "Date";
             case "DATETIME", "DATE & TIME", "TIMESTAMP" -> "Date & Time";
             case "BOOLEAN", "BOOL" -> "Boolean";
+            case "GEOGRAPHIC", "GEO", "GEOMETRY", "GEOGRAPHY" -> "Geographic";
             default -> "String";
         };
     }
+
+    private static DiscoveredTableDto parseUploadedFileToTable(String tableName, String ext, byte[] rawBytes) {
+        if (rawBytes == null || rawBytes.length == 0) {
+            throw new DavsException(ErrorCode.ERR_DAT_04);
+        }
+        if ("xlsx".equals(ext)) {
+            if (!isZipArchive(rawBytes)) {
+                throw new DavsException(ErrorCode.ERR_DAT_04);
+            }
+            return parseXlsxBytesToTable(tableName, rawBytes);
+        }
+        if ("xls".equals(ext)) {
+            if (isZipArchive(rawBytes)) {
+                return parseXlsxBytesToTable(tableName, rawBytes);
+            }
+            if (isOle2CompoundFile(rawBytes)) {
+                return buildDefaultDatabaseTables(100L).get(0);
+            }
+            rejectNullBytes(rawBytes);
+            String textContent = new String(rawBytes, StandardCharsets.UTF_8);
+            return parseCsvToTable(tableName, textContent);
+        }
+        rejectNullBytes(rawBytes);
+        String textContent = new String(rawBytes, StandardCharsets.UTF_8);
+        return parseCsvToTable(tableName, textContent);
+    }
+
+
+    private static DiscoveredTableDto parseXlsxBytesToTable(String tableName, byte[] rawBytes) {
+        try {
+            WorkbookDataExtractor.TabularData extracted = WorkbookDataExtractor.extractXlsxTabular(rawBytes);
+            if (extracted == null || extracted.columns().isEmpty() || extracted.rows().isEmpty()) {
+                throw new DavsException(ErrorCode.ERR_DAT_04);
+            }
+            return toDiscoveredTable(tableName, extracted.columns(), extracted.rows(), extracted.totalRows());
+        } catch (DavsException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new DavsException(ErrorCode.ERR_DAT_04);
+        }
+    }
+
+
+    private static DiscoveredTableDto toDiscoveredTable(
+            String tableName,
+            List<String> headers,
+            List<Map<String, Object>> rawRows,
+            long totalRows
+    ) {
+        int previewLimit = Math.min(rawRows.size(), MAX_DATASOURCE_PREVIEW_ROWS);
+        List<Map<String, Object>> rows = new ArrayList<>(previewLimit);
+        for (int i = 0; i < previewLimit; i++) {
+            Map<String, Object> src = rawRows.get(i);
+            Map<String, Object> typedRow = new LinkedHashMap<>();
+            for (String h : headers) {
+                Object val = src.get(h);
+                typedRow.put(h, parseCellValue(val != null ? String.valueOf(val).trim() : ""));
+            }
+            rows.add(typedRow);
+        }
+        List<DiscoveredTableDto.ColumnSchemaDto> columns = new ArrayList<>(headers.size());
+        for (String h : headers) {
+            String inferredType = inferColumnType(h, rows);
+            columns.add(new DiscoveredTableDto.ColumnSchemaDto(
+                    h,
+                    inferredType,
+                    inferDefaultRole(h, inferredType)
+            ));
+        }
+        long effectiveTotal = Math.max(totalRows, rows.size());
+        return new DiscoveredTableDto(
+                sanitizeTableName(tableName),
+                "public",
+                effectiveTotal,
+                suggestMode(effectiveTotal),
+                columns,
+                rows
+        );
+    }
+
+
+    private static void rejectNullBytes(byte[] rawBytes) {
+        int limit = Math.min(rawBytes.length, 512);
+        for (int i = 0; i < limit; i++) {
+            if (rawBytes[i] == 0x00) {
+                throw new DavsException(ErrorCode.ERR_DAT_04);
+            }
+        }
+    }
+
+
+    private static boolean isZipArchive(byte[] bytes) {
+        return bytes.length >= 4
+                && bytes[0] == 'P'
+                && bytes[1] == 'K'
+                && ((bytes[2] == 0x03 && bytes[3] == 0x04) || (bytes[2] == 0x05 && bytes[3] == 0x06));
+    }
+
+
+    private static boolean isOle2CompoundFile(byte[] bytes) {
+        return bytes.length >= 8
+                && bytes[0] == (byte) 0xD0
+                && bytes[1] == (byte) 0xCF
+                && bytes[2] == (byte) 0x11
+                && bytes[3] == (byte) 0xE0;
+    }
+
+
+    private static String sanitizeTableName(String tableName) {
+        if (tableName == null || tableName.isBlank()) {
+            return "dataset";
+        }
+        String cleaned = tableName.trim().replaceAll("[^a-zA-Z0-9_]", "_");
+        return cleaned.isBlank() ? "dataset" : cleaned;
+    }
+
+
+    private static char detectDelimiter(String headerLine) {
+        if (!headerLine.contains(",")) {
+            if (headerLine.contains("\t")) {
+                return '\t';
+            }
+            if (headerLine.contains(";")) {
+                return ';';
+            }
+        }
+        return ',';
+    }
+
 
     public static DiscoveredTableDto parseCsvToTable(String tableName, String csvContent) {
         if (csvContent == null || csvContent.isBlank()) {
@@ -1056,24 +1236,26 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
             throw new DavsException(ErrorCode.ERR_DAT_04);
         }
 
-        String[] headers = nonEmptyLines.get(0).split(",", -1);
-        if (headers.length == 0 || headers[0].trim().isEmpty()) {
+        char delimiter = detectDelimiter(nonEmptyLines.get(0));
+        List<String> headerTokens = WorkbookDataExtractor.splitCsvLine(nonEmptyLines.get(0), delimiter);
+        if (headerTokens.isEmpty() || headerTokens.get(0).trim().isEmpty()) {
             throw new DavsException(ErrorCode.ERR_DAT_04);
         }
-        for (int i = 0; i < headers.length; i++) {
-            headers[i] = headers[i].trim();
+        List<String> headers = new ArrayList<>(headerTokens.size());
+        for (String h : headerTokens) {
+            headers.add(h.trim());
         }
 
         List<Map<String, Object>> rows = new ArrayList<>();
         for (int r = 1; r < nonEmptyLines.size(); r++) {
-            String[] values = nonEmptyLines.get(r).split(",", -1);
-            if (values.length != headers.length) {
+            List<String> values = WorkbookDataExtractor.splitCsvLine(nonEmptyLines.get(r), delimiter);
+            if (values.size() != headers.size()) {
                 throw new DavsException(ErrorCode.ERR_DAT_04);
             }
             Map<String, Object> row = new LinkedHashMap<>();
-            for (int c = 0; c < headers.length; c++) {
-                String raw = values[c].trim();
-                row.put(headers[c], parseCellValue(raw));
+            for (int c = 0; c < headers.size(); c++) {
+                String raw = values.get(c).trim();
+                row.put(headers.get(c), parseCellValue(raw));
             }
             rows.add(row);
         }
@@ -1089,7 +1271,7 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
         }
 
         return new DiscoveredTableDto(
-                tableName.replaceAll("[^a-zA-Z0-9_]", "_"),
+                sanitizeTableName(tableName),
                 "public",
                 rows.size(),
                 suggestMode(rows.size()),

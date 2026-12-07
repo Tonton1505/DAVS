@@ -1,6 +1,7 @@
 package vn.edu.davs.backend.rest;
 
 import vn.edu.davs.backend.dto.AcceptTermsRequest;
+import vn.edu.davs.backend.dto.ActivateInviteRequest;
 import vn.edu.davs.backend.dto.AuthTokenResponse;
 import vn.edu.davs.backend.dto.AuthUserDto;
 import vn.edu.davs.backend.dto.LoginRequest;
@@ -103,6 +104,10 @@ public interface AuthRest {
             @AuthenticationPrincipal DavsUser principal,
             @RequestBody AcceptTermsRequest request
     );
+
+
+    @PostMapping("/activate-invite")
+    ResponseEntity<AuthUserDto> activateInvite(@Valid @RequestBody ActivateInviteRequest request);
 
 
     @PostMapping("/refresh")

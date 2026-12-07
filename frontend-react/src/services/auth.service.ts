@@ -74,6 +74,14 @@ export const authApi = {
     const { data } = await client.post<AuthUserDto>("/v1/auth/accept-terms", { accepted });
     return data;
   },
+  async activateInvite(payload: {
+    token: string;
+    password: string;
+    acceptTerms: boolean;
+  }): Promise<AuthUserDto> {
+    const { data } = await client.post<AuthUserDto>("/v1/auth/activate-invite", payload);
+    return data;
+  },
   async refresh(): Promise<AuthTokenResponse> {
     const { data } = await client.post<AuthTokenResponse>("/v1/auth/refresh", {});
     return data;

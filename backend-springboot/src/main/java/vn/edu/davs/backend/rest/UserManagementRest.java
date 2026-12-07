@@ -1,5 +1,6 @@
 package vn.edu.davs.backend.rest;
 
+import vn.edu.davs.backend.dto.ActivationLinkResponse;
 import vn.edu.davs.backend.dto.BatchUpdateUserRoleRequest;
 import vn.edu.davs.backend.dto.PageResponse;
 import vn.edu.davs.backend.dto.UpdateUserRoleRequest;
@@ -63,7 +64,7 @@ public interface UserManagementRest {
     );
 
 
-    @PostMapping("/{id}/deactivate")
+    @PostMapping({"/{id}/deactivate", "/{id}/disable"})
     @PreAuthorize("hasRole('SITE_ADMIN')")
     ResponseEntity<UserManagementDto> deactivateUser(
             @AuthenticationPrincipal DavsUser actor,
@@ -71,7 +72,7 @@ public interface UserManagementRest {
     );
 
 
-    @PostMapping("/{id}/activate")
+    @PostMapping({"/{id}/activate", "/{id}/enable"})
     @PreAuthorize("hasRole('SITE_ADMIN')")
     ResponseEntity<UserManagementDto> activateUser(
             @AuthenticationPrincipal DavsUser actor,
@@ -82,6 +83,14 @@ public interface UserManagementRest {
     @PostMapping("/{id}/resend-invite")
     @PreAuthorize("hasRole('SITE_ADMIN')")
     ResponseEntity<UserManagementDto> resendInvite(
+            @AuthenticationPrincipal DavsUser actor,
+            @PathVariable UUID id
+    );
+
+
+    @PostMapping("/{id}/activation-link")
+    @PreAuthorize("hasRole('SITE_ADMIN')")
+    ResponseEntity<ActivationLinkResponse> generateActivationLink(
             @AuthenticationPrincipal DavsUser actor,
             @PathVariable UUID id
     );

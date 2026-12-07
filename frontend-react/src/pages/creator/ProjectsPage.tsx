@@ -220,22 +220,36 @@ export default function ProjectsPage() {
     }
   };
 
-  // Delete Project Submit
+  // Delete Project / Workbook Submit
   const handleDeleteSubmit = async () => {
     if (!deleteTarget) return;
+    const isWorkbook = deleteTarget.resourceType === "WORKBOOK";
     if (confirmDeleteName.trim() !== deleteTarget.name) {
-      toast("Tên xác nhận phải trùng khớp với tên dự án", "error");
+      toast(
+        isWorkbook
+          ? "Tên xác nhận phải trùng khớp với tên workbook"
+          : "Tên xác nhận phải trùng khớp với tên dự án",
+        "error",
+      );
       return;
     }
     setDeleteSubmitting(true);
     try {
-      await projectService.deleteProject(deleteTarget.id, confirmDeleteName.trim());
-      toast("Đã chuyển dự án vào thùng rác");
+      if (isWorkbook) {
+        await workbookService.deleteWorkbook(deleteTarget.id);
+        toast(`Đã xóa workbook "${deleteTarget.name}"`);
+      } else {
+        await projectService.deleteProject(deleteTarget.id, confirmDeleteName.trim());
+        toast("Đã chuyển dự án vào thùng rác");
+      }
       setDeleteTarget(null);
       fetchContent();
     } catch (err) {
       const parsed = extractApiError(err);
-      toast(parsed?.message || "Xóa dự án thất bại", "error");
+      toast(
+        parsed?.message || (isWorkbook ? "Xóa workbook thất bại" : "Xóa dự án thất bại"),
+        "error",
+      );
     } finally {
       setDeleteSubmitting(false);
     }
@@ -617,11 +631,11 @@ export default function ProjectsPage() {
                           <Archive className="size-4" />
                         </button>
                       )}
-                      {item.allowedActions.includes("DELETE") && isFolder && (
+                      {item.allowedActions.includes("DELETE") && (
                         <button
                           type="button"
                           className="p-1.5 rounded hover:bg-red-50 text-red-600"
-                          title="Xóa dự án"
+                          title={isFolder ? "Xóa dự án" : "Xóa workbook"}
                           onClick={() => {
                             setDeleteTarget(item);
                             setConfirmDeleteName("");

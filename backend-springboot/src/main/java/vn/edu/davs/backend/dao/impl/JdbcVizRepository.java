@@ -119,12 +119,21 @@ public class JdbcVizRepository implements VizRepository {
         UUID id = rs.getObject("id", UUID.class);
         UUID workbookId = rs.getObject("workbook_id", UUID.class);
         String name = rs.getString("name");
-        ChartType chartType = ChartType.valueOf(rs.getString("chart_type"));
+        ChartType chartType = ChartType.fromStringOrDefault(rs.getString("chart_type"), ChartType.BAR);
         Map<String, Object> definition = fromJson(rs.getString("definition"), new TypeReference<>() {});
         TooltipConfigDto tooltipConfig = fromJson(rs.getString("tooltip_config"), new TypeReference<>() {});
         Instant createdAt = rs.getTimestamp("created_at").toInstant();
         Instant updatedAt = rs.getTimestamp("updated_at").toInstant();
-        return new SheetDto(id, workbookId, name, chartType, definition, tooltipConfig, createdAt, updatedAt);
+        return new SheetDto(
+                id,
+                workbookId,
+                name,
+                chartType,
+                definition != null ? definition : Map.of(),
+                tooltipConfig,
+                createdAt,
+                updatedAt
+        );
     }
 
     // =========================================================================

@@ -284,6 +284,14 @@ public class WorkbookDaoImpl implements IWorkbookDao {
     }
 
     @Override
+    public void softDeleteWorkbook(UUID workbookId) {
+        jdbcTemplate.update(
+                "UPDATE workbooks SET deleted_at = now(), updated_at = now() WHERE id = ? AND deleted_at IS NULL",
+                workbookId
+        );
+    }
+
+    @Override
     public int countOtherVersionsUsingObjectKey(UUID workbookId, String objectKey, UUID excludeVersionId) {
         Integer count = jdbcTemplate.queryForObject(
                 """

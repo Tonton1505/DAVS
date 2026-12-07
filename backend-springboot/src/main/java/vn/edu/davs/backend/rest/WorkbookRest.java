@@ -1,6 +1,7 @@
 package vn.edu.davs.backend.rest;
 
 import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
+import vn.edu.davs.backend.dto.WorkbookDatasetDto;
 import vn.edu.davs.backend.dto.WorkbookDto;
 import vn.edu.davs.backend.dto.WorkbookVersionDto;
 import vn.edu.davs.backend.model.DavsUser;
@@ -52,6 +53,13 @@ public interface WorkbookRest {
     );
 
 
+    @GetMapping("/workbooks/{id}/dataset")
+    ResponseEntity<WorkbookDatasetDto> getWorkbookDataset(
+            @PathVariable("id") UUID workbookId,
+            @AuthenticationPrincipal DavsUser actor
+    );
+
+
     @GetMapping("/workbooks/{id}/versions")
     ResponseEntity<List<WorkbookVersionDto>> listVersions(
             @PathVariable("id") UUID workbookId,
@@ -80,6 +88,13 @@ public interface WorkbookRest {
     ResponseEntity<Void> deleteVersion(
             @PathVariable("id") UUID workbookId,
             @PathVariable("v") int versionNumber,
+            @AuthenticationPrincipal DavsUser actor
+    );
+
+
+    @DeleteMapping("/workbooks/{id}")
+    ResponseEntity<Void> deleteWorkbook(
+            @PathVariable("id") UUID workbookId,
             @AuthenticationPrincipal DavsUser actor
     );
 }
