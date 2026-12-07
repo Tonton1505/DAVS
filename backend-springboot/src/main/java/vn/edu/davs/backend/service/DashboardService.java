@@ -60,7 +60,7 @@ public interface DashboardService {
     DashboardDto create(CreateDashboardRequest request, DavsUser actor);
 
 
-    @Transactional(readOnly = true)
+    @Transactional
     DashboardViewDto getDashboardView(UUID dashboardId, DavsUser actor);
 
 

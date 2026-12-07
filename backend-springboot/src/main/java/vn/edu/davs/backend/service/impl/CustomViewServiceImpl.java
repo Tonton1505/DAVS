@@ -132,22 +132,34 @@ public class CustomViewServiceImpl implements CustomViewService {
         // UC20 [2b]: Check PUBLISH permission in target project (ERR-PRJ-03)
         ResourceRef targetProjectRef = new ResourceRef(ResourceType.PROJECT, request.targetProjectId());
         if (!permissionService.can(actor, Capability.PUBLISH, targetProjectRef)) {
-            throw new DavsException(ErrorCode.ERR_PRJ_03, "Bạn không có quyền Xuất bản (PUBLISH) tại dự án đích");
+            throw DavsException.withMessage(
+                    ErrorCode.ERR_PRJ_03,
+                    "Bạn không có quyền Xuất bản (PUBLISH) tại dự án đích.",
+                    List.of()
+            );
         }
 
         IWorkbookDao.WorkbookRow source = workbookRepository.findById(request.sourceWorkbookId())
                 .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_03, "Không tìm thấy workbook nguồn"));
 
         if (workbookRepository.findActiveByProjectAndName(request.targetProjectId(), request.newName()).isPresent()) {
-            throw new DavsException(ErrorCode.ERR_PRJ_06, "Tên workbook đã tồn tại trong dự án đích");
+            throw DavsException.withMessage(
+                    ErrorCode.ERR_PRJ_06,
+                    "Workbook cùng tên đã tồn tại trong dự án đích. Vui lòng chọn tên khác.",
+                    List.of()
+            );
         }
+
+        String sourceDefinition = workbookRepository.findDefinitionById(source.id())
+                .filter(d -> d != null && !d.isBlank())
+                .orElse("{}");
 
         UUID copyId = workbookRepository.insertWorkbook(
                 request.targetProjectId(),
                 request.newName(),
                 request.description() != null ? request.description() : source.description(),
                 actor.getId(),
-                "{}",
+                sourceDefinition,
                 false
         );
         IWorkbookDao.WorkbookRow savedRow = workbookRepository.findById(copyId)

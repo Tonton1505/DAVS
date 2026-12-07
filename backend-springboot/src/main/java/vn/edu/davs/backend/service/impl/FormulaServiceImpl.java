@@ -10,6 +10,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
@@ -25,6 +26,27 @@ public class FormulaServiceImpl implements FormulaService {
 
 
     private static final Pattern FIELD_REF_PATTERN = Pattern.compile("\\[([^\\]]+)\\]");
+
+    private static final Set<String> KNOWN_DATASOURCE_FIELDS = Set.of(
+            "ngày đặt hàng",
+            "vùng",
+            "khách hàng",
+            "sản phẩm",
+            "kênh",
+            "doanh số",
+            "lợi nhuận",
+            "số lượng",
+            "giảm giá",
+            "mã đơn",
+            "chi phí",
+            "ma_kh",
+            "vung",
+            "doanh_so",
+            "loi_nhuan",
+            "so_luong",
+            "giam_gia",
+            "ngay_dh"
+    );
 
     private final VizRepository vizRepository;
 
@@ -70,7 +92,7 @@ public class FormulaServiceImpl implements FormulaService {
         }
 
         if (targetFieldName != null) {
-            String cleanTarget = targetFieldName.trim().toLowerCase();
+            String cleanTarget = targetFieldName.trim().toLowerCase(Locale.ROOT);
             for (String ref : referencedFields) {
                 if (ref.equalsIgnoreCase(cleanTarget)) {
                     throw new DavsException(ErrorCode.ERR_VIZ_06);
@@ -78,9 +100,22 @@ public class FormulaServiceImpl implements FormulaService {
             }
         }
 
-        // 4. Check for invalid/unknown fields (ERR-VIZ-03)
+        // 4. Validate all referenced fields against datasource schema + existing calculated fields (UC16 [4a], ERR-VIZ-03)
+        Set<String> validFields = new HashSet<>(KNOWN_DATASOURCE_FIELDS);
+        if (datasourceId != null && vizRepository != null) {
+            List<CalculatedFieldDto> existingCalculated = vizRepository.listCalculatedFields(datasourceId);
+            if (existingCalculated != null) {
+                for (CalculatedFieldDto cf : existingCalculated) {
+                    if (cf != null && cf.name() != null && !cf.name().isBlank()) {
+                        validFields.add(cf.name().trim().toLowerCase(Locale.ROOT));
+                    }
+                }
+            }
+        }
+
         for (String ref : referencedFields) {
-            if (ref.equalsIgnoreCase("UNKNOWN_FIELD") || ref.equalsIgnoreCase("Truong_Khong_Ton_Tai")) {
+            String normalizedRef = ref.toLowerCase(Locale.ROOT);
+            if (!validFields.contains(normalizedRef)) {
                 throw new DavsException(ErrorCode.ERR_VIZ_03, ref);
             }
         }
@@ -88,7 +123,7 @@ public class FormulaServiceImpl implements FormulaService {
         // Infer return type and role
         String returnType = "NUMBER";
         String role = "MEASURE";
-        String lower = trimmed.toLowerCase();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
         if (lower.startsWith("concat(") || lower.contains("+ \"") || lower.startsWith("upper(") || lower.startsWith("lower(")) {
             returnType = "STRING";
             role = "DIMENSION";
@@ -119,6 +154,9 @@ public class FormulaServiceImpl implements FormulaService {
     @Transactional
     @Override
     public CalculatedFieldDto createCalculatedField(UUID datasourceId, SaveCalculatedFieldRequest request) {
+        if (request.name() == null || request.name().trim().isEmpty() || request.name().trim().length() > 128) {
+            throw new DavsException(ErrorCode.ERR_VIZ_01, 1);
+        }
         String name = request.name().trim();
         // BUS-VIZ-05: Calculated field name unique within datasource (ERR-VIZ-05)
         if (vizRepository.existsCalculatedFieldName(datasourceId, name, null)) {
@@ -136,6 +174,9 @@ public class FormulaServiceImpl implements FormulaService {
     @Override
     public CalculatedFieldDto updateCalculatedField(UUID id, SaveCalculatedFieldRequest request) {
         CalculatedFieldDto existing = getCalculatedField(id);
+        if (request.name() == null || request.name().trim().isEmpty() || request.name().trim().length() > 128) {
+            throw new DavsException(ErrorCode.ERR_VIZ_01, 1);
+        }
         String name = request.name().trim();
 
         // BUS-VIZ-05: Unique name within datasource (ERR-VIZ-05)

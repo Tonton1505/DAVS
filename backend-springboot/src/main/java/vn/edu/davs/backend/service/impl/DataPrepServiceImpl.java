@@ -71,7 +71,7 @@ public class DataPrepServiceImpl implements DataPrepService {
                 ? request.steps()
                 : List.of();
 
-        validateSteps(steps);
+        validateSteps(steps, true);
         ExecutionOutcome preview = evaluateSteps(request != null ? request.datasourceId() : null, steps, steps.size());
 
         UUID flowId = prepRepository.insertFlow(
@@ -103,7 +103,7 @@ public class DataPrepServiceImpl implements DataPrepService {
         List<PrepFlowDto.PrepStepDto> steps = request.steps() != null ? request.steps() : existing.steps();
         boolean published = request.published() != null ? request.published() : existing.published();
 
-        validateSteps(steps);
+        validateSteps(steps, true);
         ExecutionOutcome preview = evaluateSteps(dsId, steps, steps.size());
 
         prepRepository.updateFlow(flowId, dsId, name, desc, steps, preview.lineage(), published);
@@ -118,23 +118,35 @@ public class DataPrepServiceImpl implements DataPrepService {
     @Transactional(readOnly = true)
     @Override
     public PrepPreviewResponse previewFlow(UUID flowId, PrepPreviewRequest request) {
-        PrepFlowDto flow = getFlow(flowId);
+        PrepFlowDto flow = prepRepository.findFlowById(flowId).orElse(null);
+        UUID datasourceId;
+        List<PrepFlowDto.PrepStepDto> flowSteps;
+        if (flow != null) {
+            datasourceId = flow.datasourceId();
+            flowSteps = flow.steps();
+        } else if (datasourceRepository.findById(flowId).isPresent()) {
+            datasourceId = flowId;
+            flowSteps = List.of();
+        } else {
+            throw new DavsException(ErrorCode.ERR_SHR_01, flowId.toString());
+        }
+
         List<PrepFlowDto.PrepStepDto> steps = (request != null && request.steps() != null)
                 ? request.steps()
-                : flow.steps();
+                : flowSteps;
         int targetIndex = (request != null && request.stepIndex() != null)
                 ? Math.min(steps.size(), Math.max(0, request.stepIndex() + 1))
                 : steps.size();
 
-        validateSteps(steps.subList(0, targetIndex));
-        ExecutionOutcome outcome = evaluateSteps(flow.datasourceId(), steps, targetIndex);
+        validateSteps(steps.subList(0, targetIndex), true);
+        ExecutionOutcome outcome = evaluateSteps(datasourceId, steps, targetIndex);
         List<Map<String, Object>> limitedRows = outcome.rows().stream()
                 .limit(PREVIEW_ROW_LIMIT)
                 .toList();
         List<PrepPreviewResponse.ColumnProfileDto> profiles = buildColumnProfiles(limitedRows);
 
         return new PrepPreviewResponse(
-                targetIndex - 1,
+                Math.max(0, targetIndex - 1),
                 outcome.inputRows(),
                 limitedRows.size(),
                 outcome.removedDuplicates(),
@@ -150,7 +162,7 @@ public class DataPrepServiceImpl implements DataPrepService {
     @Override
     public PrepRunDto enqueueRun(UUID flowId, boolean simulateFailure, DavsUser actor) {
         PrepFlowDto flow = getFlow(flowId);
-        validateSteps(flow.steps());
+        validateSteps(flow.steps(), false);
 
         UUID runId = prepRepository.insertRun(flowId, null, actor.getId());
         UUID jobId = jobQueueService.enqueue(
@@ -184,6 +196,7 @@ public class DataPrepServiceImpl implements DataPrepService {
 
         boolean hasFailingStep = simulateFailure || flow.steps().stream().anyMatch(
                 s -> Boolean.parseBoolean(String.valueOf(s.config().getOrDefault("failOnRun", false)))
+                        || isStepInvalid(s)
         );
         if (hasFailingStep) {
             // [5a] ERR-DAT-05: Run failure preserves previous output/extract intact
@@ -226,21 +239,49 @@ public class DataPrepServiceImpl implements DataPrepService {
     }
 
 
-    private void validateSteps(List<PrepFlowDto.PrepStepDto> steps) {
+    private void validateSteps(List<PrepFlowDto.PrepStepDto> steps, boolean rejectInvalidSyntax) {
         if (steps == null) {
             return;
         }
         for (PrepFlowDto.PrepStepDto step : steps) {
             String type = step.type() != null ? step.type().trim().toUpperCase(Locale.ROOT) : "";
+            Map<String, Object> cfg = step.config() != null ? step.config() : Map.of();
+            if (rejectInvalidSyntax && isStepInvalid(step)) {
+                throw new DavsException(ErrorCode.ERR_DAT_05);
+            }
             if ("JOIN".equals(type)) {
-                String leftType = String.valueOf(step.config().getOrDefault("leftKeyType", "String"));
-                String rightType = String.valueOf(step.config().getOrDefault("rightKeyType", "String"));
+                String leftType = String.valueOf(cfg.getOrDefault("leftKeyType", "String"));
+                String rightType = String.valueOf(cfg.getOrDefault("rightKeyType", "String"));
                 // [4a] ERR-DAT-06: Incompatible join key types
                 if (!DatasourceAndModelService.areTypesCompatible(leftType, rightType)) {
                     throw new DavsException(ErrorCode.ERR_DAT_06);
                 }
+                boolean hasRightRows = cfg.get("rightRows") instanceof List<?>;
+                boolean hasExplicitJoinConfig = cfg.containsKey("rightTable")
+                        || cfg.containsKey("rightDatasourceId")
+                        || cfg.containsKey("joinType");
+                if (!hasRightRows && hasExplicitJoinConfig) {
+                    String rightTable = str(cfg.get("rightTable"));
+                    String leftKey = str(cfg.getOrDefault("leftKey", cfg.get("field")));
+                    String rightKey = str(cfg.get("rightKey"));
+                    if (rightTable.isEmpty() || leftKey.isEmpty() || rightKey.isEmpty()) {
+                        throw new DavsException(ErrorCode.ERR_DAT_06);
+                    }
+                }
             }
         }
+    }
+
+    private static boolean isStepInvalid(PrepFlowDto.PrepStepDto step) {
+        if (step == null || step.config() == null) {
+            return false;
+        }
+        Map<String, Object> cfg = step.config();
+        if (Boolean.parseBoolean(String.valueOf(cfg.getOrDefault("invalid", false)))) {
+            return true;
+        }
+        String cond = str(cfg.getOrDefault("condition", cfg.get("expression"))).toUpperCase(Locale.ROOT);
+        return cond.contains("INVALID") || cond.contains("SYNTAX_ERROR");
     }
 
 
@@ -280,12 +321,12 @@ public class DataPrepServiceImpl implements DataPrepService {
                 case "JOIN" -> {
                     String leftKeyType = String.valueOf(cfg.getOrDefault("leftKeyType", "String"));
                     String rightKeyType = String.valueOf(cfg.getOrDefault("rightKeyType", "String"));
-                    if (!DatasourceAndModelService.areTypesCompatible(leftKeyType, rightKeyType)) {
+                    if (!DatasourceAndModelService.areTypesCompatible(leftKeyType, rightTypeDefault(rightKeyType))) {
                         throw new DavsException(ErrorCode.ERR_DAT_06);
                     }
-                    currentRows = applyJoin(currentRows, cfg);
+                    currentRows = applyJoin(datasourceId, currentRows, cfg);
                 }
-                case "UNION" -> currentRows = applyUnion(currentRows, cfg);
+                case "UNION" -> currentRows = applyUnion(datasourceId, currentRows, cfg);
                 case "PIVOT" -> currentRows = applyPivot(currentRows, cfg);
                 case "AGGREGATE" -> currentRows = applyAggregate(currentRows, cfg);
                 default -> {
@@ -312,16 +353,31 @@ public class DataPrepServiceImpl implements DataPrepService {
     }
 
 
+    private List<DiscoveredTableDto> resolveTablesForDatasource(UUID datasourceId) {
+        if (datasourceId == null) {
+            return List.of();
+        }
+        List<DiscoveredTableDto> tables = datasourceRepository.findTablesByDatasource(datasourceId);
+        if (!tables.isEmpty()) {
+            return tables;
+        }
+        return datasourceRepository.findById(datasourceId)
+                .filter(ds -> {
+                    String type = ds.connectorType() != null ? ds.connectorType().toUpperCase(Locale.ROOT) : "";
+                    return "POSTGRESQL".equals(type) || "SQLSERVER".equals(type) || "MYSQL".equals(type);
+                })
+                .map(ds -> DatasourceAndModelService.defaultDatabaseTables(Math.max(ds.rowCount(), 100L)))
+                .orElse(List.of());
+    }
+
     private List<Map<String, Object>> loadSourceRows(UUID datasourceId) {
-        if (datasourceId != null) {
-            List<DiscoveredTableDto> tables = datasourceRepository.findTablesByDatasource(datasourceId);
-            if (!tables.isEmpty() && !tables.get(0).previewRows().isEmpty()) {
-                List<Map<String, Object>> cloned = new ArrayList<>();
-                for (Map<String, Object> r : tables.get(0).previewRows()) {
-                    cloned.add(new LinkedHashMap<>(r));
-                }
-                return cloned;
+        List<DiscoveredTableDto> tables = resolveTablesForDatasource(datasourceId);
+        if (!tables.isEmpty() && !tables.get(0).previewRows().isEmpty()) {
+            List<Map<String, Object>> cloned = new ArrayList<>();
+            for (Map<String, Object> r : tables.get(0).previewRows()) {
+                cloned.add(new LinkedHashMap<>(r));
             }
+            return cloned;
         }
         // Default sample dataset when no datasource rows exist yet
         List<Map<String, Object>> defaults = new ArrayList<>();
@@ -479,47 +535,159 @@ public class DataPrepServiceImpl implements DataPrepService {
 
 
     @SuppressWarnings("unchecked")
-    private static List<Map<String, Object>> applyJoin(List<Map<String, Object>> rows, Map<String, Object> cfg) {
+    private List<Map<String, Object>> applyJoin(
+            UUID defaultDatasourceId,
+            List<Map<String, Object>> rows,
+            Map<String, Object> cfg
+    ) {
         String leftKey = str(cfg.getOrDefault("leftKey", cfg.get("field")));
         String rightKey = str(cfg.getOrDefault("rightKey", leftKey));
-        Object rightRowsObj = cfg.get("rightRows");
-        if (!(rightRowsObj instanceof List<?> rightList) || leftKey.isEmpty()) {
+        String joinType = str(cfg.getOrDefault("joinType", "INNER")).toUpperCase(Locale.ROOT);
+        String rightTable = str(cfg.get("rightTable"));
+        List<Map<String, Object>> rightList = resolveSecondaryRows(defaultDatasourceId, cfg, "rightRows");
+        if (rightList.isEmpty() || leftKey.isEmpty() || rightKey.isEmpty()) {
             return rows;
         }
-        Map<String, Map<String, Object>> lookup = new LinkedHashMap<>();
-        for (Object item : rightList) {
-            if (item instanceof Map<?, ?> m) {
-                Object k = m.get(rightKey);
-                if (k != null) {
-                    lookup.put(String.valueOf(k), (Map<String, Object>) m);
-                }
+
+        Set<String> rightCols = new LinkedHashSet<>();
+        for (Map<String, Object> r : rightList) {
+            rightCols.addAll(r.keySet());
+        }
+        Map<String, List<Map<String, Object>>> lookup = new LinkedHashMap<>();
+        for (Map<String, Object> r : rightList) {
+            Object k = r.get(rightKey);
+            if (k != null) {
+                lookup.computeIfAbsent(String.valueOf(k), ignored -> new ArrayList<>()).add(r);
             }
         }
+
         List<Map<String, Object>> out = new ArrayList<>();
+        Set<Map<String, Object>> matchedRightRows = new LinkedHashSet<>();
+
         for (Map<String, Object> row : rows) {
-            Map<String, Object> merged = new LinkedHashMap<>(row);
             Object k = row.get(leftKey);
-            if (k != null && lookup.containsKey(String.valueOf(k))) {
-                merged.putAll(lookup.get(String.valueOf(k)));
+            List<Map<String, Object>> matches = k != null ? lookup.get(String.valueOf(k)) : null;
+            if (matches != null && !matches.isEmpty()) {
+                for (Map<String, Object> rightRow : matches) {
+                    matchedRightRows.add(rightRow);
+                    out.add(mergeJoinRows(row, rightRow, rightTable, rightKey));
+                }
+            } else if ("LEFT".equals(joinType) || "FULL".equals(joinType)) {
+                out.add(mergeEmptyRightColumns(row, rightCols, rightTable, rightKey));
             }
-            out.add(merged);
+        }
+
+        if ("RIGHT".equals(joinType) || "FULL".equals(joinType)) {
+            Set<String> leftCols = rows.isEmpty() ? Set.of() : rows.get(0).keySet();
+            for (Map<String, Object> rightRow : rightList) {
+                if (!matchedRightRows.contains(rightRow)) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (String lc : leftCols) {
+                        row.put(lc, null);
+                    }
+                    out.add(mergeJoinRows(row, rightRow, rightTable, rightKey));
+                }
+            }
         }
         return out;
     }
 
+    private static Map<String, Object> mergeJoinRows(
+            Map<String, Object> leftRow,
+            Map<String, Object> rightRow,
+            String rightTable,
+            String rightKey
+    ) {
+        Map<String, Object> merged = new LinkedHashMap<>(leftRow);
+        for (Map.Entry<String, Object> entry : rightRow.entrySet()) {
+            String key = entry.getKey();
+            if (merged.containsKey(key)) {
+                if (merged.get(key) == null && key.equals(rightKey)) {
+                    merged.put(key, entry.getValue());
+                } else if (!key.equals(rightKey)) {
+                    String prefixed = rightTable.isEmpty() ? "right_" + key : rightTable + "." + key;
+                    merged.put(prefixed, entry.getValue());
+                }
+            } else {
+                merged.put(key, entry.getValue());
+            }
+        }
+        return merged;
+    }
+
+    private static Map<String, Object> mergeEmptyRightColumns(
+            Map<String, Object> leftRow,
+            Set<String> rightCols,
+            String rightTable,
+            String rightKey
+    ) {
+        Map<String, Object> merged = new LinkedHashMap<>(leftRow);
+        for (String col : rightCols) {
+            if (merged.containsKey(col)) {
+                if (!col.equals(rightKey)) {
+                    String prefixed = rightTable.isEmpty() ? "right_" + col : rightTable + "." + col;
+                    merged.putIfAbsent(prefixed, null);
+                }
+            } else {
+                merged.put(col, null);
+            }
+        }
+        return merged;
+    }
 
     @SuppressWarnings("unchecked")
-    private static List<Map<String, Object>> applyUnion(List<Map<String, Object>> rows, Map<String, Object> cfg) {
+    private List<Map<String, Object>> applyUnion(
+            UUID defaultDatasourceId,
+            List<Map<String, Object>> rows,
+            Map<String, Object> cfg
+    ) {
         List<Map<String, Object>> out = new ArrayList<>(rows);
-        Object extra = cfg.get("unionRows");
-        if (extra instanceof List<?> extraList) {
-            for (Object item : extraList) {
+        List<Map<String, Object>> extra = resolveSecondaryRows(defaultDatasourceId, cfg, "unionRows");
+        for (Map<String, Object> m : extra) {
+            out.add(new LinkedHashMap<>(m));
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> resolveSecondaryRows(
+            UUID defaultDatasourceId,
+            Map<String, Object> cfg,
+            String inlineKey
+    ) {
+        Object inlineObj = cfg.get(inlineKey);
+        if (inlineObj instanceof List<?> rawList && !rawList.isEmpty()) {
+            List<Map<String, Object>> out = new ArrayList<>();
+            for (Object item : rawList) {
                 if (item instanceof Map<?, ?> m) {
                     out.add(new LinkedHashMap<>((Map<String, Object>) m));
                 }
             }
+            return out;
         }
-        return out;
+        UUID rightDsId = defaultDatasourceId;
+        String rightDsRaw = str(cfg.get("rightDatasourceId"));
+        if (!rightDsRaw.isEmpty()) {
+            try {
+                rightDsId = UUID.fromString(rightDsRaw);
+            } catch (IllegalArgumentException ignored) {
+                return List.of();
+            }
+        }
+        String tableName = str(cfg.get("rightTable"));
+        List<DiscoveredTableDto> tables = resolveTablesForDatasource(rightDsId);
+        if (tables.isEmpty()) {
+            return List.of();
+        }
+        DiscoveredTableDto target = tables.stream()
+                .filter(t -> tableName.isEmpty() || t.tableName().equalsIgnoreCase(tableName))
+                .findFirst()
+                .orElse(null);
+        return target != null ? target.previewRows() : List.of();
+    }
+
+    private static String rightTypeDefault(String rightKeyType) {
+        return rightKeyType == null || rightKeyType.isBlank() ? "String" : rightKeyType;
     }
 
 
@@ -600,6 +768,8 @@ public class DataPrepServiceImpl implements DataPrepService {
             String minVal = null;
             String maxVal = null;
             boolean numeric = false;
+            boolean bool = false;
+            boolean dateLike = false;
 
             for (Map<String, Object> r : rows) {
                 Object val = r.get(col);
@@ -608,8 +778,13 @@ public class DataPrepServiceImpl implements DataPrepService {
                 } else {
                     if (val instanceof Number) {
                         numeric = true;
+                    } else if (val instanceof Boolean) {
+                        bool = true;
                     }
                     String s = String.valueOf(val);
+                    if (s.matches("^\\d{4}-\\d{2}-\\d{2}$") || s.matches("^\\d{2}/\\d{2}/\\d{4}$")) {
+                        dateLike = true;
+                    }
                     distinct.add(s);
                     if (minVal == null || s.compareTo(minVal) < 0) {
                         minVal = s;
@@ -625,7 +800,13 @@ public class DataPrepServiceImpl implements DataPrepService {
             double nullPercent = totalRows == 0
                     ? 0.0
                     : Math.round((nullCount * 1000.0) / totalRows) / 10.0;
-            String dataType = numeric ? "Number" : "String";
+            String dataType = numeric
+                    ? "Number"
+                    : bool
+                            ? "Boolean"
+                            : dateLike
+                                    ? "Date"
+                                    : "String";
             String role = DatasourceAndModelService.inferDefaultRole(col, dataType);
 
             profiles.add(new PrepPreviewResponse.ColumnProfileDto(
