@@ -365,9 +365,11 @@ export const vizService = {
   saveSheet: async (workbookId: string, payload: SaveSheetRequest): Promise<SheetDto> => {
     const wbId = resolveWorkbookUuid(workbookId);
     const definition = payload.definition ?? payload.config ?? {};
+    const config = payload.config ?? definition;
     const res = await client.post<SheetDto>(`/v1/workbooks/${wbId}/sheets`, {
       name: payload.name,
       chartType: payload.chartType,
+      config,
       definition,
       tooltipConfig: payload.tooltipConfig,
     });
@@ -385,11 +387,13 @@ export const vizService = {
   ): Promise<SheetDto> => {
     const wbId = resolveWorkbookUuid(workbookId);
     const definition = payload.definition ?? payload.config ?? {};
+    const config = payload.config ?? definition;
     const res = await client.put<SheetDto>(
       `/v1/workbooks/${wbId}/sheets/${sheetId}`,
       {
         name: payload.name,
         chartType: payload.chartType,
+        config,
         definition,
         tooltipConfig: payload.tooltipConfig,
       },

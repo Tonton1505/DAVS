@@ -371,7 +371,6 @@ const EXACT_VI_TO_EN: Record<string, string> = {
   "Đối tượng hỗ trợ": "Dashboard Objects",
   "Văn bản": "Text",
   "Hình ảnh": "Image",
-  "Bộ lọc": "Filter",
   "Tham số": "Parameter",
   "Thuộc tính Dashboard": "Dashboard Properties",
   "+ Tạo mới": "+ New",

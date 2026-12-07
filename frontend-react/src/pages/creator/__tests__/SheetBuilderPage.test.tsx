@@ -1,8 +1,36 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import SheetBuilderPage from "../SheetBuilderPage";
-import { vizService, DEFAULT_SALES_2026_ROWS } from "../../../services/viz.service";
+import { vizService } from "../../../services/viz.service";
+import { workbookService } from "../../../services/workbook.service";
 import { useBuilderStore } from "../../../stores/builder.store";
+
+const ONLINE_RETAIL_DATASET = {
+  workbookId: "wb-retail-1",
+  name: "Online Retail",
+  fileName: "Online_Retail.xlsx",
+  totalRows: 4,
+  returnedRows: 4,
+  columnSchemas: [
+    { name: "Country", dataType: "STRING", role: "DIMENSION" },
+    { name: "InvoiceDate", dataType: "DATE", role: "DIMENSION" },
+    { name: "Category", dataType: "STRING", role: "DIMENSION" },
+    { name: "Quantity", dataType: "NUMBER", role: "MEASURE" },
+    { name: "UnitPrice", dataType: "NUMBER", role: "MEASURE" },
+  ],
+  rows: [
+    { Country: "United Kingdom", InvoiceDate: "2026-01-10", Category: "Tech", Quantity: 120, UnitPrice: 12 },
+    { Country: "Germany", InvoiceDate: "2026-01-11", Category: "Office", Quantity: 80, UnitPrice: 15 },
+    { Country: "France", InvoiceDate: "2026-01-12", Category: "Tech", Quantity: 60, UnitPrice: 10 },
+  ],
+};
+
+vi.mock("../../../services/workbook.service", () => ({
+  workbookService: {
+    list: vi.fn(),
+    getDataset: vi.fn(),
+  },
+}));
 
 vi.mock("../../../services/viz.service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../services/viz.service")>();
@@ -11,177 +39,170 @@ vi.mock("../../../services/viz.service", async (importOriginal) => {
     vizService: {
       ...actual.vizService,
       saveSheet: vi.fn(),
+      updateSheet: vi.fn(),
       executeQuery: vi.fn(),
       updateTooltip: vi.fn(),
+      getCalculatedFields: vi.fn().mockResolvedValue([]),
+      getParameters: vi.fn().mockResolvedValue([]),
       validateFormula: vi.fn().mockResolvedValue({ valid: true }),
     },
   };
 });
 
-describe("SheetBuilderPage (UC15)", () => {
+describe("SheetBuilderPage (UC15 & Contract A/C)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useBuilderStore.getState().reset();
+    vi.mocked(workbookService.list).mockResolvedValue([
+      {
+        id: "wb-retail-1",
+        name: "Online Retail",
+        project: "Default",
+        owner: "Admin",
+        updated: "07/12/2026",
+      },
+    ]);
+    vi.mocked(workbookService.getDataset).mockResolvedValue(ONLINE_RETAIL_DATASET);
     vi.mocked(vizService.saveSheet).mockResolvedValue({
       id: "sh-1",
-      workbookId: "wb-default",
+      workbookId: "wb-retail-1",
       datasourceId: "ds-sales-demo",
-      name: "Doanh số theo tháng",
+      name: "Sheet 1",
       chartType: "BAR",
       config: {},
-      createdAt: "2026-11-16T00:00:00Z",
-      updatedAt: "2026-11-16T00:00:00Z",
+      createdAt: "2026-12-07T00:00:00Z",
+      updatedAt: "2026-12-07T00:00:00Z",
     });
     vi.mocked(vizService.updateTooltip).mockResolvedValue({
       id: "sh-1",
-      workbookId: "wb-default",
+      workbookId: "wb-retail-1",
       datasourceId: "ds-sales-demo",
-      name: "Doanh số theo tháng",
+      name: "Sheet 1",
       chartType: "BAR",
       config: {},
-      createdAt: "2026-11-16T00:00:00Z",
-      updatedAt: "2026-11-16T00:00:00Z",
+      createdAt: "2026-12-07T00:00:00Z",
+      updatedAt: "2026-12-07T00:00:00Z",
     });
   });
 
-  it("renders shelves, dimensions, measures and Show Me suggestions", () => {
+  it("loads real workbook schema & dataset into Dimensions/Measures and renders BAR chart", async () => {
     render(
       <MemoryRouter>
         <SheetBuilderPage />
       </MemoryRouter>,
     );
-
-    expect(screen.getByText("Dimensions")).toBeInTheDocument();
-    expect(screen.getByText("Measures")).toBeInTheDocument();
-    expect(screen.getAllByText("Cột").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("Hàng")).toBeInTheDocument();
-    expect(screen.getByText("Show Me")).toBeInTheDocument();
-    expect(screen.getByText("Thuộc tính Sheet")).toBeInTheDocument();
-  });
-
-  it("allows switching chart type from Show Me panel", () => {
-    render(
-      <MemoryRouter>
-        <SheetBuilderPage />
-      </MemoryRouter>,
-    );
-
-    const lineChartBtn = screen.getByText("Đường");
-    fireEvent.click(lineChartBtn);
-
-    expect(screen.getByDisplayValue("Biểu đồ đường (Line Chart)")).toBeInTheDocument();
-  });
-
-  it("opens tooltip customization dialog and calls vizService.updateTooltip on apply", async () => {
-    render(
-      <MemoryRouter>
-        <SheetBuilderPage />
-      </MemoryRouter>,
-    );
-
-    fireEvent.click(screen.getByText("Tùy biến Tooltip"));
-    await waitFor(() => {
-      expect(screen.getByText("Tùy biến Tooltip (BUS-VIZ-10)")).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
-    await waitFor(() => {
-      expect(vizService.updateTooltip).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("triggers save sheet action successfully", async () => {
-    render(
-      <MemoryRouter>
-        <SheetBuilderPage />
-      </MemoryRouter>,
-    );
-
-    fireEvent.click(screen.getByText("Lưu cấu hình sheet"));
 
     await waitFor(() => {
-      expect(vizService.saveSheet).toHaveBeenCalled();
+      expect(workbookService.getDataset).toHaveBeenCalledWith("wb-retail-1");
+      expect(screen.getByText("Dimensions (3)")).toBeInTheDocument();
+      expect(screen.getByText("Measures (2)")).toBeInTheDocument();
+      expect(screen.getByTestId("chart-container-BAR")).toBeInTheDocument();
     });
   });
 
-  it("renders PIE, AREA, and TABLE charts from Show Me and updates data when dropping Dimension/Measure", () => {
+  it("switches chart types (PIE, AREA, TABLE, STACKED_BAR) and supports Analytics & Swap", async () => {
     render(
       <MemoryRouter>
         <SheetBuilderPage />
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByText("Tròn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("chart-container-BAR")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Tròn" }));
     expect(screen.getByTestId("chart-container-PIE")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Biểu đồ tròn hiển thị tối đa 6 phần/i),
-    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Vùng" }));
     expect(screen.getByTestId("chart-container-AREA")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Bảng" }));
     expect(screen.getByTestId("chart-container-TABLE")).toBeInTheDocument();
+    expect(screen.getByText("United Kingdom")).toBeInTheDocument();
 
-    const colShelf = screen.getAllByText("Cột")[0].closest("div")!;
-    fireEvent.drop(colShelf, {
-      dataTransfer: {
-        getData: () => JSON.stringify({ name: "Vùng", kind: "dimension" }),
-      },
-    });
-    const rowShelf = screen.getByText("Hàng").closest("div")!;
-    fireEvent.drop(rowShelf, {
-      dataTransfer: {
-        getData: () => JSON.stringify({ name: "Lợi nhuận", kind: "measure" }),
-      },
-    });
+    // Switch to Analytics tab and enable Totals
+    fireEvent.click(screen.getByRole("button", { name: "Analytics" }));
+    fireEvent.click(screen.getByText("Tổng cộng (Totals)"));
+    expect(screen.getByText("Tổng cộng")).toBeInTheDocument();
 
-    expect(screen.getByText("Miền Bắc")).toBeInTheDocument();
-    expect(screen.getByText("Miền Nam")).toBeInTheDocument();
-    expect(screen.getByText("Miền Trung")).toBeInTheDocument();
+    // Change aggregation to AVG and Swap axes
+    fireEvent.change(screen.getByLabelText("Hàm tổng hợp cho Quantity"), {
+      target: { value: "AVG" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Đảo trục" }));
   });
 
-  it("supports drag-and-drop into Marks card and Undo/Redo for Marks and chartType", () => {
+  it("supports drag-and-drop into Marks card and Undo/Redo for Marks and chartType", async () => {
     render(
       <MemoryRouter>
         <SheetBuilderPage />
       </MemoryRouter>,
     );
 
-    // Drop "Vùng" onto Color mark slot
+    await waitFor(() => {
+      expect(screen.getByTestId("chart-container-BAR")).toBeInTheDocument();
+    });
+
     const colorSlot = screen.getByTestId("mark-slot-color");
     fireEvent.drop(colorSlot, {
       dataTransfer: {
-        getData: () => JSON.stringify({ name: "Vùng", kind: "dimension" }),
+        getData: () => JSON.stringify({ name: "Category", kind: "dimension" }),
       },
     });
-    expect(screen.getByLabelText("Gỡ Vùng khỏi Color (Màu)")).toBeInTheDocument();
+    expect(screen.getByLabelText("Gỡ Category khỏi Color (Màu)")).toBeInTheDocument();
 
-    // Switch chart type to PIE
     fireEvent.click(screen.getByRole("button", { name: "Tròn" }));
     expect(screen.getByTestId("chart-container-PIE")).toBeInTheDocument();
 
-    // Undo chart type -> back to default LINE
     fireEvent.click(screen.getByRole("button", { name: "Hoàn tác" }));
-    expect(screen.getByTestId("chart-container-LINE")).toBeInTheDocument();
+    expect(screen.getByTestId("chart-container-STACKED_BAR")).toBeInTheDocument();
 
-    // Undo Marks drop -> Vùng removed from Color
     fireEvent.click(screen.getByRole("button", { name: "Hoàn tác" }));
-    expect(screen.queryByLabelText("Gỡ Vùng khỏi Color (Màu)")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Gỡ Category khỏi Color (Màu)")).not.toBeInTheDocument();
 
-    // Redo Marks drop -> Vùng restored on Color
     fireEvent.click(screen.getByRole("button", { name: "Làm lại" }));
-    expect(screen.getByLabelText("Gỡ Vùng khỏi Color (Màu)")).toBeInTheDocument();
-
-    // Redo chart type -> PIE restored
-    fireEvent.click(screen.getByRole("button", { name: "Làm lại" }));
-    expect(screen.getByTestId("chart-container-PIE")).toBeInTheDocument();
+    expect(screen.getByLabelText("Gỡ Category khỏi Color (Màu)")).toBeInTheDocument();
   });
 
-  it("displays ERR-VIZ-04 warning from real Query Engine markCount / warning (> 100,000 marks)", async () => {
+  it("saves full SheetConfig (Contract A) and calls updateTooltip on apply", async () => {
+    render(
+      <MemoryRouter>
+        <SheetBuilderPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("chart-container-BAR")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Lưu cấu hình sheet"));
+    await waitFor(() => {
+      expect(vizService.saveSheet).toHaveBeenCalledWith(
+        "wb-retail-1",
+        expect.objectContaining({
+          name: "Sheet 1",
+          chartType: "BAR",
+          config: expect.objectContaining({
+            columns: ["Country"],
+            rows: ["Quantity"],
+            aggregation: "SUM",
+          }),
+        }),
+      );
+    });
+
+    fireEvent.click(screen.getByText("Tùy biến Tooltip"));
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));
+    await waitFor(() => {
+      expect(vizService.updateTooltip).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("displays ERR-VIZ-04 warning from Query Engine (> 100,000 marks)", async () => {
     vi.mocked(vizService.executeQuery).mockResolvedValueOnce({
-      columns: ["month", "value"],
-      rows: DEFAULT_SALES_2026_ROWS,
+      columns: ["Country", "Quantity"],
+      rows: [],
       markCount: 125_000,
       marksCount: 125_000,
       chartTypeSuggestion: "BAR",

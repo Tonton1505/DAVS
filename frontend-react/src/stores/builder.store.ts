@@ -1,14 +1,25 @@
 import { create } from "zustand";
 import type { Field } from "../common/constants/types";
+import type { AggregationType, ChartType } from "../utils/chart-aggregator";
 
 export type MarkSlot = "color" | "size" | "label" | "detail" | "tooltip";
 export type MarksState = Record<MarkSlot, Field | null>;
+
+export interface AnalyticsOptions {
+  showAverageLine: boolean;
+  constantLine: number | null;
+  showTotals: boolean;
+}
 
 type Snap = {
   columns: Field[];
   rows: Field[];
   marks: MarksState;
-  chartType: string | null;
+  chartType: ChartType | null;
+  aggregation: AggregationType;
+  sortOrder: "NONE" | "ASC" | "DESC";
+  showMarkLabels: boolean;
+  analytics: AnalyticsOptions;
 };
 
 type State = Snap & {
@@ -16,9 +27,15 @@ type State = Snap & {
   future: Snap[];
   drop: (s: "columns" | "rows", f: Field) => void;
   remove: (s: "columns" | "rows", index: number) => void;
+  setShelves: (columns: Field[], rows: Field[], recordHistory?: boolean) => void;
+  swapAxes: () => void;
   dropMark: (slot: MarkSlot, f: Field) => void;
   removeMark: (slot: MarkSlot) => void;
-  setChartType: (chartType: string | null) => void;
+  setChartType: (chartType: ChartType | null) => void;
+  setAggregation: (aggregation: AggregationType) => void;
+  setSortOrder: (sortOrder: "NONE" | "ASC" | "DESC") => void;
+  setShowMarkLabels: (show: boolean) => void;
+  setAnalytics: (patch: Partial<AnalyticsOptions>) => void;
   undo: () => void;
   redo: () => void;
   reset: () => void;
@@ -32,11 +49,21 @@ const emptyMarks: MarksState = {
   tooltip: null,
 };
 
+const defaultAnalytics: AnalyticsOptions = {
+  showAverageLine: false,
+  constantLine: null,
+  showTotals: false,
+};
+
 const initial: Snap = {
-  columns: [{ name: "MONTH(Ngày đặt hàng)", kind: "dimension" }],
-  rows: [{ name: "SUM(Doanh số)", kind: "measure" }],
+  columns: [],
+  rows: [],
   marks: { ...emptyMarks },
   chartType: null,
+  aggregation: "SUM",
+  sortOrder: "NONE",
+  showMarkLabels: false,
+  analytics: { ...defaultAnalytics },
 };
 
 function snapshotOf(x: State): Snap {
@@ -45,6 +72,10 @@ function snapshotOf(x: State): Snap {
     rows: x.rows,
     marks: { ...x.marks },
     chartType: x.chartType,
+    aggregation: x.aggregation,
+    sortOrder: x.sortOrder,
+    showMarkLabels: x.showMarkLabels,
+    analytics: { ...x.analytics },
   };
 }
 
@@ -66,6 +97,28 @@ export const useBuilderStore = create<State>((set, get) => ({
       past: [...x.past, snapshotOf(x)],
       future: [],
       [s]: x[s].filter((_, i) => i !== index),
+    });
+  },
+  setShelves: (columns, rows, recordHistory = false) => {
+    const x = get();
+    if (recordHistory) {
+      set({
+        past: [...x.past, snapshotOf(x)],
+        future: [],
+        columns,
+        rows,
+      });
+    } else {
+      set({ columns, rows });
+    }
+  },
+  swapAxes: () => {
+    const x = get();
+    set({
+      past: [...x.past, snapshotOf(x)],
+      future: [],
+      columns: x.rows,
+      rows: x.columns,
     });
   },
   dropMark: (slot, f) => {
@@ -94,15 +147,49 @@ export const useBuilderStore = create<State>((set, get) => ({
       chartType,
     });
   },
+  setAggregation: (aggregation) => {
+    const x = get();
+    if (x.aggregation === aggregation) return;
+    set({
+      past: [...x.past, snapshotOf(x)],
+      future: [],
+      aggregation,
+    });
+  },
+  setSortOrder: (sortOrder) => {
+    const x = get();
+    if (x.sortOrder === sortOrder) return;
+    set({
+      past: [...x.past, snapshotOf(x)],
+      future: [],
+      sortOrder,
+    });
+  },
+  setShowMarkLabels: (showMarkLabels) => {
+    const x = get();
+    if (x.showMarkLabels === showMarkLabels) return;
+    set({
+      past: [...x.past, snapshotOf(x)],
+      future: [],
+      showMarkLabels,
+    });
+  },
+  setAnalytics: (patch) => {
+    const x = get();
+    set({
+      past: [...x.past, snapshotOf(x)],
+      future: [],
+      analytics: { ...x.analytics, ...patch },
+    });
+  },
   undo: () => {
     const x = get();
     const prev = x.past.at(-1);
     if (!prev) return;
     set({
-      columns: prev.columns,
-      rows: prev.rows,
+      ...prev,
       marks: { ...prev.marks },
-      chartType: prev.chartType,
+      analytics: { ...prev.analytics },
       past: x.past.slice(0, -1),
       future: [snapshotOf(x), ...x.future],
     });
@@ -112,13 +199,19 @@ export const useBuilderStore = create<State>((set, get) => ({
     const next = x.future[0];
     if (!next) return;
     set({
-      columns: next.columns,
-      rows: next.rows,
+      ...next,
       marks: { ...next.marks },
-      chartType: next.chartType,
+      analytics: { ...next.analytics },
       past: [...x.past, snapshotOf(x)],
       future: x.future.slice(1),
     });
   },
-  reset: () => set({ ...initial, marks: { ...emptyMarks }, past: [], future: [] }),
+  reset: () =>
+    set({
+      ...initial,
+      marks: { ...emptyMarks },
+      analytics: { ...defaultAnalytics },
+      past: [],
+      future: [],
+    }),
 }));
