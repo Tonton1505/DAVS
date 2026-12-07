@@ -421,7 +421,25 @@ export default function SheetChartRenderer({
             />
             <Tooltip
               contentStyle={tooltipStyle}
-              formatter={(value, name) => [formatFullNumber(Number(value)), String(name)]}
+              content={({ active, payload, label }) => {
+                if (!active || !payload || payload.length === 0) return null;
+                const total = payload.reduce((sum, p) => sum + Number(p.value ?? 0), 0);
+                return (
+                  <div className="rounded-lg bg-[#111827] px-3 py-2 text-xs text-white shadow-lg">
+                    <div className="mb-1 font-semibold">{String(label ?? "")}</div>
+                    {payload.map((entry) => (
+                      <div key={String(entry.name)} className="flex items-center justify-between gap-4">
+                        <span style={{ color: entry.color }}>{String(entry.name)}</span>
+                        <span className="font-mono">{formatFullNumber(Number(entry.value ?? 0))}</span>
+                      </div>
+                    ))}
+                    <div className="mt-1 border-t border-white/20 pt-1 flex items-center justify-between gap-4 font-semibold">
+                      <span>Tổng cộng</span>
+                      <span className="font-mono">{formatFullNumber(total)}</span>
+                    </div>
+                  </div>
+                );
+              }}
             />
             <Legend wrapperStyle={{ fontSize: 11 }} />
             {showAverage && (
@@ -458,7 +476,10 @@ export default function SheetChartRenderer({
                 fill={PALETTE[idx % PALETTE.length]}
                 cursor="pointer"
                 onClick={(entry) => {
-                  if (entry?.name) handleCategoryClick(String(entry.name));
+                  const clickedName =
+                    (entry as unknown as { payload?: { name?: unknown }; name?: unknown })?.payload
+                      ?.name ?? (entry as unknown as { name?: unknown })?.name;
+                  if (clickedName) handleCategoryClick(String(clickedName));
                 }}
               />
             ))}
@@ -680,7 +701,10 @@ export default function SheetChartRenderer({
             radius={[4, 4, 0, 0]}
             cursor="pointer"
             onClick={(entry) => {
-              if (entry?.name) handleCategoryClick(String(entry.name));
+              const clickedName =
+                (entry as unknown as { payload?: { name?: unknown }; name?: unknown })?.payload
+                  ?.name ?? (entry as unknown as { name?: unknown })?.name;
+              if (clickedName) handleCategoryClick(String(clickedName));
             }}
           >
             {config.showMarkLabels ? (

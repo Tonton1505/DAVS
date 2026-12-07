@@ -216,9 +216,11 @@ export default function SheetBuilderPage() {
           const firstMeas = schemas.find(
             (c) => c.role === "MEASURE" || c.dataType === "NUMBER",
           );
-          const nextCols: Field[] = firstDim ? [{ name: firstDim.name, kind: "dimension" }] : [];
-          const nextRows: Field[] = firstMeas ? [{ name: firstMeas.name, kind: "measure" }] : [];
-          setShelves(nextCols, nextRows, false);
+          if (!routeSheetId || routeSheetId === "new") {
+            const nextCols: Field[] = firstDim ? [{ name: firstDim.name, kind: "dimension" }] : [];
+            const nextRows: Field[] = firstMeas ? [{ name: firstMeas.name, kind: "measure" }] : [];
+            setShelves(nextCols, nextRows, false);
+          }
         })
         .catch(() => {
           if (!active) return;
@@ -233,7 +235,7 @@ export default function SheetBuilderPage() {
     return () => {
       active = false;
     };
-  }, [selectedWorkbookId, loadCalculatedAndParameters, setShelves]);
+  }, [selectedWorkbookId, routeSheetId, loadCalculatedAndParameters, setShelves]);
 
   // Load existing sheet config if editing /sheets/:id/edit
   useEffect(() => {
@@ -269,6 +271,22 @@ export default function SheetBuilderPage() {
             showTotals: Boolean(cfg.analytics.showTotals),
           });
         }
+        if (cfg.marks) {
+          const markEntries: Array<[MarkSlot, string | null | undefined]> = [
+            ["color", cfg.marks.color],
+            ["size", cfg.marks.size],
+            ["label", cfg.marks.label],
+            ["detail", cfg.marks.detail],
+            ["tooltip", cfg.marks.tooltip],
+          ];
+          for (const [slot, val] of markEntries) {
+            if (val) {
+              dropMark(slot, { name: String(val), kind: "dimension" });
+            } else {
+              removeMark(slot);
+            }
+          }
+        }
       })
       .catch(() => {
         // Ignore if sheet is not found yet
@@ -285,6 +303,8 @@ export default function SheetBuilderPage() {
     setSortOrder,
     setShowMarkLabels,
     setAnalytics,
+    dropMark,
+    removeMark,
   ]);
 
   // Optional Query Engine mark count / ERR-VIZ-04 check
