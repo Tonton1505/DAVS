@@ -85,6 +85,19 @@ public interface IWorkbookDao {
     }
 
 
+    default Optional<DeletedWorkbookRow> findDeletedById(UUID workbookId) {
+        return Optional.empty();
+    }
+
+
+    default void restoreWorkbook(UUID workbookId) {
+    }
+
+
+    default void updateWorkbookMetadata(UUID workbookId, String name, String description, UUID projectId) {
+    }
+
+
     int countOtherVersionsUsingObjectKey(UUID workbookId, String objectKey, UUID excludeVersionId);
 
 
@@ -107,6 +120,10 @@ public interface IWorkbookDao {
             Instant createdAt,
             Instant updatedAt
     ) {
+    }
+
+
+    public record DeletedWorkbookRow(WorkbookRow workbook, Instant deletedAt) {
     }
 
 

@@ -4,6 +4,8 @@ import vn.edu.davs.backend.dto.LabelDto;
 import vn.edu.davs.backend.dto.WorkbookDto;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -287,6 +289,55 @@ public class WorkbookDaoImpl implements IWorkbookDao {
     public void softDeleteWorkbook(UUID workbookId) {
         jdbcTemplate.update(
                 "UPDATE workbooks SET deleted_at = now(), updated_at = now() WHERE id = ? AND deleted_at IS NULL",
+                workbookId
+        );
+    }
+
+    @Override
+    public Optional<DeletedWorkbookRow> findDeletedById(UUID workbookId) {
+        String sql = """
+                SELECT w.id, w.project_id, p.name AS project_name, w.name, w.description,
+                       w.current_version, w.owner_id,
+                       COALESCE(NULLIF(u.full_name, ''), u.email, 'Hệ thống') AS owner_name,
+                       w.import_status, w.needs_reconnect, w.created_at, w.updated_at, w.deleted_at,
+                       COALESCE(v.size_bytes, 0) AS size_bytes,
+                       COALESCE(v.file_name, w.name || '.twb') AS file_name
+                FROM workbooks w
+                LEFT JOIN projects p ON p.id = w.project_id
+                LEFT JOIN users u ON u.id = w.owner_id
+                LEFT JOIN workbook_versions v
+                  ON v.workbook_id = w.id AND v.version_number = w.current_version
+                WHERE w.id = ? AND w.deleted_at IS NOT NULL
+                """;
+        return jdbcTemplate.query(sql, (rs, rowNum) -> {
+            Timestamp deletedTs = rs.getTimestamp("deleted_at");
+            Instant deletedAt = deletedTs != null ? deletedTs.toInstant() : null;
+            return new DeletedWorkbookRow(mapWorkbookRow(rs), deletedAt);
+        }, workbookId).stream().findFirst();
+    }
+
+    @Override
+    public void restoreWorkbook(UUID workbookId) {
+        jdbcTemplate.update(
+                "UPDATE workbooks SET deleted_at = NULL, updated_at = now() WHERE id = ? AND deleted_at IS NOT NULL",
+                workbookId
+        );
+    }
+
+    @Override
+    public void updateWorkbookMetadata(UUID workbookId, String name, String description, UUID projectId) {
+        jdbcTemplate.update(
+                """
+                UPDATE workbooks
+                SET name = ?,
+                    description = ?,
+                    project_id = ?,
+                    updated_at = now()
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                name,
+                description,
+                projectId,
                 workbookId
         );
     }

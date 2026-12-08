@@ -34,6 +34,7 @@ import org.springframework.transaction.annotation.Transactional;
 import vn.edu.davs.backend.service.DashboardService;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.PermissionService;
+import vn.edu.davs.backend.service.PortalService;
 import vn.edu.davs.backend.service.RowFilterProvider;
 import vn.edu.davs.backend.service.StorageService;
 import vn.edu.davs.backend.util.WorkbookDataExtractor;
@@ -67,6 +68,8 @@ public class DashboardServiceImpl implements DashboardService {
 
     private final StorageService storageService;
 
+    private final PortalService portalService;
+
 
     @Autowired
     public DashboardServiceImpl(
@@ -77,7 +80,8 @@ public class DashboardServiceImpl implements DashboardService {
             AuditService auditService,
             ObjectMapper objectMapper,
             RowFilterProvider rowFilterProvider,
-            StorageService storageService
+            StorageService storageService,
+            PortalService portalService
     ) {
         this.vizRepository = vizRepository;
         this.dashboardRepository = dashboardRepository;
@@ -87,6 +91,22 @@ public class DashboardServiceImpl implements DashboardService {
         this.objectMapper = objectMapper;
         this.rowFilterProvider = rowFilterProvider;
         this.storageService = storageService;
+        this.portalService = portalService;
+    }
+
+
+    public DashboardServiceImpl(
+            VizRepository vizRepository,
+            IDashboardDao dashboardRepository,
+            IWorkbookDao workbookRepository,
+            PermissionService permissionService,
+            AuditService auditService,
+            ObjectMapper objectMapper,
+            RowFilterProvider rowFilterProvider,
+            StorageService storageService
+    ) {
+        this(vizRepository, dashboardRepository, workbookRepository, permissionService,
+                auditService, objectMapper, rowFilterProvider, storageService, null);
     }
 
 
@@ -290,6 +310,7 @@ public class DashboardServiceImpl implements DashboardService {
 
         auditService.log(AuditEvent.of("DASHBOARD_VIEW", actor.getId(), actor.getEmail(),
                 "DASHBOARD", dashboard.id().toString()));
+        recordRecentViewSafely(actor, ResourceType.DASHBOARD, dashboard.id());
 
         return new DashboardViewDto(
                 dashboard.id(),
@@ -322,6 +343,7 @@ public class DashboardServiceImpl implements DashboardService {
 
         auditService.log(AuditEvent.of("DASHBOARD_VIEW", actor.getId(), actor.getEmail(),
                 "WORKBOOK", wb.id().toString()));
+        recordRecentViewSafely(actor, ResourceType.WORKBOOK, wb.id());
 
         String wbDef = resolveEffectiveDefinition(wb, null);
 
@@ -341,6 +363,17 @@ public class DashboardServiceImpl implements DashboardService {
                 canWebEdit,
                 Collections.emptyMap()
         );
+    }
+
+    private void recordRecentViewSafely(DavsUser actor, ResourceType type, UUID resourceId) {
+        if (portalService == null || actor == null || actor.getId() == null || type == null || resourceId == null) {
+            return;
+        }
+        try {
+            portalService.recordRecentView(actor, type, resourceId);
+        } catch (Exception ex) {
+            log.debug("Could not record recent view for {} {}: {}", type, resourceId, ex.getMessage());
+        }
     }
 
     private String resolveEffectiveDefinition(IWorkbookDao.WorkbookRow wb, String currentDef) {
