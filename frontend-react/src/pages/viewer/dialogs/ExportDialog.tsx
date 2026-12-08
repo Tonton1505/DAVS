@@ -8,6 +8,7 @@ interface ExportDialogProps {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   dashboardId?: string;
+  filters?: Record<string, unknown>;
 }
 
 function extractFilenameFromDisposition(disposition: string, fallbackExt: string): string {
@@ -68,6 +69,7 @@ export default function ExportDialog({
   open,
   onOpenChange,
   dashboardId = "00000000-0000-0000-0000-000000000501",
+  filters,
 }: ExportDialogProps) {
   const [format, setFormat] = useState<"PDF" | "PNG" | "CSV" | "Excel">("PDF");
   const [scope, setScope] = useState<"view" | "all_sheets" | "full_data">("view");
@@ -77,6 +79,8 @@ export default function ExportDialog({
   const [isExporting, setIsExporting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [downloadBlob, setDownloadBlob] = useState<{ blob: Blob; filename: string } | null>(null);
+
+  const hasActiveFilters = Boolean(filters && Object.keys(filters).length > 0);
 
   const resetExportState = () => {
     setProgress(0);
@@ -100,6 +104,7 @@ export default function ExportDialog({
         scope,
         orientation: format === "PDF" ? orientation : undefined,
         pageSize: format === "PDF" ? paperSize : undefined,
+        ...(hasActiveFilters ? { filters } : {}),
       });
 
       setProgress(85);
@@ -198,6 +203,11 @@ export default function ExportDialog({
               <option value="A3">A3</option>
               <option value="Letter">Letter</option>
             </Select>
+          </div>
+        )}
+        {hasActiveFilters && (
+          <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+            Tệp xuất sẽ áp dụng đúng điều kiện lọc đang bật trên màn hình.
           </div>
         )}
         {errorMsg && <div className="text-xs text-red-600 font-medium">{errorMsg}</div>}

@@ -151,4 +151,46 @@ describe("ExportDialog (UC23)", () => {
       expect(screen.getByText(/500.000 dòng/)).toBeInTheDocument();
     });
   });
+
+  it("forwards active crossFilter and globalFilters to exportService.download", async () => {
+    const mockBlob = new Blob(["Country,Quantity\nGermany,42\n"], { type: "text/csv" });
+    vi.mocked(exportService.download).mockResolvedValue({
+      data: mockBlob,
+      headers: { "content-disposition": "attachment; filename=Online_Retail.csv" },
+      status: 200,
+      statusText: "OK",
+      config: {} as never,
+    });
+
+    const activeFilters = {
+      crossFilter: { sourceTileId: "tile-1", field: "Country", value: "Germany" },
+      globalFilters: { Category: "Tech" },
+    };
+
+    render(
+      <ExportDialog
+        open={true}
+        onOpenChange={onOpenChange}
+        dashboardId="wb-123"
+        filters={activeFilters}
+      />,
+    );
+
+    expect(
+      screen.getByText(/Tệp xuất sẽ áp dụng đúng điều kiện lọc đang bật/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("CSV"));
+    fireEvent.click(screen.getByRole("button", { name: "Xuất" }));
+
+    await waitFor(() => {
+      expect(exportService.download).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dashboardId: "wb-123",
+          format: "CSV",
+          filters: activeFilters,
+        }),
+      );
+    });
+  });
 });
