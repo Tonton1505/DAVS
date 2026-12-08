@@ -34,6 +34,22 @@ export interface WorkbookVersionDto {
   purged: boolean;
 }
 
+export interface WorkbookColumnSchemaDto {
+  name: string;
+  dataType: "STRING" | "NUMBER" | "DATE" | "BOOLEAN" | string;
+  role: "DIMENSION" | "MEASURE" | string;
+}
+
+export interface WorkbookDatasetDto {
+  workbookId: string;
+  name: string;
+  fileName: string | null;
+  totalRows: number;
+  returnedRows: number;
+  columnSchemas: WorkbookColumnSchemaDto[];
+  rows: Array<Record<string, unknown>>;
+}
+
 export interface UploadWorkbookInput {
   projectId: string;
   name: string;
@@ -99,6 +115,11 @@ export const workbookService = {
 
   async getById(id: string): Promise<WorkbookDto> {
     const response = await client.get<WorkbookDto>(`/v1/workbooks/${id}`);
+    return response.data;
+  },
+
+  async getDataset(id: string): Promise<WorkbookDatasetDto> {
+    const response = await client.get<WorkbookDatasetDto>(`/v1/workbooks/${id}/dataset`);
     return response.data;
   },
 
