@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  BarChart3,
   Download,
   ExternalLink,
   RotateCcw,
@@ -211,13 +212,24 @@ export default function VersionHistoryPage() {
         }
         actions={
           workbookId ? (
-            <Button
-              variant="primary"
-              onClick={() => nav(`/dashboards/${workbookId}`)}
-            >
-              <ExternalLink className="size-4" />
-              Xem Dashboard
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => nav(`/dashboards/${encodeURIComponent(workbookId)}`)}
+              >
+                <ExternalLink className="size-4" />
+                Xem Dashboard
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() =>
+                  nav(`/sheets/new/edit?workbookId=${encodeURIComponent(workbookId)}`)
+                }
+              >
+                <BarChart3 className="size-4" />
+                Thiết kế trong Studio
+              </Button>
+            </div>
           ) : undefined
         }
       />

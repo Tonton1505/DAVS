@@ -135,4 +135,21 @@ describe("VersionHistoryPage (UC10)", () => {
       );
     });
   });
+
+  it("shows side-by-side Xem Dashboard and Thiết kế trong Studio quick actions", async () => {
+    render(
+      <MemoryRouter>
+        <VersionHistoryPage />
+      </MemoryRouter>,
+    );
+
+    const viewDashBtn = await screen.findByRole("button", { name: /Xem Dashboard/i });
+    const studioBtn = screen.getByRole("button", { name: /Thiết kế trong Studio/i });
+
+    fireEvent.click(viewDashBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/dashboards/wb1");
+
+    fireEvent.click(studioBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/sheets/new/edit?workbookId=wb1");
+  });
 });

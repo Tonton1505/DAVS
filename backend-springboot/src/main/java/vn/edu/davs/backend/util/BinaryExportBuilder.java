@@ -44,7 +44,18 @@ public final class BinaryExportBuilder {
             List<Map<String, Object>> rows,
             List<String> keys
     ) {
+        return buildXlsx(sheetTitle, headers, rows, keys, null);
+    }
+
+    public static byte[] buildXlsx(
+            String sheetTitle,
+            List<String> headers,
+            List<Map<String, Object>> rows,
+            List<String> keys,
+            String filterSummary
+    ) {
         String safeSheetName = sanitizeSheetName(sheetTitle);
+        boolean hasFilter = filterSummary != null && !filterSummary.isBlank();
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream();
                 ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
             writeZipEntry(zos, "[Content_Types].xml", """
@@ -92,9 +103,18 @@ public final class BinaryExportBuilder {
             sheetXml.append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\n");
             sheetXml.append("  <sheetData>\n");
 
-            sheetXml.append("    <row r=\"1\">");
+            int rowOffset = 1;
+            if (hasFilter) {
+                String banner = "Bộ lọc áp dụng: " + filterSummary.trim();
+                sheetXml.append("    <row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>")
+                        .append(escapeXml(banner))
+                        .append("</t></is></c></row>\n");
+                rowOffset = 2;
+            }
+
+            sheetXml.append("    <row r=\"").append(rowOffset).append("\">");
             for (int c = 0; c < headers.size(); c++) {
-                String ref = colLetters(c) + "1";
+                String ref = colLetters(c) + rowOffset;
                 sheetXml.append("<c r=\"").append(ref).append("\" t=\"inlineStr\"><is><t>")
                         .append(escapeXml(headers.get(c)))
                         .append("</t></is></c>");
@@ -102,7 +122,7 @@ public final class BinaryExportBuilder {
             sheetXml.append("</row>\n");
 
             for (int r = 0; r < rows.size(); r++) {
-                int excelRow = r + 2;
+                int excelRow = r + rowOffset + 1;
                 Map<String, Object> row = rows.get(r);
                 sheetXml.append("    <row r=\"").append(excelRow).append("\">");
                 for (int c = 0; c < keys.size(); c++) {
@@ -137,7 +157,7 @@ public final class BinaryExportBuilder {
             List<Map<String, Object>> rows,
             List<String> keys
     ) {
-        return buildPdf(title, headers, rows, keys, null, null);
+        return buildPdf(title, headers, rows, keys, null, null, null);
     }
 
     public static byte[] buildPdf(
@@ -148,16 +168,36 @@ public final class BinaryExportBuilder {
             String orientation,
             String pageSize
     ) {
+        return buildPdf(title, headers, rows, keys, orientation, pageSize, null);
+    }
+
+    public static byte[] buildPdf(
+            String title,
+            List<String> headers,
+            List<Map<String, Object>> rows,
+            List<String> keys,
+            String orientation,
+            String pageSize,
+            String filterSummary
+    ) {
         int[] dims = resolvePdfDimensions(orientation, pageSize);
         int pageWidth = dims[0];
         int pageHeight = dims[1];
         int startY = pageHeight - 55;
         int maxLineChars = Math.max(80, (pageWidth - 100) / 6);
+        boolean hasFilter = filterSummary != null && !filterSummary.isBlank();
 
         StringBuilder stream = new StringBuilder(1024);
         stream.append("BT\n/F2 16 Tf\n50 ").append(startY).append(" Td\n(")
                 .append(escapePdfText(truncateText("DAVS Report: " + toAsciiLabel(title), maxLineChars)))
                 .append(") Tj\n");
+
+        if (hasFilter) {
+            String filterLine = "Bo loc ap dung: " + toAsciiLabel(filterSummary.trim());
+            stream.append("/F1 10 Tf\n0 -20 Td\n(")
+                    .append(escapePdfText(truncateText(filterLine, maxLineChars)))
+                    .append(") Tj\n");
+        }
 
         List<String> safeHeaders = headers != null ? headers : List.of();
         List<String> safeKeys = keys != null ? keys : List.of();
@@ -168,24 +208,31 @@ public final class BinaryExportBuilder {
                 "   |   ",
                 safeHeaders.stream().map(h -> truncateText(toAsciiLabel(h), cellLimit)).toList()
         );
-        stream.append("/F2 11 Tf\n0 -28 Td\n(")
+        stream.append("/F2 11 Tf\n0 ").append(hasFilter ? -22 : -28).append(" Td\n(")
                 .append(escapePdfText(truncateText(headerLine, maxLineChars)))
                 .append(") Tj\n");
 
         stream.append("/F1 10 Tf\n");
-        int maxLines = Math.min(safeRows.size(), Math.max(18, (startY - 90) / 18));
-        for (int i = 0; i < maxLines; i++) {
-            Map<String, Object> row = safeRows.get(i);
-            List<String> cells = new ArrayList<>(safeKeys.size());
-            for (String k : safeKeys) {
-                Object val = row.get(k);
-                String text = toAsciiLabel(val != null ? String.valueOf(val) : "");
-                cells.add(truncateText(text, cellLimit));
-            }
-            String rowLine = String.join("   |   ", cells);
-            stream.append("0 -18 Td\n(")
-                    .append(escapePdfText(truncateText(rowLine, maxLineChars)))
+        if (safeRows.isEmpty()) {
+            stream.append("0 -20 Td\n(")
+                    .append(escapePdfText("Khong co du lieu phu hop voi bo loc hien tai (0 dong)."))
                     .append(") Tj\n");
+        } else {
+            int reservedHeight = hasFilter ? 115 : 90;
+            int maxLines = Math.min(safeRows.size(), Math.max(18, (startY - reservedHeight) / 18));
+            for (int i = 0; i < maxLines; i++) {
+                Map<String, Object> row = safeRows.get(i);
+                List<String> cells = new ArrayList<>(safeKeys.size());
+                for (String k : safeKeys) {
+                    Object val = row.get(k);
+                    String text = toAsciiLabel(val != null ? String.valueOf(val) : "");
+                    cells.add(truncateText(text, cellLimit));
+                }
+                String rowLine = String.join("   |   ", cells);
+                stream.append("0 -18 Td\n(")
+                        .append(escapePdfText(truncateText(rowLine, maxLineChars)))
+                        .append(") Tj\n");
+            }
         }
         stream.append("ET\n");
         byte[] contentBytes = stream.toString().getBytes(StandardCharsets.US_ASCII);
@@ -231,9 +278,14 @@ public final class BinaryExportBuilder {
     }
 
     public static byte[] buildPng(String title, List<Map<String, Object>> rows) {
+        return buildPng(title, rows, null);
+    }
+
+    public static byte[] buildPng(String title, List<Map<String, Object>> rows, String filterSummary) {
         try {
             int width = 880;
             int height = 480;
+            boolean hasFilter = filterSummary != null && !filterSummary.isBlank();
             BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
             Graphics2D g = image.createGraphics();
             try {
@@ -243,20 +295,27 @@ public final class BinaryExportBuilder {
 
                 g.setColor(new Color(24, 24, 27));
                 g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 18));
-                g.drawString("DAVS - " + (title != null ? title : "Dashboard"), 40, 42);
+                g.drawString("DAVS - " + (title != null ? title : "Dashboard"), 40, 40);
 
-                int count = Math.min(rows.size(), 12);
+                if (hasFilter) {
+                    g.setColor(new Color(100, 116, 139));
+                    g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
+                    g.drawString(truncateText("Bộ lọc: " + filterSummary.trim(), 105), 40, 62);
+                }
+
+                List<Map<String, Object>> safeRows = rows != null ? rows : List.of();
+                int count = Math.min(safeRows.size(), 12);
                 if (count > 0) {
                     double maxVal = 1.0;
                     for (int i = 0; i < count; i++) {
-                        Object v = rows.get(i).get("value");
+                        Object v = safeRows.get(i).get("value");
                         if (v instanceof Number n) {
-                            maxVal = Math.max(maxVal, n.doubleValue());
+                            maxVal = Math.max(maxVal, Math.abs(n.doubleValue()));
                         }
                     }
                     int chartLeft = 50;
                     int chartBottom = 420;
-                    int chartHeight = 320;
+                    int chartHeight = hasFilter ? 300 : 320;
                     int slotWidth = (width - 100) / count;
                     int barWidth = Math.max(18, slotWidth - 16);
 
@@ -265,8 +324,8 @@ public final class BinaryExportBuilder {
 
                     g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 12));
                     for (int i = 0; i < count; i++) {
-                        Map<String, Object> row = rows.get(i);
-                        double val = row.get("value") instanceof Number n ? n.doubleValue() : 0.0;
+                        Map<String, Object> row = safeRows.get(i);
+                        double val = row.get("value") instanceof Number n ? Math.abs(n.doubleValue()) : 0.0;
                         int barH = (int) Math.round((val / maxVal) * chartHeight);
                         int x = chartLeft + i * slotWidth + 8;
                         int y = chartBottom - barH;
@@ -284,6 +343,10 @@ public final class BinaryExportBuilder {
                         }
                         g.drawString(label, x + 4, chartBottom + 20);
                     }
+                } else {
+                    g.setColor(new Color(100, 116, 139));
+                    g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
+                    g.drawString("Không có dữ liệu phù hợp với bộ lọc hiện tại (0 dòng).", 40, 220);
                 }
             } finally {
                 g.dispose();

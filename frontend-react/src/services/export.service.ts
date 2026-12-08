@@ -15,6 +15,7 @@ export interface ExportRequest {
   pageSize?: string | null;
   paperOrientation?: string | null;
   paperSize?: string | null;
+  filters?: Record<string, unknown>;
   customParameters?: Record<string, unknown>;
 }
 
