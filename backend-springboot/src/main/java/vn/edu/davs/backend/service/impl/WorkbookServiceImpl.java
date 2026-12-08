@@ -1,26 +1,14 @@
 package vn.edu.davs.backend.service.impl;
 
-import vn.edu.davs.backend.dao.IProjectDao;
-import vn.edu.davs.backend.dao.IWorkbookDao;
-import vn.edu.davs.backend.dto.AuditEvent;
-import vn.edu.davs.backend.dto.ProjectDto;
-import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
-import vn.edu.davs.backend.dto.WorkbookDto;
-import vn.edu.davs.backend.dto.WorkbookVersionDto;
-import vn.edu.davs.backend.enu.Bucket;
-import vn.edu.davs.backend.enu.Capability;
-import vn.edu.davs.backend.enu.ErrorCode;
-import vn.edu.davs.backend.enu.SettingKey;
-import vn.edu.davs.backend.enu.SiteRole;
-import vn.edu.davs.backend.common.exception.DavsException;
-import vn.edu.davs.backend.common.exception.FieldErrorItem;
-import vn.edu.davs.backend.model.DavsUser;
-import vn.edu.davs.backend.model.ResourceRef;
-import vn.edu.davs.backend.model.StoredObject;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -28,19 +16,38 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
-import vn.edu.davs.backend.service.WorkbookService;
-import vn.edu.davs.backend.util.FileUtil;
-import vn.edu.davs.backend.util.WorkbookDataExtractor;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import vn.edu.davs.backend.common.exception.DavsException;
+import vn.edu.davs.backend.common.exception.FieldErrorItem;
+import vn.edu.davs.backend.dao.IProjectDao;
+import vn.edu.davs.backend.dao.IWorkbookDao;
+import vn.edu.davs.backend.dto.AuditEvent;
+import vn.edu.davs.backend.dto.ProjectDto;
+import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
+import vn.edu.davs.backend.dto.WorkbookDatasetDto;
+import vn.edu.davs.backend.dto.WorkbookDto;
+import vn.edu.davs.backend.dto.WorkbookVersionDto;
+import vn.edu.davs.backend.enu.Bucket;
+import vn.edu.davs.backend.enu.Capability;
+import vn.edu.davs.backend.enu.ErrorCode;
+import vn.edu.davs.backend.enu.SettingKey;
+import vn.edu.davs.backend.enu.SiteRole;
+import vn.edu.davs.backend.model.DavsUser;
+import vn.edu.davs.backend.model.ResourceRef;
+import vn.edu.davs.backend.model.StoredObject;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.PermissionService;
 import vn.edu.davs.backend.service.ProjectService;
 import vn.edu.davs.backend.service.SettingsService;
 import vn.edu.davs.backend.service.StorageService;
+import vn.edu.davs.backend.service.WorkbookService;
+import vn.edu.davs.backend.util.FileUtil;
+import vn.edu.davs.backend.util.WorkbookDataExtractor;
 
+@Slf4j
 @RequiredArgsConstructor
 @Service
 public class WorkbookServiceImpl implements WorkbookService {
@@ -51,6 +58,12 @@ public class WorkbookServiceImpl implements WorkbookService {
     private static final int MAX_DESCRIPTION_LENGTH = 500;
 
     private static final int MAX_RESTORE_NOTE_LENGTH = 250;
+
+    private static final int MAX_DATASET_FILE_BYTES = 50 * 1024 * 1024;
+
+    private static final Set<String> VALID_SCHEMA_DATA_TYPES = Set.of("STRING", "NUMBER", "DATE", "BOOLEAN");
+
+    private static final Set<String> VALID_SCHEMA_ROLES = Set.of("DIMENSION", "MEASURE");
 
     private static final Set<String> SUPPORTED_EXTENSIONS = Set.of(
             "twb", "twbx", "pdf", "xlsx", "xls", "docx", "pptx",
@@ -234,6 +247,68 @@ public class WorkbookServiceImpl implements WorkbookService {
         IWorkbookDao.WorkbookRow row = getWorkbookRowOrThrow(workbookId);
         requireViewPermission(actor, row);
         return workbookRepository.toDto(row);
+    }
+
+
+    @Transactional(readOnly = true)
+    @Override
+    public WorkbookDatasetDto getWorkbookDataset(UUID workbookId, DavsUser actor) {
+        IWorkbookDao.WorkbookRow workbook = getWorkbookRowOrThrow(workbookId);
+        requireViewPermission(actor, workbook);
+
+        String fallbackFileName = workbook.fileName() != null ? workbook.fileName() : "";
+
+        // 1. Primary path: lazy-extract up to 2,000 real rows directly from current version in storage
+        Optional<IWorkbookDao.VersionRow> currentVersionOpt = workbookRepository.findVersion(
+                workbookId,
+                workbook.currentVersion(),
+                workbook.currentVersion()
+        );
+        if (currentVersionOpt.isPresent()) {
+            IWorkbookDao.VersionRow currentVersion = currentVersionOpt.get();
+            String effectiveFileName = (currentVersion.fileName() != null && !currentVersion.fileName().isBlank())
+                    ? currentVersion.fileName()
+                    : fallbackFileName;
+            if (!currentVersion.purged()
+                    && currentVersion.objectKey() != null
+                    && !currentVersion.objectKey().isBlank()) {
+                WorkbookDatasetDto fromStorage = tryExtractFromStorage(
+                        workbook,
+                        effectiveFileName,
+                        currentVersion.objectKey()
+                );
+                if (fromStorage != null) {
+                    return fromStorage;
+                }
+            }
+            fallbackFileName = effectiveFileName;
+        }
+
+        // 2. Fallback path: read persisted workbooks.definition JSONB (lazy-inferring columnSchemas if missing)
+        Optional<String> definitionJsonOpt = workbookRepository.findDefinitionById(workbookId);
+        if (definitionJsonOpt.isPresent()
+                && definitionJsonOpt.get() != null
+                && !definitionJsonOpt.get().isBlank()) {
+            WorkbookDatasetDto fromDefinition = tryExtractFromDefinition(
+                    workbook,
+                    fallbackFileName,
+                    definitionJsonOpt.get()
+            );
+            if (fromDefinition != null) {
+                return fromDefinition;
+            }
+        }
+
+        // 3. Clean empty payload for non-tabular files (.pdf, .twb without embedded table, empty files)
+        return new WorkbookDatasetDto(
+                workbook.id(),
+                workbook.name(),
+                fallbackFileName,
+                0,
+                0,
+                List.of(),
+                List.of()
+        );
     }
 
 
@@ -507,6 +582,207 @@ public class WorkbookServiceImpl implements WorkbookService {
             return;
         }
         throw new DavsException(ErrorCode.ERR_PRJ_03);
+    }
+
+
+    private WorkbookDatasetDto tryExtractFromStorage(
+            IWorkbookDao.WorkbookRow workbook,
+            String effectiveFileName,
+            String objectKey
+    ) {
+        try (InputStream in = storageService.get(Bucket.WORKBOOKS, objectKey)) {
+            if (in == null) {
+                return null;
+            }
+            byte[] fileBytes = in.readNBytes(MAX_DATASET_FILE_BYTES + 1);
+            if (fileBytes.length == 0) {
+                return null;
+            }
+            if (fileBytes.length > MAX_DATASET_FILE_BYTES) {
+                log.warn("Workbook {} object {} exceeds {} bytes dataset read cap; falling back to definition",
+                        workbook.id(), objectKey, MAX_DATASET_FILE_BYTES);
+                return null;
+            }
+            WorkbookDataExtractor.ExtractedDataset extracted = WorkbookDataExtractor.extractDataset(
+                    effectiveFileName,
+                    fileBytes,
+                    DEFINITION_MAPPER
+            );
+            if (extracted.columns().isEmpty()) {
+                return null;
+            }
+            List<Map<String, Object>> normalizedRows = WorkbookDataExtractor.normalizeMeasureValues(
+                    extracted.rows(),
+                    extracted.columnSchemas()
+            );
+            return new WorkbookDatasetDto(
+                    workbook.id(),
+                    workbook.name(),
+                    effectiveFileName,
+                    extracted.totalRows(),
+                    normalizedRows.size(),
+                    toSchemaDtos(extracted.columnSchemas()),
+                    normalizedRows
+            );
+        } catch (Exception ex) {
+            log.warn("Failed to read workbook {} dataset from storage key {}: {}",
+                    workbook.id(), objectKey, ex.getMessage());
+            return null;
+        }
+    }
+
+
+    private WorkbookDatasetDto tryExtractFromDefinition(
+            IWorkbookDao.WorkbookRow workbook,
+            String fallbackFileName,
+            String definitionJson
+    ) {
+        try {
+            JsonNode root = DEFINITION_MAPPER.readTree(definitionJson);
+            if (root == null || !root.isObject()) {
+                return null;
+            }
+            String defFileName = root.path("fileName").asText("");
+            String effectiveFileName = !fallbackFileName.isBlank() ? fallbackFileName : defFileName;
+
+            List<Map<String, Object>> rows = readRowsFromDefinition(root);
+            List<String> columns = readColumnsFromDefinition(root, rows);
+            if (columns.isEmpty()) {
+                return null;
+            }
+            List<WorkbookDataExtractor.ColumnSchema> schemas = readOrInferSchemasFromDefinition(
+                    root,
+                    columns,
+                    rows
+            );
+            List<Map<String, Object>> normalizedRows = WorkbookDataExtractor.normalizeMeasureValues(rows, schemas);
+            int totalRows = Math.max(root.path("totalRows").asInt(normalizedRows.size()), normalizedRows.size());
+            return new WorkbookDatasetDto(
+                    workbook.id(),
+                    workbook.name(),
+                    effectiveFileName,
+                    totalRows,
+                    normalizedRows.size(),
+                    toSchemaDtos(schemas),
+                    normalizedRows
+            );
+        } catch (Exception ex) {
+            log.warn("Failed to parse fallback definition JSON for workbook {}: {}",
+                    workbook.id(), ex.getMessage());
+            return null;
+        }
+    }
+
+
+    private static List<Map<String, Object>> readRowsFromDefinition(JsonNode root) {
+        JsonNode rowsNode = root.get("datasetRows");
+        if (rowsNode == null || !rowsNode.isArray()) {
+            rowsNode = root.get("sampleRows");
+        }
+        if (rowsNode == null || !rowsNode.isArray()) {
+            rowsNode = root.get("rows");
+        }
+        if (rowsNode == null || !rowsNode.isArray() || rowsNode.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, Object>> rows = new ArrayList<>(
+                Math.min(rowsNode.size(), WorkbookDataExtractor.MAX_PARSED_ROWS)
+        );
+        for (int i = 0; i < rowsNode.size() && rows.size() < WorkbookDataExtractor.MAX_PARSED_ROWS; i++) {
+            JsonNode item = rowsNode.get(i);
+            if (item == null || !item.isObject()) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            item.fields().forEachRemaining(entry -> {
+                JsonNode val = entry.getValue();
+                if (val == null || val.isNull()) {
+                    row.put(entry.getKey(), "");
+                } else if (val.isNumber()) {
+                    row.put(entry.getKey(), val.numberValue());
+                } else if (val.isBoolean()) {
+                    row.put(entry.getKey(), val.booleanValue());
+                } else if (val.isContainerNode()) {
+                    row.put(entry.getKey(), val.toString());
+                } else {
+                    row.put(entry.getKey(), val.asText());
+                }
+            });
+            rows.add(row);
+        }
+        return rows;
+    }
+
+
+    private static List<String> readColumnsFromDefinition(JsonNode root, List<Map<String, Object>> rows) {
+        Set<String> cols = new LinkedHashSet<>();
+        JsonNode colsNode = root.get("columns");
+        if (colsNode != null && colsNode.isArray()) {
+            for (JsonNode colNode : colsNode) {
+                if (colNode != null && colNode.isTextual() && !colNode.asText().isBlank()) {
+                    cols.add(colNode.asText());
+                }
+            }
+        }
+        if (cols.isEmpty()) {
+            JsonNode schemasNode = root.get("columnSchemas");
+            if (schemasNode != null && schemasNode.isArray()) {
+                for (JsonNode schemaNode : schemasNode) {
+                    String name = schemaNode.path("name").asText("").trim();
+                    if (!name.isEmpty()) {
+                        cols.add(name);
+                    }
+                }
+            }
+        }
+        if (cols.isEmpty()) {
+            for (Map<String, Object> row : rows) {
+                cols.addAll(row.keySet());
+            }
+        }
+        return new ArrayList<>(cols);
+    }
+
+
+    private static List<WorkbookDataExtractor.ColumnSchema> readOrInferSchemasFromDefinition(
+            JsonNode root,
+            List<String> columns,
+            List<Map<String, Object>> rows
+    ) {
+        JsonNode schemasNode = root.get("columnSchemas");
+        if (schemasNode != null && schemasNode.isArray() && schemasNode.size() == columns.size()) {
+            Set<String> expectedCols = new LinkedHashSet<>(columns);
+            Set<String> seenCols = new LinkedHashSet<>();
+            List<WorkbookDataExtractor.ColumnSchema> parsed = new ArrayList<>(schemasNode.size());
+            boolean valid = true;
+            for (JsonNode node : schemasNode) {
+                String name = node.path("name").asText("").trim();
+                String dataType = node.path("dataType").asText("").trim().toUpperCase(Locale.ROOT);
+                String role = node.path("role").asText("").trim().toUpperCase(Locale.ROOT);
+                if (name.isEmpty()
+                        || !expectedCols.contains(name)
+                        || !seenCols.add(name)
+                        || !VALID_SCHEMA_DATA_TYPES.contains(dataType)
+                        || !VALID_SCHEMA_ROLES.contains(role)) {
+                    valid = false;
+                    break;
+                }
+                parsed.add(new WorkbookDataExtractor.ColumnSchema(name, dataType, role));
+            }
+            if (valid) {
+                return parsed;
+            }
+        }
+        return WorkbookDataExtractor.inferColumnSchemas(columns, rows);
+    }
+
+
+    private static List<WorkbookDatasetDto.ColumnSchemaDto> toSchemaDtos(
+            List<WorkbookDataExtractor.ColumnSchema> schemas
+    ) {
+        return schemas.stream()
+                .map(s -> new WorkbookDatasetDto.ColumnSchemaDto(s.name(), s.dataType(), s.role()))
+                .toList();
     }
 
 

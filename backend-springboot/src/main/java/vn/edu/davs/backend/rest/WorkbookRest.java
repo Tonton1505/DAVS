@@ -1,6 +1,7 @@
 package vn.edu.davs.backend.rest;
 
 import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
+import vn.edu.davs.backend.dto.WorkbookDatasetDto;
 import vn.edu.davs.backend.dto.WorkbookDto;
 import vn.edu.davs.backend.dto.WorkbookVersionDto;
 import vn.edu.davs.backend.model.DavsUser;
@@ -47,6 +48,13 @@ public interface WorkbookRest {
 
     @GetMapping("/workbooks/{id}")
     ResponseEntity<WorkbookDto> getWorkbook(
+            @PathVariable("id") UUID workbookId,
+            @AuthenticationPrincipal DavsUser actor
+    );
+
+
+    @GetMapping("/workbooks/{id}/dataset")
+    ResponseEntity<WorkbookDatasetDto> getWorkbookDataset(
             @PathVariable("id") UUID workbookId,
             @AuthenticationPrincipal DavsUser actor
     );
