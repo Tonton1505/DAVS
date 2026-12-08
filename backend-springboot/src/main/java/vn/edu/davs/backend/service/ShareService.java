@@ -3,6 +3,7 @@ package vn.edu.davs.backend.service;
 import vn.edu.davs.backend.dto.DirectoryItemDto;
 import vn.edu.davs.backend.dto.ShareRequest;
 import vn.edu.davs.backend.dto.ShareResponse;
+import vn.edu.davs.backend.dto.SharedWithMeItemDto;
 import vn.edu.davs.backend.model.DavsUser;
 import java.util.List;
 import java.util.Map;
@@ -35,4 +36,11 @@ public interface ShareService {
      * Searches users and groups for directory autocomplete in the sharing modal.
      */
     List<DirectoryItemDto> searchDirectory(String query, DavsUser actor);
+
+
+    /**
+     * Lists resources explicitly shared with the current user directly or through group membership.
+     */
+    @Transactional(readOnly = true)
+    List<SharedWithMeItemDto> listSharedWithMe(DavsUser actor);
 }

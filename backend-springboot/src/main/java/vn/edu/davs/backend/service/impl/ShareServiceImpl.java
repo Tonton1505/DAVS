@@ -4,6 +4,9 @@ import vn.edu.davs.backend.dto.AuditEvent;
 import vn.edu.davs.backend.dto.DirectoryItemDto;
 import vn.edu.davs.backend.dto.ShareRequest;
 import vn.edu.davs.backend.dto.ShareResponse;
+import vn.edu.davs.backend.dto.SharedWithMeItemDto;
+import java.sql.Timestamp;
+import java.time.Instant;
 import vn.edu.davs.backend.enu.Capability;
 import vn.edu.davs.backend.enu.EmailTemplate;
 import vn.edu.davs.backend.enu.ErrorCode;
@@ -228,6 +231,77 @@ public class ShareServiceImpl implements ShareService {
         }
 
         return results;
+    }
+
+
+    /**
+     * Lists active resources shared with the current user directly or via their groups.
+     */
+    @Transactional(readOnly = true)
+    @Override
+    public List<SharedWithMeItemDto> listSharedWithMe(DavsUser actor) {
+        if (actor == null || actor.getId() == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        String actorEmail = actor.getEmail() != null ? actor.getEmail().trim() : "";
+        String sql = """
+                SELECT resource_type, resource_id, resource_name, project_name,
+                       shared_by_name, permission_level, message, shared_at
+                FROM (
+                    SELECT DISTINCT ON (cs.resource_type, cs.resource_id)
+                           cs.resource_type,
+                           cs.resource_id,
+                           COALESCE(
+                               w.name,
+                               d.name,
+                               p_direct.name,
+                               lower(cs.resource_type) || '-' || substr(cs.resource_id::text, 1, 8)
+                           ) AS resource_name,
+                           p.name AS project_name,
+                           COALESCE(NULLIF(u_sender.full_name, ''), u_sender.email, 'Hệ thống') AS shared_by_name,
+                           cs.permission_level,
+                           cs.message,
+                           cs.created_at AS shared_at
+                    FROM content_shares cs
+                    LEFT JOIN users u_sender ON u_sender.id = cs.shared_by
+                    LEFT JOIN workbooks w ON cs.resource_type = 'WORKBOOK' AND w.id = cs.resource_id
+                    LEFT JOIN dashboards d ON cs.resource_type = 'DASHBOARD' AND d.id = cs.resource_id
+                    LEFT JOIN workbooks dw ON dw.id = d.workbook_id
+                    LEFT JOIN projects p_direct ON cs.resource_type = 'PROJECT' AND p_direct.id = cs.resource_id
+                    LEFT JOIN projects p ON p.id = COALESCE(w.project_id, dw.project_id, p_direct.parent_id)
+                    WHERE (
+                        (cs.recipient_type = 'USER'
+                            AND (cs.recipient_id = ? OR lower(cs.recipient_identifier) = lower(?)))
+                        OR (cs.recipient_type = 'GROUP'
+                            AND cs.recipient_id IN (SELECT gm.group_id FROM group_members gm WHERE gm.user_id = ?))
+                    )
+                      AND (cs.resource_type <> 'WORKBOOK' OR w.deleted_at IS NULL)
+                      AND (cs.resource_type <> 'DASHBOARD' OR d.deleted_at IS NULL)
+                      AND (cs.resource_type <> 'PROJECT' OR p_direct.deleted_at IS NULL)
+                    ORDER BY cs.resource_type, cs.resource_id, cs.created_at DESC
+                ) latest_shares
+                ORDER BY shared_at DESC
+                """;
+        return jdbcTemplate.query(
+                sql,
+                (rs, rowNum) -> {
+                    Timestamp sharedAtTs = rs.getTimestamp("shared_at");
+                    Instant sharedAt = sharedAtTs != null ? sharedAtTs.toInstant() : null;
+                    return new SharedWithMeItemDto(
+                            rs.getString("resource_type"),
+                            rs.getObject("resource_id", UUID.class),
+                            rs.getString("resource_name"),
+                            rs.getString("project_name"),
+                            rs.getString("shared_by_name"),
+                            rs.getString("permission_level"),
+                            rs.getString("message"),
+                            sharedAt
+                    );
+                },
+                actor.getId(),
+                actorEmail,
+                actor.getId()
+        );
     }
 
 

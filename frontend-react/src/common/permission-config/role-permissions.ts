@@ -13,6 +13,7 @@ export const routeAccess: Array<[RegExp, string]> = [
   [/^\/admin\/users/, "UC03"],
   [/^\/admin\/groups/, "UC04"],
   [/^\/admin\/settings/, "UC25"],
+  [/^\/projects\/new/, "UC05"],
   [/^\/projects\/[^/]+\/permissions/, "UC07"],
   [/^\/projects\/[^/]+\/upload/, "UC08"],
   [/^\/workbooks\/upload/, "UC08"],

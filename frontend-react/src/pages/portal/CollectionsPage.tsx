@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Bookmark, ExternalLink, Plus, RefreshCw } from "lucide-react";
-import { useNavigate, useLocation, useSearchParams } from "react-router";
+import { Bookmark, ExternalLink, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
 import {
   Alert,
   Badge,
   Button,
+  ConfirmDialog,
   Dialog,
   EmptyState,
   Input,
@@ -49,9 +50,15 @@ export default function CollectionsPage() {
   // Add item to collection dialog state
   const [addTarget, setAddTarget] = useState<CollectionDto | null>(null);
   const [availableContent, setAvailableContent] = useState<ContentItemDto[]>([]);
+  const [totalContentCount, setTotalContentCount] = useState(0);
   const [contentLoading, setContentLoading] = useState(false);
   const [selectedContentKey, setSelectedContentKey] = useState("");
   const [addingItem, setAddingItem] = useState(false);
+
+  // Remove item & delete collection states
+  const [removingKey, setRemovingKey] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CollectionDto | null>(null);
+  const [deletingCollection, setDeletingCollection] = useState(false);
 
   const openFromUrl = searchParams.get("new") === "1" && dismissedUrlNewKey !== location.key;
   const createOpen = createOpenState || openFromUrl;
@@ -126,16 +133,26 @@ export default function CollectionsPage() {
   const openAddItemDialog = async (col: CollectionDto) => {
     setAddTarget(col);
     setSelectedContentKey("");
+    setAvailableContent([]);
+    setTotalContentCount(0);
     setContentLoading(true);
     try {
       const content = await projectService.getContent();
-      const items = content.items ?? [];
-      setAvailableContent(items);
-      if (items.length > 0) {
-        setSelectedContentKey(`${items[0].resourceType}::${items[0].id}`);
+      const allItems = content.items ?? [];
+      setTotalContentCount(allItems.length);
+      const existingKeys = new Set(
+        col.items.map((item) => `${item.resourceType.trim().toUpperCase()}::${item.resourceId}`),
+      );
+      const filtered = allItems.filter(
+        (c) => !existingKeys.has(`${c.resourceType.trim().toUpperCase()}::${c.id}`),
+      );
+      setAvailableContent(filtered);
+      if (filtered.length > 0) {
+        setSelectedContentKey(`${filtered[0].resourceType}::${filtered[0].id}`);
       }
     } catch (err) {
       setAvailableContent([]);
+      setTotalContentCount(0);
       toast(formatApiErrorMessage(err, "Không thể tải danh sách nội dung.").message, "error");
     } finally {
       setContentLoading(false);
@@ -159,6 +176,44 @@ export default function CollectionsPage() {
       toast(formatApiErrorMessage(err, "Không thể thêm vào bộ sưu tập.").message, "error");
     } finally {
       setAddingItem(false);
+    }
+  };
+
+  const handleRemoveItem = async (
+    col: CollectionDto,
+    resourceType: string,
+    resourceId: string,
+    resourceName: string,
+  ) => {
+    const key = `${col.id}:${resourceType}:${resourceId}`;
+    setRemovingKey(key);
+    try {
+      const updated = await projectService.removeFromCollection(col.id, resourceType, resourceId);
+      setCollections((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      toast(`Đã gỡ "${resourceName}" khỏi bộ sưu tập "${col.name}"`);
+    } catch (err) {
+      const msg = formatApiErrorMessage(err, "Không thể gỡ mục khỏi bộ sưu tập.").message;
+      setError(msg);
+      toast(msg, "error");
+    } finally {
+      setRemovingKey(null);
+    }
+  };
+
+  const handleConfirmDeleteCollection = async () => {
+    if (!deleteTarget) return;
+    setDeletingCollection(true);
+    try {
+      await projectService.deleteCollection(deleteTarget.id);
+      setCollections((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+      toast(`Đã xóa bộ sưu tập "${deleteTarget.name}"`);
+      setDeleteTarget(null);
+    } catch (err) {
+      const msg = formatApiErrorMessage(err, "Không thể xóa bộ sưu tập.").message;
+      setError(msg);
+      toast(msg, "error");
+    } finally {
+      setDeletingCollection(false);
     }
   };
 
@@ -255,6 +310,7 @@ export default function CollectionsPage() {
                   ) : (
                     col.items.map((item) => {
                       const route = getPortalResourceRoute(item.resourceType, item.resourceId);
+                      const removeKey = `${col.id}:${item.resourceType}:${item.resourceId}`;
                       return (
                         <div
                           key={`${item.resourceType}-${item.resourceId}`}
@@ -268,14 +324,33 @@ export default function CollectionsPage() {
                               {item.resourceName}
                             </span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => nav(route)}
-                            className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
-                          >
-                            Mở
-                            <ExternalLink className="size-3" />
-                          </button>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => nav(route)}
+                              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                            >
+                              Mở
+                              <ExternalLink className="size-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={removingKey === removeKey}
+                              aria-label={`Gỡ ${item.resourceName} khỏi ${col.name}`}
+                              title="Gỡ khỏi bộ sưu tập"
+                              onClick={() =>
+                                void handleRemoveItem(
+                                  col,
+                                  item.resourceType,
+                                  item.resourceId,
+                                  item.resourceName,
+                                )
+                              }
+                              className="rounded p-1 text-muted-foreground hover:bg-white hover:text-primary disabled:opacity-40"
+                            >
+                              <X className="size-3.5" />
+                            </button>
+                          </div>
                         </div>
                       );
                     })
@@ -283,7 +358,17 @@ export default function CollectionsPage() {
                 </div>
               </div>
 
-              <div className="mt-4 flex justify-end border-t pt-3">
+              <div className="mt-4 flex items-center justify-between gap-2 border-t pt-3">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  aria-label={`Xóa bộ sưu tập ${col.name}`}
+                  onClick={() => setDeleteTarget(col)}
+                  className="h-8 px-2.5 text-xs text-primary hover:bg-primary-tint/60"
+                >
+                  <Trash2 className="size-3.5" />
+                  <span>Xóa bộ sưu tập</span>
+                </Button>
                 <Button
                   type="button"
                   variant="secondary"
@@ -358,9 +443,13 @@ export default function CollectionsPage() {
         <div className="space-y-4">
           {contentLoading ? (
             <div className="text-sm text-muted-foreground">Đang tải danh sách nội dung…</div>
-          ) : availableContent.length === 0 ? (
+          ) : totalContentCount === 0 ? (
             <div className="text-sm text-muted-foreground">
               Chưa có Dự án hoặc Workbook khả dụng để thêm vào bộ sưu tập.
+            </div>
+          ) : availableContent.length === 0 ? (
+            <div className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
+              Tất cả Dự án và Workbook khả dụng đã có trong bộ sưu tập này.
             </div>
           ) : (
             <div>
@@ -396,6 +485,19 @@ export default function CollectionsPage() {
           </div>
         </div>
       </Dialog>
+
+      {/* Confirm Delete Collection Dialog */}
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={`Xóa bộ sưu tập "${deleteTarget?.name ?? ""}"?`}
+        description="Bộ sưu tập sẽ bị xóa khỏi danh sách cá nhân (các Dự án và Workbook gốc bên trong vẫn được giữ nguyên)."
+        confirmLabel="Xác nhận xóa"
+        loading={deletingCollection}
+        onConfirm={() => void handleConfirmDeleteCollection()}
+      />
     </>
   );
 }

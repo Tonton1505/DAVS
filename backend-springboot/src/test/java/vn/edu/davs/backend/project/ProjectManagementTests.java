@@ -393,5 +393,21 @@ class ProjectManagementTests {
                 creator
         );
         verify(projectRepository).addCollectionItem(colId, "PROJECT", rootId);
+
+        projectService.removeCollectionItem(colId, "PROJECT", rootId, creator);
+        verify(projectRepository).removeCollectionItem(colId, "PROJECT", rootId);
+
+        assertThatThrownBy(() -> projectService.removeCollectionItem(colId, "PROJECT", rootId, viewer))
+                .isInstanceOf(DavsException.class)
+                .extracting(ex -> ((DavsException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_03);
+
+        assertThatThrownBy(() -> projectService.deleteCollection(colId, viewer))
+                .isInstanceOf(DavsException.class)
+                .extracting(ex -> ((DavsException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_03);
+
+        projectService.deleteCollection(colId, creator);
+        verify(projectRepository).deleteCollection(colId);
     }
 }

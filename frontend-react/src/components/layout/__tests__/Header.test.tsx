@@ -6,6 +6,8 @@ import { useAuthStore } from "../../../stores/auth.store";
 import { useNotificationStore } from "../../../stores/notification.store";
 import Header from "../Header";
 
+const originalNotificationLoad = useNotificationStore.getState().load;
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -13,11 +15,19 @@ function escapeRegExp(value: string): string {
 describe("Header, Tableau New Menu & Onboarding Guide Drawer (5.1.4)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    useAuthStore.getState().setSession({ accessToken: "test-token", role: "admin" });
-    useNotificationStore.setState({ items: [] });
+    useAuthStore.getState().setSession({
+      accessToken: "test-token",
+      role: "admin",
+      name: "Nguyễn Nhật Nam",
+    });
+    useNotificationStore.setState({
+      items: [],
+      load: vi.fn().mockResolvedValue(undefined),
+    });
   });
 
   it("mounts without calling deprecated /notifications endpoint and shows empty state", async () => {
+    useNotificationStore.setState({ items: [], load: originalNotificationLoad });
     const getSpy = vi.spyOn(client, "get");
 
     render(
@@ -31,10 +41,10 @@ describe("Header, Tableau New Menu & Onboarding Guide Drawer (5.1.4)", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
-    expect(screen.getByText("Chưa có thông báo mới.")).toBeInTheDocument();
+    expect(await screen.findByText("Chưa có thông báo mới.")).toBeInTheDocument();
   });
 
-  it("opens + Tạo mới dropdown with all 6 Tableau options and navigates properly", () => {
+  it("renders dynamic initials from user name, omits dead VI|EN & fake Profile button, and opens + Tạo mới", () => {
     render(
       <MemoryRouter initialEntries={["/"]}>
         <Header />
@@ -45,6 +55,14 @@ describe("Header, Tableau New Menu & Onboarding Guide Drawer (5.1.4)", () => {
         </Routes>
       </MemoryRouter>,
     );
+
+    // NN-GD1-03: no dead VI | EN toggle, dynamic initials from useAuthStore().name
+    expect(screen.queryByRole("button", { name: /VI\s*\|\s*EN/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tài khoản" })).toHaveTextContent("NN");
+
+    fireEvent.click(screen.getByRole("button", { name: "Tài khoản" }));
+    expect(screen.getByText("Nguyễn Nhật Nam")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Hồ sơ$/i })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Tạo mới/i }));
 
@@ -69,8 +87,12 @@ describe("Header, Tableau New Menu & Onboarding Guide Drawer (5.1.4)", () => {
     expect(screen.getByText("Collections Target")).toBeInTheDocument();
   });
 
-  it("hides + Tạo mới button for viewer while keeping ? Hướng dẫn accessible", () => {
-    useAuthStore.getState().setSession({ accessToken: "test-token", role: "viewer" });
+  it("blocks unauthorized shortcuts in ? Hướng dẫn Drawer for viewer to avoid 403 redirects (NN-GD1-02)", () => {
+    useAuthStore.getState().setSession({
+      accessToken: "test-token",
+      role: "viewer",
+      name: "Trần Minh Quân",
+    });
 
     render(
       <MemoryRouter initialEntries={["/"]}>
@@ -78,11 +100,14 @@ describe("Header, Tableau New Menu & Onboarding Guide Drawer (5.1.4)", () => {
         <Routes>
           <Route path="/" element={<div>Home</div>} />
           <Route path="/favorites" element={<div>Favorites Shortcut Target</div>} />
+          <Route path="/sheets/new/edit" element={<div>Forbidden Sheet Route</div>} />
+          <Route path="/admin/users" element={<div>Forbidden Admin Users Route</div>} />
         </Routes>
       </MemoryRouter>,
     );
 
     expect(screen.queryByRole("button", { name: /Tạo mới/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Tài khoản" })).toHaveTextContent("TQ");
 
     fireEvent.click(screen.getByRole("button", { name: /Hướng dẫn/i }));
     expect(screen.getByRole("dialog", { name: /Hướng dẫn sử dụng DAVS/i })).toBeInTheDocument();
@@ -91,12 +116,29 @@ describe("Header, Tableau New Menu & Onboarding Guide Drawer (5.1.4)", () => {
     expect(screen.getByText("Sheet khác Dashboard ở đâu?")).toBeInTheDocument();
     expect(screen.getByText(/Cách bấm lọc chéo/i)).toBeInTheDocument();
 
-    // Switch role tab inside drawer and click a shortcut
-    fireEvent.click(screen.getByRole("button", { name: /creator/i }));
-    expect(screen.getByRole("button", { name: /Tải lên Workbook/i })).toBeInTheDocument();
+    // Creator shortcuts must be disabled with clear role requirement note for viewer
+    fireEvent.click(screen.getByRole("button", { name: /^creator\b/i }));
+    const uploadShortcut = screen.getByRole("button", { name: /Tải lên Workbook/i });
+    const sheetShortcut = screen.getByRole("button", { name: /Tạo Sheet biểu đồ/i });
+    expect(uploadShortcut).toBeDisabled();
+    expect(sheetShortcut).toBeDisabled();
+    expect(sheetShortcut).toHaveTextContent("Cần quyền Creator/Admin");
+    fireEvent.click(sheetShortcut);
+    expect(screen.queryByText("Forbidden Sheet Route")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /viewer/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Yêu thích/i }));
+    // Admin shortcuts must also be disabled with "Cần quyền Admin"
+    fireEvent.click(screen.getByRole("button", { name: /^admin\b/i }));
+    const adminUsersShortcut = screen.getByRole("button", { name: /Quản lý Người dùng/i });
+    expect(adminUsersShortcut).toBeDisabled();
+    expect(adminUsersShortcut).toHaveTextContent("Cần quyền Admin");
+    fireEvent.click(adminUsersShortcut);
+    expect(screen.queryByText("Forbidden Admin Users Route")).not.toBeInTheDocument();
+
+    // Viewer shortcuts stay enabled and navigate properly
+    fireEvent.click(screen.getByRole("button", { name: /^viewer\b/i }));
+    const favShortcut = screen.getByRole("button", { name: /Yêu thích/i });
+    expect(favShortcut).not.toBeDisabled();
+    fireEvent.click(favShortcut);
     expect(screen.getByText("Favorites Shortcut Target")).toBeInTheDocument();
     expect(
       screen.queryByRole("dialog", { name: /Hướng dẫn sử dụng DAVS/i }),

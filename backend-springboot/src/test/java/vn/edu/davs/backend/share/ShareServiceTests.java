@@ -15,6 +15,9 @@ import static org.mockito.Mockito.when;
 
 import vn.edu.davs.backend.dto.ShareRequest;
 import vn.edu.davs.backend.dto.ShareResponse;
+import vn.edu.davs.backend.dto.SharedWithMeItemDto;
+import java.time.Instant;
+import org.springframework.jdbc.core.RowMapper;
 import vn.edu.davs.backend.enu.EmailTemplate;
 import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.enu.SiteRole;
@@ -191,5 +194,39 @@ class ShareServiceTests {
         assertThrows(IllegalArgumentException.class, () ->
                 shareService.shareContent(req, creatorUser)
         );
+    }
+
+    @Test
+    void testListSharedWithMeReturnsItemsAndRejectsNullActor() {
+        UUID resId = UUID.randomUUID();
+        SharedWithMeItemDto expected = new SharedWithMeItemDto(
+                "WORKBOOK",
+                resId,
+                "Online Retail",
+                "Default",
+                "Creator User",
+                "VIEW",
+                "Mời bạn xem báo cáo",
+                Instant.parse("2026-12-08T10:00:00Z")
+        );
+
+        when(jdbcTemplate.query(
+                anyString(),
+                any(RowMapper.class),
+                eq(viewerUser.getId()),
+                eq(viewerUser.getEmail()),
+                eq(viewerUser.getId())
+        )).thenReturn(List.of(expected));
+
+        List<SharedWithMeItemDto> result = shareService.listSharedWithMe(viewerUser);
+        assertEquals(1, result.size());
+        assertEquals("Online Retail", result.get(0).name());
+        assertEquals("Creator User", result.get(0).sharedBy());
+        assertEquals("VIEW", result.get(0).permissionLevel());
+
+        DavsException ex = assertThrows(DavsException.class, () ->
+                shareService.listSharedWithMe(null)
+        );
+        assertEquals(ErrorCode.ERR_PRJ_03, ex.getErrorCode());
     }
 }

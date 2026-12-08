@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { isHttp404Error } from "../../services/portal.service";
 import { formatApiErrorMessage } from "../../utils/semantic-types";
 
 export function usePortalList<T extends { resourceType?: string | null }>({
@@ -29,11 +28,6 @@ export function usePortalList<T extends { resourceType?: string | null }>({
       })
       .catch((err) => {
         if (cancelled) return;
-        if (isHttp404Error(err)) {
-          setItems([]);
-          setError(null);
-          return;
-        }
         setItems([]);
         setError(formatApiErrorMessage(err, fallbackErrorMessage).message);
       })

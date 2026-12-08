@@ -3,6 +3,7 @@ package vn.edu.davs.backend.rest;
 import vn.edu.davs.backend.dto.DirectoryItemDto;
 import vn.edu.davs.backend.dto.ShareRequest;
 import vn.edu.davs.backend.dto.ShareResponse;
+import vn.edu.davs.backend.dto.SharedWithMeItemDto;
 import vn.edu.davs.backend.model.DavsUser;
 import java.util.List;
 import java.util.Map;
@@ -43,6 +44,13 @@ public interface ShareRest {
     @PreAuthorize("isAuthenticated()")
     ResponseEntity<List<DirectoryItemDto>> searchDirectory(
             @RequestParam(value = "q", required = false) String query,
+            @AuthenticationPrincipal DavsUser actor
+    );
+
+
+    @GetMapping("/shared-with-me")
+    @PreAuthorize("isAuthenticated()")
+    ResponseEntity<List<SharedWithMeItemDto>> listSharedWithMe(
             @AuthenticationPrincipal DavsUser actor
     );
 }

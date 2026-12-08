@@ -1,4 +1,3 @@
-import axios from "axios";
 import client from "../lib/axios/client";
 import type { ProjectDto } from "./project.service";
 import type { WorkbookDto } from "./workbook.service";
@@ -38,6 +37,12 @@ export interface RecycleBinItemDto {
   ownerName?: string | null;
 }
 
+/**
+ * Resolves the canonical frontend viewer route for a portal item.
+ * Note: Both WORKBOOK and DASHBOARD map to `/dashboards/${resourceId}` because
+ * `GET /api/v1/dashboards/{id}/view` (`DashboardServiceImpl.getDashboardView`)
+ * resolves both dashboard IDs and workbook IDs seamlessly (matching HomePage & ProjectsPage).
+ */
 export function getPortalResourceRoute(resourceType: string, resourceId: string): string {
   const upper = resourceType.trim().toUpperCase();
   if (upper === "PROJECT") {
@@ -70,17 +75,6 @@ export function formatPortalTimestamp(iso?: string | null): string {
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return "—";
   return parsed.toLocaleString("vi-VN");
-}
-
-export function isHttp404Error(err: unknown): boolean {
-  if (axios.isAxiosError(err)) {
-    return err.response?.status === 404;
-  }
-  if (err && typeof err === "object" && "response" in err) {
-    const status = (err as { response?: { status?: number } }).response?.status;
-    return status === 404;
-  }
-  return false;
 }
 
 export const portalService = {

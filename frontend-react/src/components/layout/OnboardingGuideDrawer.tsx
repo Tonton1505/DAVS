@@ -9,6 +9,7 @@ import {
   Hash,
   Layers,
   LayoutDashboard,
+  Lock,
   MousePointerClick,
   Settings,
   Share2,
@@ -24,6 +25,7 @@ import {
 import { useNavigate } from "react-router";
 import type { Role } from "../../common/constants/types";
 import { ROLE_LABELS } from "../../common/constants/app-constants";
+import { roleCan, routeAccess } from "../../common/permission-config/role-permissions";
 import { Badge, Button, cn } from "../ui";
 
 interface OnboardingGuideDrawerProps {
@@ -222,6 +224,28 @@ const ROLE_GUIDES: Record<Role, RoleGuideDetail> = {
 
 const ROLE_ORDER: Role[] = ["admin", "creator", "explorer", "viewer"];
 
+function canRoleAccessShortcut(role: Role | null, to: string): boolean {
+  if (!role) return false;
+  const pathname = to.split("?")[0];
+  if (pathname === "/projects/new") {
+    return roleCan(role, "UC05");
+  }
+  const matched = routeAccess.find(([re]) => re.test(pathname));
+  if (!matched) return true;
+  return roleCan(role, matched[1]);
+}
+
+function getRequiredRoleLabel(to: string): string {
+  const pathname = to.split("?")[0];
+  if (pathname.startsWith("/admin/")) {
+    return "Cần quyền Admin";
+  }
+  if (pathname.startsWith("/explore")) {
+    return "Cần quyền Explorer/Creator/Admin";
+  }
+  return "Cần quyền Creator/Admin";
+}
+
 export default function OnboardingGuideDrawer({
   currentRole,
   onClose,
@@ -242,6 +266,9 @@ export default function OnboardingGuideDrawer({
   const guide = ROLE_GUIDES[selectedRole];
 
   const handleShortcutClick = (to: string) => {
+    if (!canRoleAccessShortcut(currentRole, to)) {
+      return;
+    }
     onClose();
     nav(to);
   };
@@ -391,33 +418,53 @@ export default function OnboardingGuideDrawer({
             </div>
           </section>
 
-          {/* Direct shortcuts */}
+          {/* Direct shortcuts (role-checked against currentRole to prevent 403 redirects) */}
           <section aria-label="Lối tắt mở thẳng màn hình">
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               3. Lối tắt mở thẳng màn hình ({ROLE_LABELS[guide.role]})
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
-              {guide.shortcuts.map((item) => (
-                <button
-                  key={item.to}
-                  type="button"
-                  onClick={() => handleShortcutClick(item.to)}
-                  className="group flex items-center justify-between gap-3 rounded-xl border bg-white p-3 text-left transition-colors hover:border-primary hover:bg-primary-tint/40"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-ink group-hover:bg-white group-hover:text-primary">
-                      <item.icon className="size-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-ink">{item.label}</div>
-                      <div className="truncate text-[11px] text-muted-foreground">
-                        {item.description}
+              {guide.shortcuts.map((item) => {
+                const allowed = canRoleAccessShortcut(currentRole, item.to);
+                const requiredLabel = getRequiredRoleLabel(item.to);
+                return (
+                  <button
+                    key={item.to}
+                    type="button"
+                    disabled={!allowed}
+                    title={allowed ? item.label : requiredLabel}
+                    onClick={() => handleShortcutClick(item.to)}
+                    className={cn(
+                      "group flex items-center justify-between gap-3 rounded-xl border p-3 text-left transition-colors",
+                      allowed
+                        ? "bg-white hover:border-primary hover:bg-primary-tint/40"
+                        : "cursor-not-allowed bg-muted/40 opacity-65",
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        className={cn(
+                          "flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-ink",
+                          allowed && "group-hover:bg-white group-hover:text-primary",
+                        )}
+                      >
+                        <item.icon className="size-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="truncate text-sm font-medium text-ink">{item.label}</div>
+                        <div className="truncate text-[11px] text-muted-foreground">
+                          {allowed ? item.description : requiredLabel}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <ArrowRight className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
-                </button>
-              ))}
+                    {allowed ? (
+                      <ArrowRight className="size-4 shrink-0 text-muted-foreground group-hover:text-primary" />
+                    ) : (
+                      <Lock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </section>
         </div>

@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -50,5 +51,21 @@ public interface ContentRest {
             @PathVariable UUID id,
             @AuthenticationPrincipal DavsUser actor,
             @Valid @RequestBody AddCollectionItemRequest request
+    );
+
+
+    @DeleteMapping("/collections/{id}/items")
+    ResponseEntity<CollectionDto> removeCollectionItem(
+            @PathVariable UUID id,
+            @RequestParam("resourceType") String resourceType,
+            @RequestParam("resourceId") UUID resourceId,
+            @AuthenticationPrincipal DavsUser actor
+    );
+
+
+    @DeleteMapping("/collections/{id}")
+    ResponseEntity<Void> deleteCollection(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal DavsUser actor
     );
 }

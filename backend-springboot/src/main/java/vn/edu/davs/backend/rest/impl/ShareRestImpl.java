@@ -3,6 +3,7 @@ package vn.edu.davs.backend.rest.impl;
 import vn.edu.davs.backend.dto.DirectoryItemDto;
 import vn.edu.davs.backend.dto.ShareRequest;
 import vn.edu.davs.backend.dto.ShareResponse;
+import vn.edu.davs.backend.dto.SharedWithMeItemDto;
 import vn.edu.davs.backend.model.DavsUser;
 import vn.edu.davs.backend.service.ShareService;
 import java.util.List;
@@ -50,5 +51,12 @@ public class ShareRestImpl implements ShareRest {
             @AuthenticationPrincipal DavsUser actor
     ) {
         return ResponseEntity.ok(shareService.searchDirectory(query, actor));
+    }
+
+    @Override
+    public ResponseEntity<List<SharedWithMeItemDto>> listSharedWithMe(
+            @AuthenticationPrincipal DavsUser actor
+    ) {
+        return ResponseEntity.ok(shareService.listSharedWithMe(actor));
     }
 }

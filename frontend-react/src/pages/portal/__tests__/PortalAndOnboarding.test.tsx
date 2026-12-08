@@ -39,6 +39,8 @@ vi.mock("../../../services/project.service", () => ({
     listCollections: vi.fn(),
     createCollection: vi.fn(),
     addToCollection: vi.fn(),
+    removeFromCollection: vi.fn(),
+    deleteCollection: vi.fn(),
   },
 }));
 
@@ -63,8 +65,13 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
       role: "creator",
       name: "Nhật Nam",
     });
-    useWorkbookStore.setState({ items: [], loading: false });
+    useWorkbookStore.setState({
+      items: [],
+      loading: false,
+      load: vi.fn().mockResolvedValue(undefined),
+    });
     vi.mocked(projectService.list).mockResolvedValue([]);
+    vi.mocked(portalService.listFavorites).mockResolvedValue([]);
     vi.mocked(dashboardService.getView).mockResolvedValue({
       id: "d1",
       workbookId: "w1",
@@ -120,30 +127,64 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
     expect(await screen.findByText("Studio Sheet Page")).toBeInTheDocument();
   });
 
-  it("HomePage keeps 4-step guide visible for viewer while disabling authoring shortcuts", () => {
+  it("HomePage gives viewer/explorer 4 clickable steps and syncs favorite stars from /v1/favorites (NN-GD1-04)", async () => {
     useAuthStore.getState().setSession({
       accessToken: "token",
       role: "viewer",
       name: "Người xem",
     });
+    useWorkbookStore.setState({
+      items: [
+        {
+          id: "wb-fav-1",
+          name: "Doanh số Online Retail",
+          project: "Default",
+          owner: "Admin",
+          updated: "08/12/2026",
+          favorite: false,
+        },
+      ],
+      loading: false,
+      load: vi.fn().mockResolvedValue(undefined),
+    });
+    vi.mocked(portalService.listFavorites).mockResolvedValueOnce([
+      {
+        resourceType: "WORKBOOK",
+        resourceId: "wb-fav-1",
+        name: "Doanh số Online Retail",
+        projectName: "Default",
+      },
+    ]);
 
     render(
       <MemoryRouter initialEntries={["/"]}>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/projects" element={<div>Projects Page</div>} />
+          <Route path="/favorites" element={<div>Favorites Page Target</div>} />
+          <Route path="/shared-with-me" element={<div>Shared Page Target</div>} />
         </Routes>
       </MemoryRouter>,
     );
 
     expect(screen.getByText("Bắt đầu nhanh với DAVS (4 bước)")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Tải lên Workbook" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Kết nối DB" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Tạo Sheet biểu đồ/i })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Thiết kế Dashboard/i })).toBeDisabled();
+    expect(screen.getByText("Khám phá Dự án")).toBeInTheDocument();
+    expect(screen.getByText("Xem & Lọc chéo")).toBeInTheDocument();
+    expect(screen.getByText("Yêu thích & Bộ sưu tập")).toBeInTheDocument();
+    expect(screen.getByText("Xuất báo cáo & Chia sẻ")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Mở Khám phá \/ Dự án/i }));
-    expect(screen.getByText("Projects Page")).toBeInTheDocument();
+    // All 4 viewer onboarding actions must be enabled (no disabled gray buttons)
+    expect(screen.getByRole("button", { name: /Mở Khám phá \/ Dự án/i })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: /Xem Dashboard gần đây/i })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Yêu thích" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Bộ sưu tập" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: /Mở Chia sẻ với tôi/i })).not.toBeDisabled();
+
+    // Favorite star on recent dashboard card syncs from portalService.listFavorites()
+    expect(await screen.findByLabelText("Đã yêu thích")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Mở Chia sẻ với tôi/i }));
+    expect(await screen.findByText("Shared Page Target")).toBeInTheDocument();
   });
 
   it("FavoritesPage renders Empty State, Contract B favorites list, and toggles unfavorite", async () => {
@@ -180,7 +221,7 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
     });
   });
 
-  it("RecentsPage and SharedWithMePage render Contract B data and clean Empty States", async () => {
+  it("RecentsPage and SharedWithMePage render real data, Empty State on 200 [], and alert on 404/500 (NN-GD1-01)", async () => {
     vi.mocked(portalService.listRecents).mockResolvedValueOnce([
       {
         resourceType: "DASHBOARD",
@@ -200,27 +241,41 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
     expect(screen.getByText(/Dự án: Sales/)).toBeInTheDocument();
     unmount();
 
-    vi.mocked(portalService.listSharedWithMe).mockResolvedValueOnce([]);
+    vi.mocked(portalService.listSharedWithMe).mockResolvedValueOnce([
+      {
+        resourceType: "WORKBOOK",
+        resourceId: "wb-shared-1",
+        name: "Báo cáo Tài chính Q4",
+        projectName: "Finance",
+        sharedBy: "Nguyễn Văn A",
+        permissionLevel: "INTERACT",
+        message: "Mời anh xem số liệu mới",
+        sharedAt: "2026-12-08T08:00:00Z",
+      },
+    ]);
     const { unmount: unmountShared } = render(
       <MemoryRouter>
         <SharedWithMePage />
       </MemoryRouter>,
     );
-    expect(
-      await screen.findByText("Chưa có nội dung nào được chia sẻ với bạn"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Báo cáo Tài chính Q4")).toBeInTheDocument();
+    expect(screen.getByText(/Chia sẻ bởi: Nguyễn Văn A/)).toBeInTheDocument();
+    expect(screen.getByText("Tương tác")).toBeInTheDocument();
     unmountShared();
 
-    // HTTP 404 falls back gracefully to EmptyState (no crash/white screen), while 500 surfaces Alert
+    // NN-GD1-01: HTTP 404 must NOT be swallowed silently into fake empty — it surfaces Alert
     vi.mocked(portalService.listRecents).mockRejectedValueOnce({
-      response: { status: 404, data: { code: "ERR-HTTP-404" } },
+      response: {
+        status: 404,
+        data: { code: "ERR-HTTP-404", message: "Không tìm thấy tài nguyên yêu cầu." },
+      },
     });
     const { unmount: unmount404 } = render(
       <MemoryRouter>
         <RecentsPage />
       </MemoryRouter>,
     );
-    expect(await screen.findByText("Chưa có lịch sử xem gần đây")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("ERR-HTTP-404");
     unmount404();
 
     vi.mocked(portalService.listRecents).mockRejectedValueOnce({
@@ -234,7 +289,7 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("ERR-SYS-01");
   });
 
-  it("CollectionsPage handles empty state, ?new=1 creation, and adding real items", async () => {
+  it("CollectionsPage filters out existing items in Add dialog, removes items, and deletes collections (NN-GD1-05)", async () => {
     vi.mocked(projectService.listCollections).mockResolvedValueOnce([]);
     vi.mocked(projectService.createCollection).mockResolvedValueOnce({
       id: "col-1",
@@ -259,14 +314,14 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Tạo bộ sưu tập" }));
 
-    vi.mocked(projectService.getContent).mockResolvedValueOnce({
+    const allContentResponse = {
       projectId: null,
       projectName: "Tất cả dự án",
       breadcrumbs: [],
       items: [
         {
           id: "wb-99",
-          resourceType: "WORKBOOK",
+          resourceType: "WORKBOOK" as const,
           name: "Online Retail",
           description: null,
           projectId: "p1",
@@ -281,7 +336,9 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
         },
       ],
       totalCount: 1,
-    });
+    };
+
+    vi.mocked(projectService.getContent).mockResolvedValue(allContentResponse);
     vi.mocked(projectService.addToCollection).mockResolvedValueOnce({
       id: "col-1",
       name: "Báo cáo Điều hành",
@@ -310,6 +367,7 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
       expect(screen.getByText("Báo cáo Điều hành")).toBeInTheDocument();
     });
 
+    // Add first item
     fireEvent.click(screen.getByRole("button", { name: /Thêm nội dung/i }));
     expect(await screen.findByText(/\[Workbook\] Online Retail/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Thêm vào bộ sưu tập" }));
@@ -319,6 +377,47 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
         resourceId: "wb-99",
       });
       expect(screen.getByText("Online Retail")).toBeInTheDocument();
+    });
+
+    // Opening Add dialog again filters out already-present Online Retail and shows clear notice
+    fireEvent.click(screen.getByRole("button", { name: /Thêm nội dung/i }));
+    expect(
+      await screen.findByText("Tất cả Dự án và Workbook khả dụng đã có trong bộ sưu tập này."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Thêm vào bộ sưu tập" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Đóng" })[0]);
+
+    // Remove item from collection
+    vi.mocked(projectService.removeFromCollection).mockResolvedValueOnce({
+      id: "col-1",
+      name: "Báo cáo Điều hành",
+      description: "Tổng hợp tuần",
+      ownerId: "u1",
+      itemCount: 0,
+      items: [],
+      createdAt: "2026-12-08T00:00:00Z",
+      updatedAt: "2026-12-08T02:00:00Z",
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Gỡ Online Retail khỏi Báo cáo Điều hành/i }),
+    );
+    await waitFor(() => {
+      expect(projectService.removeFromCollection).toHaveBeenCalledWith(
+        "col-1",
+        "WORKBOOK",
+        "wb-99",
+      );
+      expect(screen.getByText("Bộ sưu tập này chưa có nội dung nào.")).toBeInTheDocument();
+    });
+
+    // Delete entire collection via ConfirmDialog
+    vi.mocked(projectService.deleteCollection).mockResolvedValueOnce();
+    fireEvent.click(screen.getByRole("button", { name: /Xóa bộ sưu tập Báo cáo Điều hành/i }));
+    expect(await screen.findByText(/Xóa bộ sưu tập "Báo cáo Điều hành"\?/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Xác nhận xóa" }));
+    await waitFor(() => {
+      expect(projectService.deleteCollection).toHaveBeenCalledWith("col-1");
+      expect(screen.getByText("Chưa có bộ sưu tập nào")).toBeInTheDocument();
     });
   });
 
@@ -382,12 +481,14 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("ERR-PRJ-09");
   });
 
-  it("protects /recycle-bin route from viewer and explorer while allowing creator and admin", () => {
-    const rule = routeAccess.find(([re]) => re.test("/recycle-bin"));
-    expect(rule).toBeDefined();
-    expect(roleCan("viewer", rule![1])).toBe(false);
-    expect(roleCan("explorer", rule![1])).toBe(false);
-    expect(roleCan("creator", rule![1])).toBe(true);
-    expect(roleCan("admin", rule![1])).toBe(true);
+  it("protects /recycle-bin and /projects/new routes from viewer and explorer while allowing creator and admin", () => {
+    for (const path of ["/recycle-bin", "/projects/new"]) {
+      const rule = routeAccess.find(([re]) => re.test(path));
+      expect(rule).toBeDefined();
+      expect(roleCan("viewer", rule![1])).toBe(false);
+      expect(roleCan("explorer", rule![1])).toBe(false);
+      expect(roleCan("creator", rule![1])).toBe(true);
+      expect(roleCan("admin", rule![1])).toBe(true);
+    }
   });
 });

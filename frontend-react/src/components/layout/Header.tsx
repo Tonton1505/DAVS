@@ -13,14 +13,14 @@ import {
   Plus,
   Search,
   Upload,
-  UserRound,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import { ROLE_LABELS } from "../../common/constants/app-constants";
+import type { Role } from "../../common/constants/types";
 import { useAuthStore } from "../../stores/auth.store";
 import { useNotificationStore } from "../../stores/notification.store";
 import { useUIStore } from "../../stores/ui.store";
-import { Button, IconButton, Input } from "../ui";
+import { Badge, Button, IconButton, Input } from "../ui";
 import OnboardingGuideDrawer from "./OnboardingGuideDrawer";
 
 type HeaderPopover = "new" | "notice" | "profile" | null;
@@ -64,9 +64,29 @@ const NEW_MENU_ITEMS = [
   },
 ] as const;
 
+function getUserInitials(displayName?: string | null, role?: Role | null): string {
+  const trimmed = (displayName ?? "").trim();
+  if (trimmed) {
+    const clean = trimmed.includes("@") ? trimmed.split("@")[0] : trimmed;
+    const parts = clean.split(/[\s._-]+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return clean.slice(0, 2).toUpperCase();
+  }
+  if (role) {
+    const labelParts = ROLE_LABELS[role].split(/\s+/).filter(Boolean);
+    if (labelParts.length >= 2) {
+      return `${labelParts[0][0]}${labelParts[labelParts.length - 1][0]}`.toUpperCase();
+    }
+    return ROLE_LABELS[role].slice(0, 2).toUpperCase();
+  }
+  return "U";
+}
+
 export default function Header() {
   const nav = useNavigate();
-  const { role, logout } = useAuthStore();
+  const { role, name, logout } = useAuthStore();
   const { items, load, readAll } = useNotificationStore();
   const toggleMobileMenu = useUIStore((s) => s.toggleMobileMenu);
 
@@ -113,6 +133,7 @@ export default function Header() {
   }, [openPopover]);
 
   const unread = items.filter((x) => x.unread).length;
+  const initials = getUserInitials(name, role);
 
   const handleSearchSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -221,10 +242,6 @@ export default function Header() {
             <span className="hidden sm:inline">Hướng dẫn</span>
           </Button>
 
-          <Button type="button" variant="ghost" className="hidden lg:flex">
-            VI <span className="text-border">|</span> EN
-          </Button>
-
           <div className="relative">
             <IconButton
               label="Thông báo"
@@ -266,21 +283,20 @@ export default function Header() {
               onClick={() => setOpenPopover((prev) => (prev === "profile" ? null : "profile"))}
               className="flex items-center gap-2 rounded-lg p-1.5 hover:bg-muted"
             >
-              <span className="flex size-8 items-center justify-center rounded-full bg-ink text-xs text-white">
-                {role === "admin"
-                  ? "LH"
-                  : role === "creator"
-                    ? "NA"
-                    : role === "explorer"
-                      ? "TB"
-                      : "LT"}
+              <span className="flex size-8 items-center justify-center rounded-full bg-ink text-xs font-semibold text-white">
+                {initials}
               </span>
               <ChevronDown className="size-3" />
             </button>
             {openPopover === "profile" && (
-              <div className="absolute right-0 top-11 w-56 rounded-xl border bg-white p-2 shadow-lg">
-                <div className="px-3 py-2 text-xs text-muted-foreground">
-                  {role && ROLE_LABELS[role]}
+              <div className="absolute right-0 top-11 w-64 rounded-xl border bg-white p-2 shadow-lg">
+                <div className="mb-1 rounded-lg bg-muted/50 px-3 py-2.5">
+                  <div className="truncate text-sm font-semibold text-ink">
+                    {name || "Người dùng DAVS"}
+                  </div>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    {role && <Badge variant="info">{ROLE_LABELS[role]}</Badge>}
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -288,7 +304,7 @@ export default function Header() {
                     setOpenPopover(null);
                     setGuideOpen(true);
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-muted"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-muted"
                 >
                   <HelpCircle className="size-4" />
                   Hướng dẫn nhanh
@@ -297,23 +313,12 @@ export default function Header() {
                   type="button"
                   onClick={() => {
                     setOpenPopover(null);
-                    nav("/");
-                  }}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-muted"
-                >
-                  <UserRound className="size-4" />
-                  Hồ sơ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpenPopover(null);
                     nav("/login");
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-muted"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-muted"
                 >
                   <ChevronDown className="size-4" />
-                  Đổi vai trò demo
+                  Đổi tài khoản
                 </button>
                 <button
                   type="button"
@@ -322,7 +327,7 @@ export default function Header() {
                     logout();
                     nav("/login");
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-muted"
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-primary hover:bg-primary-tint/60"
                 >
                   <LogOut className="size-4" />
                   Đăng xuất
