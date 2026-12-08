@@ -16,8 +16,6 @@ import { useNavigate } from "react-router";
 import { Button, Card, PageHeader, Progress, SkeletonRows } from "../../components/ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { useWorkbookStore } from "../../stores/workbook.store";
-import { useFavoriteStore } from "../../stores/favorite.store";
-import { useI18n } from "../../i18n";
 import { projectService, type ProjectDto } from "../../services/project.service";
 import { formatPermissionMode } from "../../services/permission.service";
 import { userService, type LicensePoolDto } from "../../services/user.service";
@@ -68,8 +66,6 @@ export default function HomePage() {
   const nav = useNavigate();
   const { role, name } = useAuthStore();
   const { items, loading, load } = useWorkbookStore();
-  const favoriteIds = useFavoriteStore((s) => s.favoriteIds);
-  const { t } = useI18n();
   const [licenses, setLicenses] = useState<LicensePoolDto[]>([]);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
@@ -133,13 +129,13 @@ export default function HomePage() {
   return (
     <>
       <PageHeader
-        title={`${t("home.greeting")}${name ? `, ${name}` : ""}`}
+        title={`Xin chào${name ? `, ${name}` : ""}`}
         eyebrow="DAVS"
         actions={
           role === "creator" || role === "admin" ? (
             <Button variant="primary" onClick={() => nav("/data-sources/new")}>
               <Database className="size-4" />
-              {t("home.connectData")}
+              Kết nối dữ liệu
             </Button>
           ) : undefined
         }
@@ -150,18 +146,10 @@ export default function HomePage() {
             .filter((l) => l.role !== "SITE_ADMIN")
             .map((pool) => {
               const pct = pool.total > 0 ? Math.round((pool.used / pool.total) * 100) : 0;
-              const licenseTitle =
-                pool.role === "CREATOR"
-                  ? t("home.licenseCreator")
-                  : pool.role === "EXPLORER"
-                    ? t("home.licenseExplorer")
-                    : pool.role === "VIEWER"
-                      ? t("home.licenseViewer")
-                      : ROLE_LABELS[pool.role] ?? pool.role;
               return (
                 <Kpi
                   key={pool.role}
-                  title={licenseTitle}
+                  title={ROLE_LABELS[pool.role] ?? pool.role}
                   value={`${pool.used} / ${pool.total}`}
                   p={pct}
                 />
@@ -171,27 +159,27 @@ export default function HomePage() {
       )}
       {(role === "creator" || role === "admin") && (
         <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Quick icon={Database} label={t("home.connectData")} onClick={() => nav("/data-sources/new")} />
-          <Quick icon={WandSparkles} label={t("home.createSheet")} onClick={() => nav("/sheets/new/edit")} />
+          <Quick icon={Database} label="Kết nối dữ liệu" onClick={() => nav("/data-sources/new")} />
+          <Quick icon={WandSparkles} label="Tạo sheet" onClick={() => nav("/sheets/new/edit")} />
           <Quick
             icon={LayoutDashboard}
-            label={t("home.designDashboard")}
+            label="Thiết kế dashboard"
             onClick={() => nav("/dashboards/new/design")}
           />
-          <Quick icon={Upload} label={t("home.uploadWorkbook")} onClick={() => nav("/workbooks/upload")} />
+          <Quick icon={Upload} label="Tải lên workbook" onClick={() => nav("/workbooks/upload")} />
         </div>
       )}
       <section>
         <div className="mb-3 flex items-center justify-between">
-          <div className="text-base font-semibold">{t("common.projects")}</div>
+          <div className="text-base font-semibold">Dự án</div>
           <Button variant="ghost" onClick={() => nav("/projects")}>
-            {t("common.viewAll")} <ArrowRight className="size-4" />
+            Xem tất cả <ArrowRight className="size-4" />
           </Button>
         </div>
         {projectsLoading ? (
           <SkeletonRows />
         ) : projects.length === 0 ? (
-          <Card className="text-sm text-muted-foreground">{t("home.noProjects")}</Card>
+          <Card className="text-sm text-muted-foreground">Chưa có dự án nào.</Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {projects.slice(0, 6).map((p) => (
@@ -220,16 +208,16 @@ export default function HomePage() {
 
       <section className="mt-8">
         <div className="mb-3 flex items-center justify-between">
-          <div className="text-base font-semibold">{t("home.recentDashboards")}</div>
+          <div className="text-base font-semibold">Dashboard gần đây</div>
           <Button variant="ghost" onClick={() => nav("/projects")}>
-            {t("common.viewAll")} <ArrowRight className="size-4" />
+            Xem tất cả <ArrowRight className="size-4" />
           </Button>
         </div>
         {loading ? (
           <SkeletonRows />
         ) : items.length === 0 ? (
           <Card className="text-sm text-muted-foreground">
-            {t("home.noDashboards")}
+            Chưa có dashboard nào được xuất bản.
           </Card>
         ) : (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -246,15 +234,7 @@ export default function HomePage() {
                   <div className="p-4">
                     <div className="flex items-center justify-between gap-2 font-semibold">
                       <span className="truncate">{x.name}</span>
-                      {(x.favorite || favoriteIds.includes(x.id)) && (
-                        <span
-                          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800"
-                          title={t("common.favorite")}
-                        >
-                          <Star className="size-3.5 fill-amber-400 text-amber-500" />
-                          {t("common.favorite")}
-                        </span>
-                      )}
+                      {x.favorite && <Star className="size-4 shrink-0 fill-foreground" />}
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">
                       {x.project} · {x.updated}

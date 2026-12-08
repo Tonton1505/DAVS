@@ -5,7 +5,7 @@ import { Button, IconButton, Input } from "../ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { useNotificationStore } from "../../stores/notification.store";
 import { useUIStore } from "../../stores/ui.store";
-import { useI18n } from "../../i18n";
+import { ROLE_LABELS } from "../../common/constants/app-constants";
 
 export default function Header() {
   const nav = useNavigate(),
@@ -14,7 +14,6 @@ export default function Header() {
     [notice, setNotice] = useState(false),
     [profile, setProfile] = useState(false);
   const toggle = useUIStore((s) => s.toggleSidebar);
-  const { locale, setLocale, t } = useI18n();
   useEffect(() => {
     load();
   }, [load]);
@@ -22,7 +21,7 @@ export default function Header() {
   return (
     <header className="fixed inset-x-0 top-0 z-40 flex h-14 items-center border-b bg-white px-4">
       <div className="flex w-56 items-center gap-3">
-        <IconButton label={t("common.openMenu")} onClick={toggle}>
+        <IconButton label="Mở menu" onClick={toggle}>
           <Menu className="size-5 lg:hidden" />
         </IconButton>
         <div className="size-3 bg-primary" />
@@ -30,13 +29,13 @@ export default function Header() {
           DAVS
         </button>
         <span className="hidden text-xs text-muted-foreground xl:block">
-          {t("common.appSubtitle")}
+          Phân tích & Trực quan hóa dữ liệu
         </span>
       </div>
       <div className="mx-auto hidden w-full max-w-xl md:block">
         <div className="relative">
           <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-          <Input className="pl-9 pr-10" placeholder={t("common.searchPlaceholder")} />
+          <Input className="pl-9 pr-10" placeholder="Tìm dashboard, workbook, nguồn dữ liệu…" />
           <kbd className="absolute right-3 top-2.5 rounded border bg-muted px-1.5 text-xs text-muted-foreground">
             /
           </kbd>
@@ -46,47 +45,19 @@ export default function Header() {
         {(role === "creator" || role === "admin") && (
           <Button
             variant="primary"
-            className="hidden sm:flex whitespace-nowrap"
+            className="hidden sm:flex"
             onClick={() => nav("/data-sources/new")}
           >
             <Plus className="size-4" />
-            {t("common.createNew")}
+            Tạo mới
           </Button>
         )}
-        <div
-          role="group"
-          aria-label="Chuyển đổi ngôn ngữ / Language switcher"
-          className="flex items-center rounded-lg border bg-muted/40 p-0.5 text-xs font-medium"
-        >
-          <button
-            type="button"
-            aria-pressed={locale === "vi"}
-            onClick={() => setLocale("vi")}
-            className={`rounded-md px-2 py-1 transition-colors ${
-              locale === "vi"
-                ? "bg-primary text-white font-semibold shadow-sm"
-                : "text-muted-foreground hover:text-ink"
-            }`}
-          >
-            VI
-          </button>
-          <span className="px-0.5 text-border select-none">|</span>
-          <button
-            type="button"
-            aria-pressed={locale === "en"}
-            onClick={() => setLocale("en")}
-            className={`rounded-md px-2 py-1 transition-colors ${
-              locale === "en"
-                ? "bg-primary text-white font-semibold shadow-sm"
-                : "text-muted-foreground hover:text-ink"
-            }`}
-          >
-            EN
-          </button>
-        </div>
+        <Button variant="ghost" className="hidden lg:flex">
+          VI <span className="text-border">|</span> EN
+        </Button>
         <div className="relative">
           <IconButton
-            label={t("common.notifications")}
+            label="Thông báo"
             onClick={() => {
               setNotice(!notice);
               readAll();
@@ -101,10 +72,10 @@ export default function Header() {
           </IconButton>
           {notice && (
             <div className="absolute right-0 top-11 w-80 rounded-xl border bg-white p-2 shadow-lg">
-              <div className="px-3 py-2 font-semibold">{t("common.notifications")}</div>
+              <div className="px-3 py-2 font-semibold">Thông báo</div>
               {items.length === 0 ? (
                 <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                  {t("common.noNotifications")}
+                  Chưa có thông báo mới.
                 </div>
               ) : (
                 items.slice(0, 5).map((n) => (
@@ -136,18 +107,18 @@ export default function Header() {
           {profile && (
             <div className="absolute right-0 top-11 w-56 rounded-xl border bg-white p-2 shadow-lg">
               <div className="px-3 py-2 text-xs text-muted-foreground">
-                {role && t(`roles.${role}`)}
+                {role && ROLE_LABELS[role]}
               </div>
               <button className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-muted">
                 <UserRound className="size-4" />
-                {t("common.profile")}
+                Hồ sơ
               </button>
               <button
                 onClick={() => nav("/login")}
                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-muted"
               >
                 <ChevronDown className="size-4" />
-                {t("common.switchDemoRole")}
+                Đổi vai trò demo
               </button>
               <button
                 onClick={() => {
@@ -157,7 +128,7 @@ export default function Header() {
                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-muted"
               >
                 <LogOut className="size-4" />
-                {t("common.logout")}
+                Đăng xuất
               </button>
             </div>
           )}

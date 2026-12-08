@@ -5,6 +5,7 @@ import {
   buildHighlightTable,
   buildPieSeries,
   buildScatterPoints,
+  computeOverallMeasureValue,
   filterDatasetRows,
   formatCompactNumber,
   type SheetChartConfig,
@@ -104,5 +105,61 @@ describe("chart-aggregator", () => {
     expect(table.headers).toEqual(["Country", "Quantity"]);
     expect(table.totals.Country).toBe("Tổng cộng");
     expect(table.totals.Quantity).toBe(390);
+  });
+
+  it("handles swapped axes (Measure in columns, Dimension in rows) without blanking (HD-GD1-02)", () => {
+    const res = buildCategorySeries(SAMPLE_ROWS, {
+      chartType: "BAR",
+      columns: ["Quantity"],
+      rows: ["Country"],
+      aggregation: "SUM",
+      sortOrder: "DESC",
+    });
+
+    expect(res.isHorizontal).toBe(true);
+    expect(res.xField).toBe("Country");
+    expect(res.yField).toBe("Quantity");
+    expect(res.data.length).toBeGreaterThan(0);
+    expect(res.data[0]).toEqual({ name: "United Kingdom", value: 150 });
+  });
+
+  it("preserves chronological/original order for LINE and AREA even with sortOrder (HD-GD1-04)", () => {
+    const timeRows = [
+      { Month: "2026-01", Sales: 300 },
+      { Month: "2026-02", Sales: 100 },
+      { Month: "2026-03", Sales: 200 },
+    ];
+    const lineRes = buildCategorySeries(timeRows, {
+      chartType: "LINE",
+      columns: ["Month"],
+      rows: ["Sales"],
+      aggregation: "SUM",
+      sortOrder: "ASC",
+    });
+    expect(lineRes.data.map((d) => d.name)).toEqual(["2026-01", "2026-02", "2026-03"]);
+  });
+
+  it("computes TABLE Totals on raw rows for COUNT and AVG, and highlights numeric columns on Columns shelf (HD-GD1-04)", () => {
+    // 8 raw rows across 7 countries: COUNT should total 8 (not 7!), AVG should be 390/8 = 48.75
+    const countTable = buildHighlightTable(SAMPLE_ROWS, {
+      chartType: "TABLE",
+      columns: ["Country"],
+      rows: ["Quantity"],
+      aggregation: "COUNT",
+      analytics: { showTotals: true },
+    });
+    expect(countTable.totals.Quantity).toBe(8);
+
+    const avgTable = buildHighlightTable(SAMPLE_ROWS, {
+      chartType: "TABLE",
+      columns: ["Quantity"],
+      rows: ["Country"],
+      aggregation: "AVG",
+      analytics: { showTotals: true },
+    });
+    expect(avgTable.numericHeaders).toContain("Quantity");
+    expect(avgTable.columnRanges.Quantity).toBeDefined();
+    expect(avgTable.totals.Quantity).toBe(48.75);
+    expect(computeOverallMeasureValue(SAMPLE_ROWS, "Quantity", "AVG")).toBe(48.75);
   });
 });

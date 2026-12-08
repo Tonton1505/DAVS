@@ -46,8 +46,6 @@ import {
 } from "../../services/viz.service";
 import { TOOLTIP_STORAGE_PREFIX } from "../creator/ActionsDrawer";
 import { useUIStore } from "../../stores/ui.store";
-import { useFavoriteStore } from "../../stores/favorite.store";
-import { useI18n } from "../../i18n";
 import { extractApiError } from "../../lib/api/error";
 
 const months = ["T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"];
@@ -74,9 +72,6 @@ export default function DashboardViewPage() {
   const nav = useNavigate();
   const role = useAuthStore((s) => s.role);
   const toast = useUIStore((s) => s.toast);
-  const favoriteIds = useFavoriteStore((s) => s.favoriteIds);
-  const toggleFavorite = useFavoriteStore((s) => s.toggleFavorite);
-  const { t } = useI18n();
 
   const [dashboardView, setDashboardView] = useState<DashboardViewDto | null>(null);
   const [queriedRows, setQueriedRows] = useState<Record<string, unknown>[] | null>(null);
@@ -478,20 +473,6 @@ export default function DashboardViewPage() {
     return `${parsedDef.fileName || wbDisplayName || "Tệp tải lên"}${mb}`;
   }, [parsedDef, wbDisplayName, isDefaultSampleDashboard]);
 
-  const isFavorited =
-    favoriteIds.includes(activeDashboardId) ||
-    (Boolean(dashboardView?.workbookId) &&
-      favoriteIds.includes(dashboardView!.workbookId));
-
-  const handleToggleFavorite = () => {
-    const nextState = toggleFavorite([activeDashboardId, dashboardView?.workbookId]);
-    toast(
-      nextState
-        ? `Đã thêm "${dashboardView?.name || "tài liệu"}" vào mục Yêu thích`
-        : `Đã bỏ "${dashboardView?.name || "tài liệu"}" khỏi mục Yêu thích`,
-    );
-  };
-
   const content = (
     <>
       <PageHeader
@@ -503,42 +484,30 @@ export default function DashboardViewPage() {
               <Bookmark className="size-4" />
               {activeCustomView ? `View: ${activeCustomView.name}` : "Custom Views"}
             </Button>
-            <Button onClick={() => setSaveAsOpen(true)} title={t("dashboard.saveAs")}>
+            <Button onClick={() => setSaveAsOpen(true)} title="Lưu thành workbook riêng">
               <Copy className="size-4" />
-              {t("dashboard.saveAs")}
+              Lưu bản riêng
             </Button>
-            <Button
-              aria-pressed={isFavorited}
-              className={
-                isFavorited
-                  ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                  : undefined
-              }
-              onClick={handleToggleFavorite}
-            >
-              <Star
-                className={
-                  isFavorited ? "size-4 fill-amber-400 text-amber-500" : "size-4"
-                }
-              />
-              {isFavorited ? t("common.favorited") : t("common.favorite")}
+            <Button onClick={() => {}}>
+              <Star className="size-4" />
+              Yêu thích
             </Button>
             {role !== "viewer" && (
               <Button onClick={() => setShare(true)}>
                 <Share2 className="size-4" />
-                {t("dashboard.share")}
+                Chia sẻ
               </Button>
             )}
             {!viewError && dashboardView?.canDownload !== false && (
               <Button onClick={() => setExp(true)}>
                 <Download className="size-4" />
-                {t("dashboard.download")}
+                Tải xuống
               </Button>
             )}
             {dashboardView?.canComment !== false && (
               <Button onClick={() => setComments(!comments)}>
                 <MessageSquare className="size-4" />
-                {t("dashboard.comments")}
+                Bình luận
               </Button>
             )}
             {role !== "viewer" && dashboardView?.canWebEdit && (
@@ -550,7 +519,7 @@ export default function DashboardViewPage() {
                 }
               >
                 <Edit3 className="size-4" />
-                {t("dashboard.edit")}
+                Chỉnh sửa
               </Button>
             )}
           </>
@@ -560,12 +529,6 @@ export default function DashboardViewPage() {
         <div>
           <div className="font-semibold flex items-center gap-2">
             <span>{dashboardView?.name || "Tổng quan kinh doanh 2026"}</span>
-            {isFavorited && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/60 bg-amber-400/20 px-2.5 py-0.5 text-xs font-medium text-amber-200">
-                <Star className="size-3.5 fill-amber-400 text-amber-400" />
-                Yêu thích
-              </span>
-            )}
             {activeCustomView && (
               <span className="rounded bg-white/20 px-2 py-0.5 text-xs text-white">
                 View: {activeCustomView.name}
@@ -582,7 +545,7 @@ export default function DashboardViewPage() {
             onClick={handleUndoFilters}
           >
             <Undo2 className="size-4" />
-            {t("dashboard.undo")}
+            Hoàn tác
           </Button>
           <Button
             variant="ghost"
@@ -591,7 +554,7 @@ export default function DashboardViewPage() {
             onClick={handleResetFilters}
           >
             <RotateCcw className="size-4" />
-            {t("dashboard.reset")}
+            Đặt lại
           </Button>
         </div>
       </div>

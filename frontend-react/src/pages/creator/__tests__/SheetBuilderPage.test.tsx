@@ -126,11 +126,15 @@ describe("SheetBuilderPage (UC15 & Contract A/C)", () => {
     fireEvent.click(screen.getByText("Tổng cộng (Totals)"));
     expect(screen.getByText("Tổng cộng")).toBeInTheDocument();
 
-    // Change aggregation to AVG and Swap axes
+    // Change aggregation to AVG -> Status Bar updates to true AVG (86.67) and Swap axes switches BAR to horizontal
     fireEvent.change(screen.getByLabelText("Hàm tổng hợp cho Quantity"), {
       target: { value: "AVG" },
     });
+    expect(screen.getAllByText("86,67").length).toBeGreaterThanOrEqual(2);
+
     fireEvent.click(screen.getByRole("button", { name: "Đảo trục" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cột" }));
+    expect(screen.getByTestId("chart-container-BAR")).toHaveAttribute("data-layout", "vertical");
   });
 
   it("supports drag-and-drop into Marks card and Undo/Redo for Marks and chartType", async () => {
@@ -163,6 +167,46 @@ describe("SheetBuilderPage (UC15 & Contract A/C)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Làm lại" }));
     expect(screen.getByLabelText("Gỡ Category khỏi Color (Màu)")).toBeInTheDocument();
+  });
+
+  it("resets savedSheetId and marks when switching workbook and surfaces ERR-VIZ-05 on save (HD-GD1-05)", async () => {
+    vi.mocked(workbookService.list).mockResolvedValue([
+      { id: "wb-retail-1", name: "Online Retail", project: "Default", owner: "Admin", updated: "07/12/2026" },
+      { id: "wb-other-2", name: "Sales 2026", project: "Default", owner: "Admin", updated: "07/12/2026" },
+    ]);
+
+    render(
+      <MemoryRouter>
+        <SheetBuilderPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("chart-container-BAR")).toBeInTheDocument();
+    });
+
+    // Drop mark & save in Workbook 1 -> savedSheetId becomes "sh-1"
+    fireEvent.drop(screen.getByTestId("mark-slot-color"), {
+      dataTransfer: { getData: () => JSON.stringify({ name: "Category", kind: "dimension" }) },
+    });
+    fireEvent.click(screen.getByText("Lưu cấu hình sheet"));
+    await waitFor(() => expect(vizService.saveSheet).toHaveBeenCalledTimes(1));
+
+    // Switch to Workbook 2 -> marks cleared, savedSheetId reset -> next Save calls saveSheet (NOT updateSheet)
+    fireEvent.change(screen.getByLabelText("Chọn Workbook"), {
+      target: { value: "wb-other-2" },
+    });
+    await waitFor(() => expect(workbookService.getDataset).toHaveBeenCalledWith("wb-other-2"));
+    expect(screen.queryByLabelText("Gỡ Category khỏi Color (Màu)")).not.toBeInTheDocument();
+
+    vi.mocked(vizService.saveSheet).mockRejectedValueOnce({
+      response: { data: { code: "ERR-VIZ-05", message: "Tên đã được sử dụng. Vui lòng chọn tên khác." } },
+    });
+    fireEvent.click(screen.getByText("Lưu cấu hình sheet"));
+    await waitFor(() => {
+      expect(vizService.updateSheet).not.toHaveBeenCalled();
+      expect(vizService.saveSheet).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("saves full SheetConfig (Contract A) and calls updateTooltip on apply", async () => {
@@ -199,15 +243,16 @@ describe("SheetBuilderPage (UC15 & Contract A/C)", () => {
     });
   });
 
-  it("displays ERR-VIZ-04 warning from Query Engine (> 100,000 marks)", async () => {
-    vi.mocked(vizService.executeQuery).mockResolvedValueOnce({
-      columns: ["Country", "Quantity"],
-      rows: [],
-      markCount: 125_000,
-      marksCount: 125_000,
-      chartTypeSuggestion: "BAR",
-      warning: "Biểu đồ có hơn 100.000 điểm và có thể chậm",
-      executionTimeMs: 42,
+  it("displays ERR-VIZ-04 warning when dataset exceeds 100,000 marks (HD-GD1-08)", async () => {
+    const manyRows = Array.from({ length: 100_001 }, (_, i) => ({
+      Country: `C-${i}`,
+      Quantity: 1,
+    }));
+    vi.mocked(workbookService.getDataset).mockResolvedValueOnce({
+      ...ONLINE_RETAIL_DATASET,
+      totalRows: 100_001,
+      returnedRows: 100_001,
+      rows: manyRows,
     });
 
     render(
@@ -220,7 +265,6 @@ describe("SheetBuilderPage (UC15 & Contract A/C)", () => {
       const alert = screen.getByTestId("err-viz-04-warning");
       expect(alert).toBeInTheDocument();
       expect(alert).toHaveTextContent("ERR-VIZ-04");
-      expect(alert).toHaveTextContent("125.000");
     });
   });
 });

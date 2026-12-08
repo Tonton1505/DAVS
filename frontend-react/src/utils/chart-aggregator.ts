@@ -34,6 +34,7 @@ export interface CategorySeriesResult {
   seriesKeys: string[];
   xField: string;
   yField: string;
+  isHorizontal: boolean;
   averageValue: number;
   totalValue: number;
 }
@@ -161,16 +162,62 @@ export function filterDatasetRows(
   return result;
 }
 
+export function isNumericColumn(rows: Array<Record<string, unknown>>, fieldName: string): boolean {
+  if (!fieldName || rows.length === 0) return false;
+  let seenValue = false;
+  for (let i = 0; i < Math.min(rows.length, 50); i++) {
+    const val = rows[i][fieldName];
+    if (val === null || val === undefined || val === "") continue;
+    seenValue = true;
+    if (toFiniteNumber(val) === null) return false;
+  }
+  return seenValue;
+}
+
+export function computeOverallMeasureValue(
+  rows: Array<Record<string, unknown>>,
+  measureField: string,
+  aggregation: AggregationType,
+): number {
+  const field = normalizeFieldName(measureField);
+  if (!field || rows.length === 0) return 0;
+  const vals: number[] = [];
+  for (const r of rows) {
+    const num = toFiniteNumber(r[field]);
+    if (num !== null) {
+      vals.push(num);
+    } else if (aggregation === "COUNT" && r[field] !== null && r[field] !== undefined && r[field] !== "") {
+      vals.push(1);
+    }
+  }
+  return aggregateValues(vals, aggregation);
+}
+
 export function buildCategorySeries(
   rows: Array<Record<string, unknown>>,
   config: SheetChartConfig,
 ): CategorySeriesResult {
-  const xField = normalizeFieldName(config.columns[0] ?? "");
-  const yField = normalizeFieldName(config.rows[0] ?? "");
+  const col0 = normalizeFieldName(config.columns[0] ?? "");
+  const row0 = normalizeFieldName(config.rows[0] ?? "");
+  const col0IsNum = isNumericColumn(rows, col0);
+  const row0IsNum = isNumericColumn(rows, row0);
+
+  // HD-GD1-02: Detect swapped axes (Measure in columns, Dimension in rows)
+  const isHorizontal = Boolean(col0 && col0IsNum && (!row0 || !row0IsNum));
+  const xField = isHorizontal ? row0 : col0;
+  const yField = isHorizontal ? col0 : row0;
   const colorField = config.marks?.color ? normalizeFieldName(config.marks.color) : "";
 
   if (!yField || rows.length === 0) {
-    return { data: [], seriesKeys: [], xField, yField, averageValue: 0, totalValue: 0 };
+    return {
+      data: [],
+      seriesKeys: [],
+      xField,
+      yField,
+      isHorizontal,
+      averageValue: 0,
+      totalValue: 0,
+    };
   }
 
   const categoryOrder: string[] = [];
@@ -221,11 +268,14 @@ export function buildCategorySeries(
     return point;
   });
 
+  // HD-GD1-04: Preserve chronological/original order for LINE & AREA charts
   const sortOrder = config.sortOrder ?? "NONE";
-  if (sortOrder === "ASC") {
-    data.sort((a, b) => Number(a.value) - Number(b.value));
-  } else if (sortOrder === "DESC") {
-    data.sort((a, b) => Number(b.value) - Number(a.value));
+  if (config.chartType !== "LINE" && config.chartType !== "AREA") {
+    if (sortOrder === "ASC") {
+      data.sort((a, b) => Number(a.value) - Number(b.value));
+    } else if (sortOrder === "DESC") {
+      data.sort((a, b) => Number(b.value) - Number(a.value));
+    }
   }
 
   const values = data.map((d) => Number(d.value));
@@ -237,6 +287,7 @@ export function buildCategorySeries(
     seriesKeys,
     xField,
     yField,
+    isHorizontal,
     averageValue,
     totalValue,
   };
@@ -342,10 +393,23 @@ export function buildHighlightTable(
     return { headers, numericHeaders: [], rows: [], columnRanges: {}, totals: {} };
   }
 
-  const numericHeaders = rowFields.filter((h) =>
-    rows.some((r) => toFiniteNumber(r[h]) !== null),
-  );
-  const groupKeys = colFields.filter((h) => !numericHeaders.includes(h));
+  // HD-GD1-04: Detect numeric headers across ALL headers (both columns & rows)
+  const numericHeaders = headers.filter((h) => isNumericColumn(rows, h));
+  const groupKeys = headers.filter((h) => !numericHeaders.includes(h));
+
+  // Collect raw ungrouped values per numeric header for accurate Totals row
+  const rawNumericValues: Record<string, number[]> = {};
+  for (const n of numericHeaders) {
+    rawNumericValues[n] = [];
+    for (const r of rows) {
+      const val = toFiniteNumber(r[n]);
+      if (val !== null) {
+        rawNumericValues[n].push(val);
+      } else if (config.aggregation === "COUNT" && r[n] !== null && r[n] !== undefined && r[n] !== "") {
+        rawNumericValues[n].push(1);
+      }
+    }
+  }
 
   let tableRows: Array<Record<string, string | number>>;
   if (groupKeys.length > 0 && numericHeaders.length > 0) {
@@ -362,7 +426,11 @@ export function buildHighlightTable(
       const entry = grouped.get(key)!;
       for (const n of numericHeaders) {
         const val = toFiniteNumber(r[n]);
-        if (val !== null) entry.nums[n].push(val);
+        if (val !== null) {
+          entry.nums[n].push(val);
+        } else if (config.aggregation === "COUNT" && r[n] !== null && r[n] !== undefined && r[n] !== "") {
+          entry.nums[n].push(1);
+        }
       }
     }
     tableRows = Array.from(grouped.values()).map((entry) => {
@@ -403,7 +471,9 @@ export function buildHighlightTable(
         min: vals.length > 0 ? Math.min(...vals) : 0,
         max: vals.length > 0 ? Math.max(...vals) : 0,
       };
-      totals[h] = aggregateValues(vals, config.aggregation);
+      // Compute Totals directly on raw ungrouped values (COUNT = total rows, AVG = true overall avg)
+      const rawVals = rawNumericValues[h] ?? vals;
+      totals[h] = aggregateValues(rawVals, config.aggregation);
     } else {
       totals[h] = i === 0 ? "Tổng cộng" : "";
     }

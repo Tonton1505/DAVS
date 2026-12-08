@@ -161,4 +161,65 @@ describe("SheetChartRenderer (Contract C - 7 Chart Types)", () => {
     fireEvent.click(screen.getByText("Germany"));
     expect(onMarkClick).toHaveBeenCalledWith("Country", "Germany");
   });
+
+  it("renders horizontal BAR layout when Measure is in columns and Dimension is in rows (HD-GD1-02)", () => {
+    render(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "BAR",
+          columns: ["Quantity"],
+          rows: ["Country"],
+          aggregation: "SUM",
+          showMarkLabels: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-BAR")).toHaveAttribute("data-layout", "vertical");
+  });
+
+  it("renders PIE, STACKED_BAR, and AREA cleanly with showMarkLabels enabled (HD-GD1-03, HD-GD1-07)", () => {
+    const { rerender } = render(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "PIE",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          showMarkLabels: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-PIE")).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "STACKED_BAR",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          showMarkLabels: true,
+          marks: { color: "Category" },
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-STACKED_BAR")).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "AREA",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          showMarkLabels: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-AREA")).toBeInTheDocument();
+  });
 });

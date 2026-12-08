@@ -1,26 +1,13 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { NavLink } from "react-router";
 import { MENU } from "../../common/permission-config/menu-config";
+import { ROLE_LABELS } from "../../common/constants/app-constants";
 import { useAuthStore } from "../../stores/auth.store";
 import { useUIStore } from "../../stores/ui.store";
-import { useI18n } from "../../i18n";
 import { IconButton, cn } from "../ui";
-
-const MENU_I18N_KEYS: Record<string, string> = {
-  "/": "common.home",
-  "/projects": "common.projects",
-  "/explore": "common.explore",
-  "/data-sources": "common.datasources",
-  "/labels": "common.labels",
-  "/admin/users": "common.users",
-  "/admin/groups": "common.groups",
-  "/admin/settings": "common.settings",
-};
-
 export default function Sidebar() {
   const role = useAuthStore((s) => s.role),
     { sidebarCollapsed, toggleSidebar } = useUIStore();
-  const { t } = useI18n();
   if (!role) return null;
   return (
     <aside
@@ -44,9 +31,7 @@ export default function Sidebar() {
             }
           >
             <m.icon className="size-[18px] shrink-0" />
-            {!sidebarCollapsed && (
-              <span>{MENU_I18N_KEYS[m.to] ? t(MENU_I18N_KEYS[m.to]) : m.label}</span>
-            )}
+            {!sidebarCollapsed && <span>{m.label}</span>}
           </NavLink>
         ))}
       </nav>
@@ -59,11 +44,11 @@ export default function Sidebar() {
         >
           <div className={sidebarCollapsed ? "hidden" : ""}>
             <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
-              {t("common.currentRole")}
+              Vai trò hiện tại
             </div>
-            <div className="mt-0.5 text-xs font-semibold">{t(`roles.${role}`)}</div>
+            <div className="mt-0.5 text-xs font-semibold">{ROLE_LABELS[role]}</div>
           </div>
-          <IconButton label={t("common.collapseSidebar")} onClick={toggleSidebar}>
+          <IconButton label="Thu gọn thanh bên" onClick={toggleSidebar}>
             {sidebarCollapsed ? (
               <ChevronRight className="size-4" />
             ) : (

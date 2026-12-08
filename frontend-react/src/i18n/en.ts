@@ -2,14 +2,10 @@ import type { TranslationDictionary } from "./vi";
 
 export const enMessages: {
   common: Record<keyof TranslationDictionary["common"], string>;
-  home: Record<keyof TranslationDictionary["home"], string>;
-  dashboard: Record<keyof TranslationDictionary["dashboard"], string>;
-  roles: Record<keyof TranslationDictionary["roles"], string>;
   errors: Record<keyof TranslationDictionary["errors"], string>;
 } = {
   common: {
     appName: "DAVS",
-    appSubtitle: "Data Analytics & Visualization",
     home: "Home",
     explore: "Explore",
     projects: "Projects",
@@ -30,49 +26,6 @@ export const enMessages: {
     nextPage: "Next page",
     currentRole: "Current role",
     collapseSidebar: "Collapse sidebar",
-    searchPlaceholder: "Search dashboards, workbooks, data sources…",
-    createNew: "Create new",
-    notifications: "Notifications",
-    noNotifications: "No new notifications.",
-    profile: "Profile",
-    switchDemoRole: "Switch demo role",
-    logout: "Sign out",
-    favorite: "Favorite",
-    favorited: "Favorited",
-    viewAll: "View all",
-    openMenu: "Open menu",
-  },
-  home: {
-    greeting: "Welcome",
-    connectData: "Connect data",
-    createSheet: "Create sheet",
-    designDashboard: "Design dashboard",
-    uploadWorkbook: "Upload workbook",
-    recentDashboards: "Recent dashboards",
-    noProjects: "No projects yet.",
-    noDashboards: "No published dashboards yet.",
-    licenseCreator: "Creator Licenses",
-    licenseExplorer: "Explorer Licenses",
-    licenseViewer: "Viewer Licenses",
-  },
-  dashboard: {
-    customViews: "Custom Views",
-    saveAs: "Save As",
-    share: "Share",
-    download: "Download",
-    comments: "Comments",
-    edit: "Edit",
-    undo: "Undo",
-    reset: "Reset",
-    filters: "Filters",
-    resetFilters: "Reset filters",
-    saveManageViews: "Save / Manage Views",
-  },
-  roles: {
-    admin: "Site Administrator",
-    creator: "Creator",
-    explorer: "Explorer",
-    viewer: "Viewer",
   },
   errors: {
     forbidden: "You do not have permission to perform this action.",

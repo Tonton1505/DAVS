@@ -47,9 +47,12 @@ import SheetChartRenderer, {
   type ChartType,
   type SheetChartConfig,
 } from "../../components/viz/SheetChartRenderer";
+import { applyApiError, extractApiError } from "../../lib/api/error";
 import {
   buildCategorySeries,
+  computeOverallMeasureValue,
   formatFullNumber,
+  isNumericColumn,
   normalizeFieldName,
 } from "../../utils/chart-aggregator";
 
@@ -107,6 +110,7 @@ export default function SheetBuilderPage() {
     setAnalytics,
     undo,
     redo,
+    reset,
   } = useBuilderStore();
 
   const [workbooks, setWorkbooks] = useState<DashboardItem[]>([]);
@@ -126,8 +130,6 @@ export default function SheetBuilderPage() {
   );
   const [saving, setSaving] = useState(false);
   const [savingTooltip, setSavingTooltip] = useState(false);
-  const [queryMarkCount, setQueryMarkCount] = useState<number | null>(null);
-  const [queryWarning, setQueryWarning] = useState<string | null>(null);
   const [calculatedFields, setCalculatedFields] = useState<CalculatedFieldDto[]>([]);
   const [parameters, setParameters] = useState<ParameterDto[]>([]);
   const [tooltipModalOpen, setTooltipModalOpen] = useState(false);
@@ -237,6 +239,30 @@ export default function SheetBuilderPage() {
     };
   }, [selectedWorkbookId, routeSheetId, loadCalculatedAndParameters, setShelves]);
 
+  const resolveFieldKind = useCallback(
+    (fieldName: string, fallback: "dimension" | "measure"): "dimension" | "measure" => {
+      const clean = normalizeFieldName(fieldName).toLowerCase();
+      const fromSchema = (dataset?.columnSchemas ?? []).find(
+        (c) => c.name.toLowerCase() === clean,
+      );
+      if (fromSchema) {
+        const isDim =
+          fromSchema.role === "DIMENSION" ||
+          fromSchema.dataType === "STRING" ||
+          fromSchema.dataType === "DATE" ||
+          fromSchema.dataType === "BOOLEAN";
+        return isDim ? "dimension" : "measure";
+      }
+      if (dataset?.rows && dataset.rows.length > 0) {
+        return isNumericColumn(dataset.rows, normalizeFieldName(fieldName))
+          ? "measure"
+          : "dimension";
+      }
+      return fallback;
+    },
+    [dataset],
+  );
+
   // Load existing sheet config if editing /sheets/:id/edit
   useEffect(() => {
     if (!routeSheetId || routeSheetId === "new" || !vizService.getSheet) return;
@@ -252,11 +278,11 @@ export default function SheetBuilderPage() {
         if (Array.isArray(cfg.columns) || Array.isArray(cfg.rows)) {
           const cols: Field[] = (cfg.columns ?? []).map((n) => ({
             name: String(n),
-            kind: "dimension",
+            kind: resolveFieldKind(String(n), "dimension"),
           }));
           const rws: Field[] = (cfg.rows ?? []).map((n) => ({
             name: String(n),
-            kind: "measure",
+            kind: resolveFieldKind(String(n), "measure"),
           }));
           setShelves(cols, rws, false);
         }
@@ -270,6 +296,9 @@ export default function SheetBuilderPage() {
             constantLine: cfg.analytics.constantLine ?? null,
             showTotals: Boolean(cfg.analytics.showTotals),
           });
+          setConstantLineInput(
+            cfg.analytics.constantLine != null ? String(cfg.analytics.constantLine) : "",
+          );
         }
         if (cfg.marks) {
           const markEntries: Array<[MarkSlot, string | null | undefined]> = [
@@ -281,7 +310,10 @@ export default function SheetBuilderPage() {
           ];
           for (const [slot, val] of markEntries) {
             if (val) {
-              dropMark(slot, { name: String(val), kind: "dimension" });
+              dropMark(slot, {
+                name: String(val),
+                kind: resolveFieldKind(String(val), slot === "size" ? "measure" : "dimension"),
+              });
             } else {
               removeMark(slot);
             }
@@ -297,6 +329,7 @@ export default function SheetBuilderPage() {
   }, [
     routeSheetId,
     selectedWorkbookId,
+    resolveFieldKind,
     setShelves,
     setChartType,
     setAggregation,
@@ -306,37 +339,6 @@ export default function SheetBuilderPage() {
     dropMark,
     removeMark,
   ]);
-
-  // Optional Query Engine mark count / ERR-VIZ-04 check
-  useEffect(() => {
-    let active = true;
-    const execute = vizService.executeQuery?.({
-      datasourceId: DEFAULT_DATASOURCE_ID,
-      columns: columns.map((c) => c.name),
-      rows: rows.map((r) => r.name),
-      limit: 12,
-    });
-    if (execute && typeof execute.then === "function") {
-      execute
-        .then((res) => {
-          if (!active || !res) return;
-          const returnedMarks =
-            typeof res.marksCount === "number"
-              ? res.marksCount
-              : typeof res.markCount === "number"
-                ? res.markCount
-                : null;
-          setQueryMarkCount(returnedMarks);
-          setQueryWarning(res.warning ?? null);
-        })
-        .catch(() => {
-          // Ignore when offline/mocked
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [columns, rows, marks]);
 
   const schemaFields = useMemo<SchemaField[]>(() => {
     const map = new Map<string, SchemaField>();
@@ -440,13 +442,23 @@ export default function SheetBuilderPage() {
   );
 
   const effectiveMarkCount = useMemo(() => {
-    if (queryMarkCount !== null && queryMarkCount > 100_000) {
-      return queryMarkCount;
-    }
     return summaryStats.data.length > 0 ? summaryStats.data.length : activeRows.length;
-  }, [queryMarkCount, summaryStats.data.length, activeRows.length]);
+  }, [summaryStats.data.length, activeRows.length]);
 
-  const markWarning = effectiveMarkCount > 100_000 || Boolean(queryWarning);
+  const markWarning = effectiveMarkCount > 100_000;
+
+  const primaryMeasureName = useMemo(() => {
+    const measInRows = rows.find((r) => r.kind === "measure");
+    if (measInRows) return normalizeFieldName(measInRows.name);
+    const measInCols = columns.find((c) => c.kind === "measure");
+    if (measInCols) return normalizeFieldName(measInCols.name);
+    return rows[0] ? normalizeFieldName(rows[0].name) : "";
+  }, [columns, rows]);
+
+  const statusMeasureValue = useMemo(
+    () => computeOverallMeasureValue(activeRows, primaryMeasureName, aggregation),
+    [activeRows, primaryMeasureName, aggregation],
+  );
 
   const drag = (e: React.DragEvent, f: Field) => {
     e.dataTransfer.setData("field", JSON.stringify({ name: f.name, kind: f.kind }));
@@ -503,8 +515,12 @@ export default function SheetBuilderPage() {
         setSavedSheetId(saved.id);
       }
       toast(`Đã lưu sheet "${sheetName.trim()}" thành công!`);
-    } catch {
-      toast(`Không thể lưu sheet "${sheetName.trim()}"`, "error");
+    } catch (err) {
+      const apiErr = extractApiError(err);
+      const errMsg = apiErr?.code
+        ? `${apiErr.code}: ${apiErr.message}`
+        : applyApiError(err, { fallbackMessage: `Không thể lưu sheet "${sheetName.trim()}"` });
+      toast(errMsg, "error");
     } finally {
       setSaving(false);
     }
@@ -537,8 +553,6 @@ export default function SheetBuilderPage() {
     }
     return <Type className="size-3.5 shrink-0 text-sky-600" />;
   };
-
-  const primaryMeasureName = rows[0] ? normalizeFieldName(rows[0].name) : "";
 
   return (
     <div className="-m-6 flex min-h-[calc(100vh-3.5rem)] flex-col">
@@ -594,9 +608,10 @@ export default function SheetBuilderPage() {
                 Lưu Sheet
               </Button>
               <Button
-                onClick={() =>
-                  nav(`/dashboards/${selectedWorkbookId || "wb-default"}/design`)
-                }
+                onClick={() => {
+                  const wbId = selectedWorkbookId || "wb-default";
+                  nav(`/dashboards/${wbId}/design?workbookId=${wbId}`);
+                }}
               >
                 <LayoutDashboard className="size-4" />
                 Tạo dashboard
@@ -647,7 +662,14 @@ export default function SheetBuilderPage() {
                     aria-label="Chọn Workbook"
                     className="mt-1 w-full text-xs"
                     value={selectedWorkbookId}
-                    onChange={(e) => setSelectedWorkbookId(e.target.value)}
+                    onChange={(e) => {
+                      const nextWbId = e.target.value;
+                      setSelectedWorkbookId(nextWbId);
+                      setSavedSheetId(null);
+                      setSheetName("Sheet 1");
+                      setConstantLineInput("");
+                      reset();
+                    }}
                   >
                     {workbooks.length === 0 ? (
                       <option value="">-- Chưa có Workbook --</option>
@@ -878,6 +900,8 @@ export default function SheetBuilderPage() {
             label="Cột"
             fields={columns}
             isOver={over === "columns"}
+            aggregation={aggregation}
+            onAggregationChange={setAggregation}
             onOver={(v) => setOver(v ? "columns" : null)}
             onDrop={(e) => receive(e, "columns")}
             onRemove={(i) => remove("columns", i)}
@@ -1014,7 +1038,7 @@ export default function SheetBuilderPage() {
           {primaryMeasureName && (
             <span>
               {aggregation}({primaryMeasureName}):{" "}
-              <strong className="text-ink">{formatFullNumber(summaryStats.totalValue)}</strong>
+              <strong className="text-ink">{formatFullNumber(statusMeasureValue)}</strong>
             </span>
           )}
         </div>

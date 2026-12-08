@@ -287,7 +287,8 @@ export default function SheetChartRenderer({
               paddingAngle={2}
               label={
                 config.showMarkLabels
-                  ? ({ name, percent }) => `${String(name).slice(0, 12)} (${percent}%)`
+                  ? ({ name, percent }) =>
+                      `${String(name).slice(0, 12)} (${((percent ?? 0) * 100).toFixed(1)}%)`
                   : undefined
               }
               onClick={(entry) => {
@@ -405,20 +406,48 @@ export default function SheetChartRenderer({
       );
     }
 
+    const isHoriz = categorySeries.isHorizontal;
     return (
-      <div data-testid="chart-container-STACKED_BAR" style={{ height: chartHeight }}>
+      <div
+        data-testid="chart-container-STACKED_BAR"
+        data-layout={isHoriz ? "vertical" : "horizontal"}
+        style={{ height: chartHeight }}
+      >
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={categorySeries.data} margin={{ top: 16, right: 16, left: 4, bottom: 8 }}>
-            <CartesianGrid stroke="#E5E7EB" vertical={false} />
-            <XAxis
-              dataKey="name"
-              tick={{ fontSize: 11, fill: "#6B7280" }}
-              tickFormatter={(v) => (String(v).length > 14 ? `${String(v).slice(0, 12)}…` : String(v))}
-            />
-            <YAxis
-              tick={{ fontSize: 11, fill: "#6B7280" }}
-              tickFormatter={(v) => formatCompactNumber(Number(v))}
-            />
+          <BarChart
+            layout={isHoriz ? "vertical" : "horizontal"}
+            data={categorySeries.data}
+            margin={{ top: 16, right: 20, left: 4, bottom: 8 }}
+          >
+            <CartesianGrid stroke="#E5E7EB" horizontal={!isHoriz} vertical={isHoriz} />
+            {isHoriz ? (
+              <>
+                <XAxis
+                  type="number"
+                  tick={{ fontSize: 11, fill: "#6B7280" }}
+                  tickFormatter={(v) => formatCompactNumber(Number(v))}
+                />
+                <YAxis
+                  type="category"
+                  dataKey="name"
+                  width={110}
+                  tick={{ fontSize: 11, fill: "#6B7280" }}
+                  tickFormatter={(v) => (String(v).length > 14 ? `${String(v).slice(0, 12)}…` : String(v))}
+                />
+              </>
+            ) : (
+              <>
+                <XAxis
+                  dataKey="name"
+                  tick={{ fontSize: 11, fill: "#6B7280" }}
+                  tickFormatter={(v) => (String(v).length > 14 ? `${String(v).slice(0, 12)}…` : String(v))}
+                />
+                <YAxis
+                  tick={{ fontSize: 11, fill: "#6B7280" }}
+                  tickFormatter={(v) => formatCompactNumber(Number(v))}
+                />
+              </>
+            )}
             <Tooltip
               contentStyle={tooltipStyle}
               content={({ active, payload, label }) => {
@@ -444,7 +473,8 @@ export default function SheetChartRenderer({
             <Legend wrapperStyle={{ fontSize: 11 }} />
             {showAverage && (
               <ReferenceLine
-                y={categorySeries.averageValue}
+                y={isHoriz ? undefined : categorySeries.averageValue}
+                x={isHoriz ? categorySeries.averageValue : undefined}
                 stroke="#2563EB"
                 strokeDasharray="4 4"
                 label={{
@@ -457,7 +487,8 @@ export default function SheetChartRenderer({
             )}
             {hasConstantLine && (
               <ReferenceLine
-                y={constantLineVal}
+                y={isHoriz ? undefined : constantLineVal}
+                x={isHoriz ? constantLineVal : undefined}
                 stroke="#D97706"
                 strokeDasharray="4 4"
                 label={{
@@ -481,7 +512,16 @@ export default function SheetChartRenderer({
                       ?.name ?? (entry as unknown as { name?: unknown })?.name;
                   if (clickedName) handleCategoryClick(String(clickedName));
                 }}
-              />
+              >
+                {config.showMarkLabels && (
+                  <LabelList
+                    dataKey={sk}
+                    position="center"
+                    formatter={(v) => (Number(v) > 0 ? formatCompactNumber(Number(v)) : "")}
+                    style={{ fontSize: 10, fill: "#FFFFFF", fontWeight: 600 }}
+                  />
+                )}
+              </Bar>
             ))}
           </BarChart>
         </ResponsiveContainer>
@@ -640,7 +680,24 @@ export default function SheetChartRenderer({
                 stroke={PALETTE[idx % PALETTE.length]}
                 fill={PALETTE[idx % PALETTE.length]}
                 fillOpacity={0.25}
-              />
+                dot={{ r: 3 }}
+                activeDot={{
+                  r: 6,
+                  onClick: (_e, payload) => {
+                    const item = (payload as unknown as { payload?: { name?: string } })?.payload;
+                    if (item?.name) handleCategoryClick(item.name);
+                  },
+                }}
+              >
+                {config.showMarkLabels && (
+                  <LabelList
+                    dataKey={k}
+                    position="top"
+                    formatter={(v) => formatCompactNumber(Number(v))}
+                    style={{ fontSize: 10, fill: "#374151" }}
+                  />
+                )}
+              </Area>
             ))}
           </AreaChart>
         </ResponsiveContainer>
@@ -648,21 +705,49 @@ export default function SheetChartRenderer({
     );
   }
 
-  // 7. BAR (Default)
+  // 7. BAR (Default - supports both Vertical & Horizontal when swapped)
+  const isHoriz = categorySeries.isHorizontal;
   return (
-    <div data-testid="chart-container-BAR" style={{ height: chartHeight }}>
+    <div
+      data-testid="chart-container-BAR"
+      data-layout={isHoriz ? "vertical" : "horizontal"}
+      style={{ height: chartHeight }}
+    >
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={categorySeries.data} margin={{ top: 18, right: 16, left: 4, bottom: 8 }}>
-          <CartesianGrid stroke="#E5E7EB" vertical={false} />
-          <XAxis
-            dataKey="name"
-            tick={{ fontSize: 11, fill: "#6B7280" }}
-            tickFormatter={(v) => (String(v).length > 14 ? `${String(v).slice(0, 12)}…` : String(v))}
-          />
-          <YAxis
-            tick={{ fontSize: 11, fill: "#6B7280" }}
-            tickFormatter={(v) => formatCompactNumber(Number(v))}
-          />
+        <BarChart
+          layout={isHoriz ? "vertical" : "horizontal"}
+          data={categorySeries.data}
+          margin={{ top: 18, right: 24, left: 4, bottom: 8 }}
+        >
+          <CartesianGrid stroke="#E5E7EB" horizontal={!isHoriz} vertical={isHoriz} />
+          {isHoriz ? (
+            <>
+              <XAxis
+                type="number"
+                tick={{ fontSize: 11, fill: "#6B7280" }}
+                tickFormatter={(v) => formatCompactNumber(Number(v))}
+              />
+              <YAxis
+                type="category"
+                dataKey="name"
+                width={110}
+                tick={{ fontSize: 11, fill: "#6B7280" }}
+                tickFormatter={(v) => (String(v).length > 14 ? `${String(v).slice(0, 12)}…` : String(v))}
+              />
+            </>
+          ) : (
+            <>
+              <XAxis
+                dataKey="name"
+                tick={{ fontSize: 11, fill: "#6B7280" }}
+                tickFormatter={(v) => (String(v).length > 14 ? `${String(v).slice(0, 12)}…` : String(v))}
+              />
+              <YAxis
+                tick={{ fontSize: 11, fill: "#6B7280" }}
+                tickFormatter={(v) => formatCompactNumber(Number(v))}
+              />
+            </>
+          )}
           <Tooltip
             contentStyle={tooltipStyle}
             formatter={(value) => [
@@ -672,7 +757,8 @@ export default function SheetChartRenderer({
           />
           {showAverage && (
             <ReferenceLine
-              y={categorySeries.averageValue}
+              y={isHoriz ? undefined : categorySeries.averageValue}
+              x={isHoriz ? categorySeries.averageValue : undefined}
               stroke="#2563EB"
               strokeDasharray="4 4"
               label={{
@@ -685,7 +771,8 @@ export default function SheetChartRenderer({
           )}
           {hasConstantLine && (
             <ReferenceLine
-              y={constantLineVal}
+              y={isHoriz ? undefined : constantLineVal}
+              x={isHoriz ? constantLineVal : undefined}
               stroke="#D97706"
               strokeDasharray="4 4"
               label={{
@@ -698,7 +785,7 @@ export default function SheetChartRenderer({
           )}
           <Bar
             dataKey="value"
-            radius={[4, 4, 0, 0]}
+            radius={isHoriz ? [0, 4, 4, 0] : [4, 4, 0, 0]}
             cursor="pointer"
             onClick={(entry) => {
               const clickedName =
@@ -710,7 +797,7 @@ export default function SheetChartRenderer({
             {config.showMarkLabels ? (
               <LabelList
                 dataKey="value"
-                position="top"
+                position={isHoriz ? "right" : "top"}
                 formatter={(v) => formatCompactNumber(Number(v))}
                 style={{ fontSize: 10, fill: "#111827", fontWeight: 600 }}
               />
