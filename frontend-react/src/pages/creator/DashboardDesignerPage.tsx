@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  BarChart3,
   Copy,
+  ExternalLink,
+  Filter,
   GripVertical,
-  Image as ImageIcon,
-  Layers,
+  Hash,
   Monitor,
   MousePointerClick,
   Plus,
@@ -16,6 +18,7 @@ import {
   Trash2,
   Type,
   Undo2,
+  X,
 } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
 import { Button, Input, Label, PageHeader, Select, Textarea } from "../../components/ui";
@@ -28,12 +31,25 @@ import {
   type DashboardActionDto,
   type DashboardDto,
   type DashboardTileDto,
+  type SheetDto,
 } from "../../services/viz.service";
-
-interface AvailableSheetItem {
-  id: string;
-  name: string;
-}
+import {
+  workbookService,
+  type WorkbookColumnSchema,
+  type WorkbookDatasetDto,
+} from "../../services/workbook.service";
+import SheetChartRenderer, {
+  type AggregationType,
+  type ChartType,
+  type CrossFilterState,
+  type SheetChartConfig,
+} from "../../components/viz/SheetChartRenderer";
+import WorkbookBottomTabs from "../../components/viz/WorkbookBottomTabs";
+import {
+  computeOverallMeasureValue,
+  filterDatasetRows,
+  formatFullNumber,
+} from "../../utils/chart-aggregator";
 
 interface DashboardSnapshot {
   dashboardName: string;
@@ -44,74 +60,58 @@ interface DashboardSnapshot {
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const FALLBACK_AVAILABLE_SHEETS: AvailableSheetItem[] = [
-  { id: "Doanh số theo tháng", name: "Doanh số theo tháng" },
-  { id: "Doanh số theo vùng", name: "Doanh số theo vùng" },
-  { id: "Top sản phẩm", name: "Top sản phẩm" },
-  { id: "Cơ cấu kênh", name: "Cơ cấu kênh" },
-  { id: "Hiệu suất bán hàng theo nhân viên", name: "Hiệu suất bán hàng theo nhân viên" },
-];
-
 const DEFAULT_DESCRIPTION =
   "Nguồn: Hệ thống phân tích bán hàng DAVS, cập nhật định kỳ lúc 02:00";
-
-const DEFAULT_TILES: DashboardTileDto[] = [
-  {
-    id: "tile-1",
-    tileType: "SHEET",
-    sheetId: "Doanh số theo tháng",
-    title: "Doanh số theo tháng",
-    x: 0,
-    y: 0,
-    width: 6,
-    height: 4,
-  },
-  {
-    id: "tile-2",
-    tileType: "SHEET",
-    sheetId: "Doanh số theo vùng",
-    title: "Doanh số theo vùng",
-    x: 6,
-    y: 0,
-    width: 6,
-    height: 4,
-  },
-  {
-    id: "tile-3",
-    tileType: "SHEET",
-    sheetId: "Top sản phẩm",
-    title: "Top sản phẩm",
-    x: 0,
-    y: 4,
-    width: 6,
-    height: 4,
-  },
-  {
-    id: "tile-4",
-    tileType: "SHEET",
-    sheetId: "Cơ cấu kênh",
-    title: "Cơ cấu kênh",
-    x: 6,
-    y: 4,
-    width: 6,
-    height: 4,
-  },
-];
-
-const DEFAULT_ACTIONS: DashboardActionDto[] = [
-  {
-    id: "act-1",
-    name: "Lọc theo vùng",
-    actionType: "FILTER",
-    triggerEvent: "SELECT",
-    sourceSheetId: "Doanh số theo tháng",
-    targetSheetId: "Top sản phẩm",
-    config: { highlight: true },
-  },
-];
-
 const MAX_HISTORY = 50;
+const QUICK_WIDTHS = [4, 6, 8, 12] as const;
+const AGGREGATION_OPTIONS: AggregationType[] = ["SUM", "AVG", "COUNT", "MIN", "MAX"];
+
+const VALID_CHART_TYPES: ChartType[] = [
+  "BAR",
+  "STACKED_BAR",
+  "LINE",
+  "AREA",
+  "PIE",
+  "SCATTER",
+  "TABLE",
+];
+
+function toSheetChartConfig(sheet: SheetDto | undefined): SheetChartConfig {
+  const raw = (sheet?.config ?? {}) as Record<string, unknown>;
+  const rawChartType = String(raw.chartType ?? sheet?.chartType ?? "BAR").toUpperCase();
+  const chartType: ChartType = VALID_CHART_TYPES.includes(rawChartType as ChartType)
+    ? (rawChartType as ChartType)
+    : "BAR";
+  const rawAgg = String(raw.aggregation ?? "SUM").toUpperCase();
+  const aggregation: AggregationType = AGGREGATION_OPTIONS.includes(rawAgg as AggregationType)
+    ? (rawAgg as AggregationType)
+    : "SUM";
+  const rawSort = String(raw.sortOrder ?? "NONE").toUpperCase();
+  const sortOrder =
+    rawSort === "ASC" || rawSort === "DESC" ? rawSort : "NONE";
+
+  return {
+    chartType,
+    columns: Array.isArray(raw.columns) ? (raw.columns as string[]) : [],
+    rows: Array.isArray(raw.rows) ? (raw.rows as string[]) : [],
+    aggregation,
+    sortOrder,
+    showMarkLabels: Boolean(raw.showMarkLabels),
+    marks: (raw.marks as SheetChartConfig["marks"]) ?? undefined,
+    filters: Array.isArray(raw.filters)
+      ? (raw.filters as SheetChartConfig["filters"])
+      : undefined,
+    analytics: (raw.analytics as SheetChartConfig["analytics"]) ?? undefined,
+  };
+}
+
+function isMeasureSchema(col: WorkbookColumnSchema): boolean {
+  const role = String(col.role ?? "").toUpperCase();
+  if (role === "MEASURE") return true;
+  if (role === "DIMENSION") return false;
+  const dt = String(col.dataType ?? "").toUpperCase();
+  return dt === "NUMBER" || dt === "INTEGER" || dt === "FLOAT" || dt === "DECIMAL" || dt === "NUMERIC";
+}
 
 export default function DashboardDesignerPage() {
   const nav = useNavigate();
@@ -127,9 +127,8 @@ export default function DashboardDesignerPage() {
   const [activeWorkbookId, setActiveWorkbookId] = useState<string>(initialWorkbookId);
   const [savedDashboardId, setSavedDashboardId] = useState<string | null>(null);
   const [savedDashboards, setSavedDashboards] = useState<DashboardDto[]>([]);
-  const [availableSheets, setAvailableSheets] = useState<AvailableSheetItem[]>(
-    FALLBACK_AVAILABLE_SHEETS,
-  );
+  const [availableSheets, setAvailableSheets] = useState<SheetDto[]>([]);
+  const [dataset, setDataset] = useState<WorkbookDatasetDto | null>(null);
 
   const [dashboardName, setDashboardName] = useState("Tổng quan kinh doanh");
   const [description, setDescription] = useState(DEFAULT_DESCRIPTION);
@@ -140,10 +139,13 @@ export default function DashboardDesignerPage() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Tiles on 12-column grid
-  const [tiles, setTiles] = useState<DashboardTileDto[]>(DEFAULT_TILES);
-  // Actions for UC18
-  const [actions, setActions] = useState<DashboardActionDto[]>(DEFAULT_ACTIONS);
+  // Tiles on 12-column grid (empty by default; populated from DB or user actions)
+  const [tiles, setTiles] = useState<DashboardTileDto[]>([]);
+  const [actions, setActions] = useState<DashboardActionDto[]>([]);
+
+  // Live cross-filter & global filters
+  const [crossFilter, setCrossFilter] = useState<CrossFilterState | null>(null);
+  const [globalFilters, setGlobalFilters] = useState<Record<string, string>>({});
 
   // Undo / Redo history stacks (UC17 [4a], NFR-UI-02)
   const [past, setPast] = useState<DashboardSnapshot[]>([]);
@@ -181,12 +183,14 @@ export default function DashboardDesignerPage() {
     setSizeMode(d.sizeMode ?? d.sizeType ?? "AUTOMATIC");
     setTiles(Array.isArray(d.tiles) ? d.tiles : []);
     setActions(Array.isArray(d.actions) ? d.actions : []);
+    setCrossFilter(null);
+    setGlobalFilters({});
     setPast([]);
     setFuture([]);
     setSaveError(null);
   }, []);
 
-  // Load real workbook sheets (VAL-VIZ-14) and persisted dashboard on mount / route change
+  // Load real workbook sheets, dashboards, and dataset on mount / route change
   useEffect(() => {
     let cancelled = false;
 
@@ -209,6 +213,10 @@ export default function DashboardDesignerPage() {
         }
       }
 
+      if (!cancelled) {
+        setActiveWorkbookId(resolvedWbId);
+      }
+
       // 2. Load saved dashboards list for the workbook
       if (typeof vizService.getDashboards === "function") {
         try {
@@ -226,7 +234,7 @@ export default function DashboardDesignerPage() {
             }
           }
         } catch {
-          // Keep default state if offline or mocked
+          // Ignore when offline
         }
       }
 
@@ -234,11 +242,23 @@ export default function DashboardDesignerPage() {
       if (typeof vizService.getSheets === "function") {
         try {
           const sheets = await vizService.getSheets(resolvedWbId);
-          if (!cancelled && Array.isArray(sheets) && sheets.length > 0) {
-            setAvailableSheets(sheets.map((s) => ({ id: s.id, name: s.name })));
+          if (!cancelled && Array.isArray(sheets)) {
+            setAvailableSheets(sheets);
           }
         } catch {
-          // Keep fallback sheets if API unavailable
+          if (!cancelled) setAvailableSheets([]);
+        }
+      }
+
+      // 4. Load real workbook dataset (Contract A)
+      if (typeof workbookService.getDataset === "function") {
+        try {
+          const ds = await workbookService.getDataset(resolvedWbId);
+          if (!cancelled && ds) {
+            setDataset(ds);
+          }
+        } catch {
+          if (!cancelled) setDataset(null);
         }
       }
     };
@@ -299,12 +319,37 @@ export default function DashboardDesignerPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleUndo, handleRedo]);
 
+  const datasetRows = useMemo(() => dataset?.rows ?? [], [dataset]);
+  const columnSchemas = useMemo(() => dataset?.columnSchemas ?? [], [dataset]);
+  const measureColumns = useMemo(
+    () => columnSchemas.filter(isMeasureSchema),
+    [columnSchemas],
+  );
+  const dimensionColumns = useMemo(
+    () => columnSchemas.filter((c) => !isMeasureSchema(c)),
+    [columnSchemas],
+  );
+
+  const sheetMap = useMemo(() => {
+    const map = new Map<string, SheetDto>();
+    for (const s of availableSheets) {
+      map.set(s.id, s);
+      map.set(s.name, s);
+    }
+    return map;
+  }, [availableSheets]);
+
+  const filteredRowsForObjects = useMemo(
+    () => filterDatasetRows(datasetRows, {}, crossFilter, globalFilters),
+    [datasetRows, crossFilter, globalFilters],
+  );
+
   // BUS-VIZ-08: Warning when dashboard has more than 10 objects
   const overTenObjects = tiles.length > 10;
 
-  const handleAddSheetTile = (sheet: AvailableSheetItem | string) => {
-    const sheetObj: AvailableSheetItem =
-      typeof sheet === "string" ? { id: sheet, name: sheet } : sheet;
+  const handleAddSheetTile = (sheet: Pick<SheetDto, "id" | "name"> | string) => {
+    const sheetObj =
+      typeof sheet === "string" ? { id: sheet, name: sheet } : { id: sheet.id, name: sheet.name };
     pushHistory();
     tileCounterRef.current += 1;
     const newTile: DashboardTileDto = {
@@ -316,22 +361,36 @@ export default function DashboardDesignerPage() {
       y: Math.floor(tiles.length / 2) * 4,
       width: 6,
       height: 4,
+      useAsFilter: false,
     };
     setTiles((prev) => [...prev, newTile]);
     toast(`Đã thêm sheet "${sheetObj.name}" vào dashboard`);
   };
 
-  const handleAddObjectTile = (type: string, title: string) => {
+  const handleAddObjectTile = (type: "KPI" | "TEXT" | "FILTER", title: string) => {
     pushHistory();
     tileCounterRef.current += 1;
+    let defaultConfig: Record<string, unknown> | undefined;
+    if (type === "KPI") {
+      defaultConfig = {
+        measure: measureColumns[0]?.name ?? "",
+        aggregation: "SUM",
+      };
+    } else if (type === "FILTER") {
+      defaultConfig = {
+        field: dimensionColumns[0]?.name ?? "",
+      };
+    }
+
     const newTile: DashboardTileDto = {
       id: `tile-${tileCounterRef.current}`,
       tileType: type,
       title,
       content: type === "TEXT" ? "Nhập ghi chú hoặc phân tích tại đây..." : undefined,
+      config: defaultConfig,
       x: 0,
       y: Math.floor(tiles.length / 2) * 4,
-      width: type === "FILTER" ? 12 : 6,
+      width: type === "FILTER" ? 12 : type === "KPI" ? 4 : 6,
       height: 2,
     };
     setTiles((prev) => [...prev, newTile]);
@@ -341,6 +400,9 @@ export default function DashboardDesignerPage() {
   const handleDeleteTile = (id: string) => {
     pushHistory();
     setTiles((prev) => prev.filter((t) => t.id !== id));
+    if (crossFilter?.sourceTileId === id) {
+      setCrossFilter(null);
+    }
   };
 
   const handleDuplicateTile = (tile: DashboardTileDto) => {
@@ -357,20 +419,43 @@ export default function DashboardDesignerPage() {
     toast(`Đã nhân bản "${tile.title}"`);
   };
 
-  const handleWidthChange = (tileId: string, delta: number) => {
+  const handleSetWidth = (tileId: string, width: number) => {
+    const nextW = Math.max(2, Math.min(12, width));
+    pushHistory();
+    setTiles((prev) => prev.map((t) => (t.id === tileId ? { ...t, width: nextW, w: nextW } : t)));
+  };
+
+  const handleToggleUseAsFilter = (tileId: string) => {
     pushHistory();
     setTiles((prev) =>
-      prev.map((t) => {
-        if (t.id !== tileId) return t;
-        const nextW = Math.max(2, Math.min(12, t.width + delta));
-        return { ...t, width: nextW };
-      }),
+      prev.map((t) => (t.id === tileId ? { ...t, useAsFilter: !t.useAsFilter } : t)),
     );
+    if (crossFilter?.sourceTileId === tileId) {
+      setCrossFilter(null);
+    }
   };
 
   const handleTileContentChange = (tileId: string, content: string) => {
     pushHistory();
     setTiles((prev) => prev.map((t) => (t.id === tileId ? { ...t, content } : t)));
+  };
+
+  const handleUpdateTileConfig = (tileId: string, patch: Record<string, unknown>) => {
+    pushHistory();
+    setTiles((prev) =>
+      prev.map((t) =>
+        t.id === tileId ? { ...t, config: { ...(t.config ?? {}), ...patch } } : t,
+      ),
+    );
+  };
+
+  const handleMarkClick = (tileId: string, field: string, value: string) => {
+    setCrossFilter((prev) => {
+      if (prev && prev.sourceTileId === tileId && prev.field === field && prev.value === value) {
+        return null;
+      }
+      return { sourceTileId: tileId, field, value };
+    });
   };
 
   const handleActionsChange = (nextActions: DashboardActionDto[]) => {
@@ -381,11 +466,13 @@ export default function DashboardDesignerPage() {
   const handleStartNewDashboard = () => {
     pushHistory();
     setSavedDashboardId(null);
-    setDashboardName("");
+    setDashboardName("Dashboard mới");
     setDescription(DEFAULT_DESCRIPTION);
     setSizeMode("AUTOMATIC");
     setTiles([]);
     setActions([]);
+    setCrossFilter(null);
+    setGlobalFilters({});
     setSaveError(null);
   };
 
@@ -445,7 +532,7 @@ export default function DashboardDesignerPage() {
     .map((t) => t.title as string);
 
   return (
-    <div className="-m-6">
+    <div className="-m-6 flex min-h-[calc(100vh-4rem)] flex-col">
       {/* Top Header */}
       <div className="border-b bg-white px-6 py-3">
         <PageHeader
@@ -495,58 +582,82 @@ export default function DashboardDesignerPage() {
         />
       </div>
 
-      <div className="grid min-h-[calc(100vh-8rem)] grid-cols-[230px_1fr_280px] max-lg:hidden">
+      <div className="grid flex-1 grid-cols-[240px_1fr_280px] max-lg:hidden">
         {/* Left Sidebar: Available Sheets & Objects Palette */}
-        <aside className="border-r bg-white p-4 overflow-y-auto">
+        <aside className="overflow-y-auto border-r bg-white p-4">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Sheets khả dụng
             </span>
+            <button
+              type="button"
+              onClick={() => nav(`/sheets/new/edit?workbookId=${activeWorkbookId}`)}
+              className="text-[11px] font-medium text-primary hover:underline"
+            >
+              + Sheet
+            </button>
           </div>
+
           <div className="mt-3 space-y-2">
-            {availableSheets.map((s) => (
-              <div
-                key={s.id}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData("sheet", JSON.stringify(s));
-                }}
-                className="group relative cursor-grab rounded-lg border bg-white p-2.5 shadow-sm hover:border-ink hover:shadow transition-all"
-              >
-                <div className="mb-2 flex h-12 items-end gap-1 rounded bg-muted/60 p-2">
-                  {[35, 60, 45, 80, 65].map((h, i) => (
-                    <span key={i} className="flex-1 bg-ink/80 rounded-t-sm" style={{ height: `${h}%` }} />
-                  ))}
-                </div>
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-1.5 truncate">
-                    <GripVertical className="size-3 text-muted-foreground shrink-0" />
-                    <span className="font-medium truncate">{s.name}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleAddSheetTile(s)}
-                    className="p-1 hover:text-primary"
-                    title="Thêm vào Dashboard"
-                  >
-                    <Plus className="size-3.5" />
-                  </button>
-                </div>
+            {availableSheets.length === 0 ? (
+              <div className="rounded-lg border border-dashed bg-muted/30 p-3 text-center text-xs text-muted-foreground">
+                <p>Workbook chưa có sheet nào.</p>
+                <button
+                  type="button"
+                  onClick={() => nav(`/sheets/new/edit?workbookId=${activeWorkbookId}`)}
+                  className="mt-2 inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  <Plus className="size-3.5" />
+                  Tạo Sheet đầu tiên
+                </button>
               </div>
-            ))}
+            ) : (
+              availableSheets.map((s) => (
+                <div
+                  key={s.id}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(
+                      "sheet",
+                      JSON.stringify({ id: s.id, name: s.name }),
+                    );
+                  }}
+                  className="group relative cursor-grab rounded-lg border bg-white p-2.5 shadow-sm transition-all hover:border-ink hover:shadow"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-1.5 truncate">
+                      <GripVertical className="size-3 shrink-0 text-muted-foreground" />
+                      <BarChart3 className="size-3.5 shrink-0 text-primary" />
+                      <span className="truncate font-medium">{s.name}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAddSheetTile(s)}
+                      className="p-1 hover:text-primary"
+                      title={`Thêm ${s.name} vào Dashboard`}
+                      aria-label={`Thêm ${s.name} vào Dashboard`}
+                    >
+                      <Plus className="size-3.5" />
+                    </button>
+                  </div>
+                  <div className="mt-1 pl-5 text-[10px] text-muted-foreground">
+                    Biểu đồ: {s.chartType || "BAR"}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
 
           <div className="mt-6 flex items-center justify-between">
-            <span className="font-semibold text-xs uppercase tracking-wider text-muted-foreground">
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Đối tượng hỗ trợ
             </span>
           </div>
-          <div className="mt-2 grid grid-cols-2 gap-2">
+          <div className="mt-2 grid grid-cols-1 gap-2">
             {[
-              { type: "TEXT", label: "Văn bản", icon: Type },
-              { type: "IMAGE", label: "Hình ảnh", icon: ImageIcon },
-              { type: "FILTER", label: "Bộ lọc", icon: SlidersHorizontal },
-              { type: "PARAMETER", label: "Tham số", icon: Layers },
+              { type: "KPI" as const, label: "Thẻ KPI", icon: Hash },
+              { type: "TEXT" as const, label: "Văn bản", icon: Type },
+              { type: "FILTER" as const, label: "Bộ lọc chung", icon: SlidersHorizontal },
             ].map((obj) => {
               const Icon = obj.icon;
               return (
@@ -554,9 +665,9 @@ export default function DashboardDesignerPage() {
                   key={obj.type}
                   type="button"
                   onClick={() => handleAddObjectTile(obj.type, obj.label)}
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-lg border bg-white p-3 text-xs hover:border-ink hover:bg-muted/40 transition-all shadow-sm"
+                  className="flex items-center gap-2.5 rounded-lg border bg-white px-3 py-2.5 text-xs font-medium shadow-sm transition-all hover:border-ink hover:bg-muted/40"
                 >
-                  <Icon className="size-4 text-muted-foreground" />
+                  <Icon className="size-4 text-primary" />
                   <span>{obj.label}</span>
                 </button>
               );
@@ -573,7 +684,7 @@ export default function DashboardDesignerPage() {
             const raw = e.dataTransfer.getData("sheet");
             if (!raw) return;
             try {
-              const parsed = JSON.parse(raw) as AvailableSheetItem;
+              const parsed = JSON.parse(raw) as { id: string; name: string };
               if (parsed?.name) {
                 handleAddSheetTile(parsed);
                 return;
@@ -584,7 +695,7 @@ export default function DashboardDesignerPage() {
             handleAddSheetTile(raw);
           }}
         >
-          {/* Save error alert (e.g. ERR-VIZ-05 duplicate name, VAL-VIZ-12) */}
+          {/* Save error alert */}
           {saveError && (
             <div
               role="alert"
@@ -607,7 +718,7 @@ export default function DashboardDesignerPage() {
 
           {/* Canvas Sheet Area */}
           <div
-            className={`min-h-[640px] rounded-xl border bg-white p-6 shadow-sm transition-all duration-300 ${
+            className={`min-h-[600px] rounded-xl border bg-white p-6 shadow-sm transition-all duration-300 ${
               device === "phone"
                 ? "w-[380px]"
                 : device === "tablet"
@@ -615,7 +726,7 @@ export default function DashboardDesignerPage() {
                   : "w-full max-w-5xl"
             }`}
           >
-            <div className="mb-4 flex items-center justify-between border-b pb-3">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3">
               <div>
                 <h2 className="text-base font-bold text-ink">
                   {dashboardName || "Dashboard chưa đặt tên"}
@@ -624,141 +735,225 @@ export default function DashboardDesignerPage() {
                   Lưới 12 cột · {tiles.length} đối tượng · Chế độ {device}
                 </p>
                 {description.trim() && (
-                  <p className="mt-1 text-[11px] text-muted-foreground italic">
+                  <p className="mt-1 text-[11px] italic text-muted-foreground">
                     {description}
                   </p>
                 )}
               </div>
-              <div className="text-xs text-muted-foreground">
-                Kéo thả các cạnh hoặc bấm nút +/- để căn chỉnh độ rộng cột
-              </div>
-            </div>
 
-            {/* 12-Column Grid Container */}
-            <div
-              className={`grid gap-4 ${
-                device === "phone"
-                  ? "grid-cols-1"
-                  : device === "tablet"
-                    ? "grid-cols-6"
-                    : "grid-cols-12"
-              }`}
-            >
-              {tiles.map((tile) => {
-                const colSpan =
-                  device === "phone"
-                    ? "col-span-1"
-                    : device === "tablet"
-                      ? tile.width >= 6
-                        ? "col-span-6"
-                        : "col-span-3"
-                      : `col-span-${tile.width}`;
-
-                return (
-                  <div
-                    key={tile.id}
-                    style={{
-                      gridColumn:
-                        device === "desktop"
-                          ? `span ${tile.width} / span ${tile.width}`
-                          : undefined,
-                    }}
-                    className={`group relative rounded-lg border bg-white p-4 shadow-sm transition-all hover:border-ink ${colSpan}`}
+              {crossFilter && (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary-tint px-3 py-1 text-xs font-medium text-primary">
+                  <Filter className="size-3" />
+                  <span>
+                    Đang lọc chéo: {crossFilter.field} = {crossFilter.value}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCrossFilter(null)}
+                    aria-label="Xóa lọc chéo"
+                    className="ml-1 rounded-full p-0.5 hover:bg-primary/10"
                   >
-                    {/* Tile Header */}
-                    <div className="flex items-center justify-between border-b pb-2">
-                      <div className="font-semibold text-xs truncate max-w-[180px]">
-                        {tile.title}
-                      </div>
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <span className="text-[10px] text-muted-foreground mr-1">
-                          {tile.width}/12 cột
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleWidthChange(tile.id, -1)}
-                          disabled={tile.width <= 2}
-                          className="rounded px-1.5 py-0.5 text-xs bg-muted hover:bg-border disabled:opacity-30"
-                          title="Giảm độ rộng"
-                        >
-                          -
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleWidthChange(tile.id, 1)}
-                          disabled={tile.width >= 12}
-                          className="rounded px-1.5 py-0.5 text-xs bg-muted hover:bg-border disabled:opacity-30"
-                          title="Tăng độ rộng"
-                        >
-                          +
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDuplicateTile(tile)}
-                          className="p-1 hover:text-primary"
-                          title="Nhân bản"
-                        >
-                          <Copy className="size-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteTile(tile.id)}
-                          className="p-1 hover:text-primary"
-                          title="Xóa"
-                        >
-                          <Trash2 className="size-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Tile Body Preview */}
-                    <div className="mt-3">
-                      {tile.tileType === "SHEET" ? (
-                        <div className="flex h-36 items-end gap-1.5 rounded bg-muted/40 p-3">
-                          {[30, 48, 62, 75, 58, 92, 85, 96].map((h, idx) => (
-                            <span
-                              key={idx}
-                              className={`flex-1 rounded-t-sm ${
-                                idx === 5 ? "bg-primary" : "bg-ink/80"
-                              }`}
-                              style={{ height: `${h}%` }}
-                            />
-                          ))}
-                        </div>
-                      ) : tile.tileType === "TEXT" ? (
-                        <Textarea
-                          className="h-28 text-xs font-sans"
-                          value={tile.content ?? ""}
-                          onChange={(e) => handleTileContentChange(tile.id, e.target.value)}
-                          placeholder="Nhập văn bản mô tả..."
-                        />
-                      ) : tile.tileType === "FILTER" ? (
-                        <div className="rounded-lg border bg-muted/30 p-3 text-xs">
-                          <Label>Bộ lọc nhanh: Vùng kinh doanh</Label>
-                          <Select className="mt-1 w-full text-xs">
-                            <option>Tất cả vùng</option>
-                            <option>Miền Bắc</option>
-                            <option>Miền Trung</option>
-                            <option>Miền Nam</option>
-                          </Select>
-                        </div>
-                      ) : (
-                        <div className="flex h-28 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
-                          {tile.title} ({tile.tileType})
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
+                    <X className="size-3" />
+                  </button>
+                </div>
+              )}
             </div>
+
+            {tiles.length === 0 ? (
+              <div className="flex min-h-[400px] flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 p-8 text-center">
+                <BarChart3 className="mb-3 size-10 text-muted-foreground/50" />
+                <h3 className="text-sm font-semibold text-ink">Dashboard đang trống</h3>
+                <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                  {availableSheets.length === 0
+                    ? "Workbook chưa có sheet dữ liệu nào. Hãy bấm + Sheet ở thanh tab bên dưới để tạo biểu đồ đầu tiên."
+                    : "Kéo thả sheet từ thanh bên trái hoặc bấm nút + để thêm biểu đồ và thẻ KPI vào dashboard."}
+                </p>
+                {availableSheets.length === 0 && (
+                  <Button
+                    className="mt-4"
+                    variant="primary"
+                    onClick={() => nav(`/sheets/new/edit?workbookId=${activeWorkbookId}`)}
+                  >
+                    <Plus className="size-4" />
+                    Tạo Sheet mới
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div
+                className={`grid gap-4 ${
+                  device === "phone"
+                    ? "grid-cols-1"
+                    : device === "tablet"
+                      ? "grid-cols-6"
+                      : "grid-cols-12"
+                }`}
+              >
+                {tiles.map((tile) => {
+                  const colSpan =
+                    device === "phone"
+                      ? "col-span-1"
+                      : device === "tablet"
+                        ? tile.width >= 6
+                          ? "col-span-6"
+                          : "col-span-3"
+                        : `col-span-${tile.width}`;
+
+                  const linkedSheet = tile.sheetId ? sheetMap.get(tile.sheetId) : undefined;
+                  const sheetConfig = toSheetChartConfig(linkedSheet);
+                  const isSheetTile = tile.tileType === "SHEET";
+
+                  return (
+                    <div
+                      key={tile.id}
+                      style={{
+                        gridColumn:
+                          device === "desktop"
+                            ? `span ${tile.width} / span ${tile.width}`
+                            : undefined,
+                      }}
+                      className={`group relative rounded-lg border bg-white p-4 shadow-sm transition-all hover:border-ink ${colSpan}`}
+                    >
+                      {/* Tile Header & Mini Toolbar */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+                        <div className="max-w-[200px] truncate text-xs font-semibold">
+                          {tile.title}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          {isSheetTile && (
+                            <button
+                              type="button"
+                              aria-label="Use as Filter"
+                              aria-pressed={Boolean(tile.useAsFilter)}
+                              onClick={() => handleToggleUseAsFilter(tile.id)}
+                              title="Dùng làm bộ lọc chéo (Use as Filter)"
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                                tile.useAsFilter
+                                  ? "bg-primary text-white"
+                                  : "bg-muted text-muted-foreground hover:text-ink"
+                              }`}
+                            >
+                              <Filter className="size-3" />
+                              <span>Lọc chéo</span>
+                            </button>
+                          )}
+
+                          <div className="flex items-center gap-0.5 rounded bg-muted/60 p-0.5">
+                            {QUICK_WIDTHS.map((w) => (
+                              <button
+                                key={w}
+                                type="button"
+                                onClick={() => handleSetWidth(tile.id, w)}
+                                title={`Độ rộng ${w}/12 cột`}
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  tile.width === w
+                                    ? "bg-white text-primary shadow-sm"
+                                    : "text-muted-foreground hover:text-ink"
+                                }`}
+                              >
+                                {w}
+                              </button>
+                            ))}
+                          </div>
+
+                          {isSheetTile && tile.sheetId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                nav(`/sheets/${tile.sheetId}/edit?workbookId=${activeWorkbookId}`)
+                              }
+                              className="p-1 text-muted-foreground hover:text-primary"
+                              title="Mở Sheet để chỉnh sửa"
+                              aria-label="Mở Sheet để chỉnh sửa"
+                            >
+                              <ExternalLink className="size-3.5" />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleDuplicateTile(tile)}
+                            className="p-1 text-muted-foreground hover:text-primary"
+                            title="Nhân bản"
+                            aria-label="Nhân bản"
+                          >
+                            <Copy className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTile(tile.id)}
+                            className="p-1 text-muted-foreground hover:text-red-600"
+                            title="Xóa"
+                            aria-label="Xóa"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Tile Body */}
+                      <div className="mt-3">
+                        {isSheetTile ? (
+                          <SheetChartRenderer
+                            rows={datasetRows}
+                            config={sheetConfig}
+                            crossFilter={
+                              crossFilter && crossFilter.sourceTileId !== tile.id
+                                ? crossFilter
+                                : null
+                            }
+                            globalFilters={globalFilters}
+                            onMarkClick={
+                              tile.useAsFilter
+                                ? (field, value) => handleMarkClick(tile.id, field, value)
+                                : undefined
+                            }
+                            compact
+                            height={190}
+                          />
+                        ) : tile.tileType === "KPI" ? (
+                          <KpiTileBody
+                            tile={tile}
+                            measureColumns={measureColumns}
+                            rows={filteredRowsForObjects}
+                            onUpdateConfig={(patch) => handleUpdateTileConfig(tile.id, patch)}
+                          />
+                        ) : tile.tileType === "TEXT" ? (
+                          <Textarea
+                            className="h-28 font-sans text-xs"
+                            value={tile.content ?? ""}
+                            onChange={(e) => handleTileContentChange(tile.id, e.target.value)}
+                            placeholder="Nhập văn bản mô tả..."
+                          />
+                        ) : tile.tileType === "FILTER" ? (
+                          <GlobalFilterTileBody
+                            tile={tile}
+                            dimensionColumns={dimensionColumns}
+                            rows={datasetRows}
+                            globalFilters={globalFilters}
+                            onUpdateConfig={(patch) => handleUpdateTileConfig(tile.id, patch)}
+                            onChangeFilterValue={(field, value) =>
+                              setGlobalFilters((prev) => ({ ...prev, [field]: value }))
+                            }
+                          />
+                        ) : (
+                          <div className="flex h-28 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
+                            {tile.title} ({tile.tileType})
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </main>
 
         {/* Right Sidebar: Dashboard Properties & Device Preview */}
-        <aside className="border-l bg-white p-4 overflow-y-auto">
+        <aside className="overflow-y-auto border-l bg-white p-4">
           <div className="flex items-center justify-between">
-            <div className="font-semibold text-sm">Thuộc tính Dashboard</div>
+            <div className="text-sm font-semibold">Thuộc tính Dashboard</div>
             {savedDashboards.length > 0 && (
               <button
                 type="button"
@@ -855,8 +1050,8 @@ export default function DashboardDesignerPage() {
                       onClick={() => setDevice(item.id as typeof device)}
                       className={`flex flex-col items-center justify-center gap-1 rounded-lg border p-2.5 text-[11px] transition-colors ${
                         isSelected
-                          ? "border-primary bg-primary-tint text-primary font-semibold"
-                          : "hover:bg-muted text-muted-foreground"
+                          ? "border-primary bg-primary-tint font-semibold text-primary"
+                          : "text-muted-foreground hover:bg-muted"
                       }`}
                     >
                       <Icon className="size-4" />
@@ -867,7 +1062,7 @@ export default function DashboardDesignerPage() {
               </div>
             </div>
 
-            <div className="border-t pt-4 space-y-2">
+            <div className="space-y-2 border-t pt-4">
               <Button
                 className="w-full text-xs"
                 onClick={() => {
@@ -897,6 +1092,31 @@ export default function DashboardDesignerPage() {
         Vui lòng dùng máy tính để chỉnh sửa và thiết kế dashboard
       </div>
 
+      {/* Tableau-style Workbook Bottom Tabs */}
+      <WorkbookBottomTabs
+        workbookId={activeWorkbookId}
+        activeTab={{ kind: "DASHBOARD", id: savedDashboardId ?? "new" }}
+        sheets={availableSheets.map((s) => ({ id: s.id, name: s.name }))}
+        dashboards={savedDashboards.map((d) => ({ id: d.id, name: d.name }))}
+        onSelectTab={(tab) => {
+          if (tab.kind === "DATASOURCE") {
+            nav(`/datasources/${activeWorkbookId}/model`);
+            return;
+          }
+          if (tab.kind === "SHEET" && tab.id) {
+            nav(`/sheets/${tab.id}/edit?workbookId=${activeWorkbookId}`);
+            return;
+          }
+          if (tab.kind === "DASHBOARD" && tab.id) {
+            const found = savedDashboards.find((d) => d.id === tab.id);
+            if (found) applyDashboardToState(found);
+            nav(`/dashboards/${tab.id}/design`);
+          }
+        }}
+        onCreateSheet={() => nav(`/sheets/new/edit?workbookId=${activeWorkbookId}`)}
+        onCreateDashboard={handleStartNewDashboard}
+      />
+
       {/* UC18 Actions & Tooltip Drawer */}
       <ActionsDrawer
         key={`${drawerOpen}-${drawerTab}`}
@@ -907,13 +1127,158 @@ export default function DashboardDesignerPage() {
             ? activeSheetNames
             : availableSheets.map((s) => s.name)
         }
-        availableSheets={availableSheets}
+        availableSheets={availableSheets.map((s) => ({ id: s.id, name: s.name }))}
         actions={actions}
         onActionsChange={handleActionsChange}
         workbookId={activeWorkbookId}
         dashboardId={savedDashboardId}
         initialTab={drawerTab}
       />
+    </div>
+  );
+}
+
+function KpiTileBody({
+  tile,
+  measureColumns,
+  rows,
+  onUpdateConfig,
+}: {
+  tile: DashboardTileDto;
+  measureColumns: WorkbookColumnSchema[];
+  rows: Array<Record<string, unknown>>;
+  onUpdateConfig: (patch: Record<string, unknown>) => void;
+}) {
+  const selectedMeasure =
+    (typeof tile.config?.measure === "string" && tile.config.measure) ||
+    measureColumns[0]?.name ||
+    "";
+  const rawAgg = String(tile.config?.aggregation ?? "SUM").toUpperCase();
+  const aggregation: AggregationType = AGGREGATION_OPTIONS.includes(rawAgg as AggregationType)
+    ? (rawAgg as AggregationType)
+    : "SUM";
+
+  const value = computeOverallMeasureValue(rows, selectedMeasure, aggregation);
+
+  return (
+    <div className="space-y-3 rounded-lg bg-slate-50 p-3">
+      <div className="grid grid-cols-2 gap-2">
+        <Select
+          aria-label="Chỉ số KPI"
+          className="text-xs"
+          value={selectedMeasure}
+          onChange={(e) => onUpdateConfig({ measure: e.target.value })}
+        >
+          {measureColumns.length === 0 ? (
+            <option value="">Chưa có Measure</option>
+          ) : (
+            measureColumns.map((col) => (
+              <option key={col.name} value={col.name}>
+                {col.name}
+              </option>
+            ))
+          )}
+        </Select>
+        <Select
+          aria-label="Hàm tổng hợp KPI"
+          className="text-xs"
+          value={aggregation}
+          onChange={(e) => onUpdateConfig({ aggregation: e.target.value })}
+        >
+          {AGGREGATION_OPTIONS.map((agg) => (
+            <option key={agg} value={agg}>
+              {agg}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <div>
+        <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+          {aggregation}({selectedMeasure || "—"})
+        </div>
+        <div className="mt-1 text-2xl font-bold text-ink" data-testid={`kpi-value-${tile.id}`}>
+          {selectedMeasure ? formatFullNumber(value) : "—"}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function GlobalFilterTileBody({
+  tile,
+  dimensionColumns,
+  rows,
+  globalFilters,
+  onUpdateConfig,
+  onChangeFilterValue,
+}: {
+  tile: DashboardTileDto;
+  dimensionColumns: WorkbookColumnSchema[];
+  rows: Array<Record<string, unknown>>;
+  globalFilters: Record<string, string>;
+  onUpdateConfig: (patch: Record<string, unknown>) => void;
+  onChangeFilterValue: (field: string, value: string) => void;
+}) {
+  const selectedField =
+    (typeof tile.config?.field === "string" && tile.config.field) ||
+    dimensionColumns[0]?.name ||
+    "";
+
+  const uniqueValues = useMemo(() => {
+    if (!selectedField) return [];
+    const set = new Set<string>();
+    for (const r of rows) {
+      const val = r[selectedField];
+      if (val !== null && val !== undefined && String(val).trim() !== "") {
+        set.add(String(val));
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [rows, selectedField]);
+
+  const activeValue = selectedField ? globalFilters[selectedField] ?? "" : "";
+
+  return (
+    <div className="grid grid-cols-2 gap-3 rounded-lg border bg-muted/30 p-3 text-xs">
+      <div>
+        <Label>Trường lọc (Dimension)</Label>
+        <Select
+          aria-label="Trường bộ lọc chung"
+          className="mt-1 w-full text-xs"
+          value={selectedField}
+          onChange={(e) => onUpdateConfig({ field: e.target.value })}
+        >
+          {dimensionColumns.length === 0 ? (
+            <option value="">Chưa có Dimension</option>
+          ) : (
+            dimensionColumns.map((col) => (
+              <option key={col.name} value={col.name}>
+                {col.name}
+              </option>
+            ))
+          )}
+        </Select>
+      </div>
+      <div>
+        <Label>Giá trị lọc</Label>
+        <Select
+          aria-label="Giá trị bộ lọc chung"
+          className="mt-1 w-full text-xs"
+          value={activeValue}
+          onChange={(e) => {
+            if (selectedField) {
+              onChangeFilterValue(selectedField, e.target.value);
+            }
+          }}
+        >
+          <option value="">Tất cả</option>
+          {uniqueValues.map((val) => (
+            <option key={val} value={val}>
+              {val}
+            </option>
+          ))}
+        </Select>
+      </div>
     </div>
   );
 }

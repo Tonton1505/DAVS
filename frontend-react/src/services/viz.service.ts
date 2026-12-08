@@ -185,6 +185,8 @@ export interface DashboardTileDto {
   height: number;
   w?: number;
   h?: number;
+  useAsFilter?: boolean;
+  config?: Record<string, unknown>;
 }
 
 export interface DashboardActionDto {
@@ -249,6 +251,8 @@ function fromBackendTile(t: DashboardTileDto): DashboardTileDto {
     height: t.height ?? t.h ?? 4,
     w: t.w ?? t.width ?? 6,
     h: t.h ?? t.height ?? 4,
+    useAsFilter: Boolean(t.useAsFilter),
+    config: t.config,
   };
 }
 
@@ -287,6 +291,8 @@ function toBackendTile(t: DashboardTileDto) {
     width: t.width ?? t.w ?? 6,
     height: t.height ?? t.h ?? 4,
     content: t.content,
+    useAsFilter: Boolean(t.useAsFilter),
+    config: t.config,
   };
 }
 

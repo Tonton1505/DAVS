@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import DashboardDesignerPage from "../DashboardDesignerPage";
 import { DEFAULT_WORKBOOK_ID, vizService } from "../../../services/viz.service";
+import { workbookService } from "../../../services/workbook.service";
 
 vi.mock("../../../services/viz.service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../services/viz.service")>();
@@ -17,11 +18,40 @@ vi.mock("../../../services/viz.service", async (importOriginal) => {
   };
 });
 
-describe("DashboardDesignerPage (UC17)", () => {
+vi.mock("../../../services/workbook.service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../services/workbook.service")>();
+  return {
+    ...actual,
+    workbookService: {
+      ...actual.workbookService,
+      getDataset: vi.fn(),
+    },
+  };
+});
+
+const SAMPLE_DATASET = {
+  workbookId: DEFAULT_WORKBOOK_ID,
+  name: "sales",
+  fileName: "sales.csv",
+  totalRows: 3,
+  returnedRows: 3,
+  columnSchemas: [
+    { name: "Region", dataType: "STRING", role: "DIMENSION" as const },
+    { name: "Sales", dataType: "NUMBER", role: "MEASURE" as const },
+  ],
+  rows: [
+    { Region: "Miền Bắc", Sales: 100 },
+    { Region: "Miền Nam", Sales: 250 },
+    { Region: "Miền Trung", Sales: 150 },
+  ],
+};
+
+describe("DashboardDesignerPage (UC17 & Stage 2)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(vizService.getDashboards).mockResolvedValue([]);
     vi.mocked(vizService.getSheets).mockResolvedValue([]);
+    vi.mocked(workbookService.getDataset).mockResolvedValue(SAMPLE_DATASET);
     vi.mocked(vizService.saveDashboard).mockResolvedValue({
       id: "dash-1",
       workbookId: DEFAULT_WORKBOOK_ID,
@@ -46,7 +76,7 @@ describe("DashboardDesignerPage (UC17)", () => {
     });
   });
 
-  it("renders 12-column grid canvas, available sheets and object tools", () => {
+  it("renders empty prompt when workbook has no sheets, plus bottom tabs", async () => {
     render(
       <MemoryRouter>
         <DashboardDesignerPage />
@@ -57,16 +87,23 @@ describe("DashboardDesignerPage (UC17)", () => {
     expect(screen.getByText("Đối tượng hỗ trợ")).toBeInTheDocument();
     expect(screen.getByText(/Lưới 12 cột/i)).toBeInTheDocument();
     expect(screen.getByText("Thuộc tính Dashboard")).toBeInTheDocument();
+    expect(screen.getByText("Dashboard đang trống")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: /Thanh chuyển tab Workbook/i })).toBeInTheDocument();
   });
 
-  it("loads real workbook sheets and persisted dashboard layout on mount (VAL-VIZ-14)", async () => {
+  it("loads real workbook sheets, dataset, and persisted dashboard with live SheetChartRenderer (VAL-VIZ-14)", async () => {
     vi.mocked(vizService.getSheets).mockResolvedValue([
       {
         id: "sheet-uuid-1",
         workbookId: DEFAULT_WORKBOOK_ID,
-        name: "Doanh thu theo quý",
+        name: "Doanh thu theo vùng",
         chartType: "BAR",
-        config: {},
+        config: {
+          chartType: "BAR",
+          columns: ["Region"],
+          rows: ["Sales"],
+          aggregation: "SUM",
+        },
         createdAt: "2026-11-16T00:00:00Z",
         updatedAt: "2026-11-16T00:00:00Z",
       },
@@ -80,11 +117,22 @@ describe("DashboardDesignerPage (UC17)", () => {
         sizeMode: "FIXED",
         tiles: [
           {
+            id: "tile-sheet-1",
+            tileType: "SHEET",
+            sheetId: "sheet-uuid-1",
+            title: "Doanh thu theo vùng",
+            x: 0,
+            y: 0,
+            width: 6,
+            height: 4,
+            useAsFilter: true,
+          },
+          {
             id: "tile-text-1",
             tileType: "TEXT",
             title: "Ghi chú Q4",
             content: "Nội dung đã lưu sau F5",
-            x: 0,
+            x: 6,
             y: 0,
             width: 6,
             height: 2,
@@ -105,10 +153,14 @@ describe("DashboardDesignerPage (UC17)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Doanh thu theo quý")).toBeInTheDocument();
+      expect(screen.getAllByText("Doanh thu theo vùng").length).toBeGreaterThan(0);
       expect(screen.getByPlaceholderText("Nhập tên dashboard...")).toHaveValue("Báo cáo đã lưu");
       expect(screen.getByDisplayValue("Chú thích nguồn bền vững")).toBeInTheDocument();
       expect(screen.getByDisplayValue("Nội dung đã lưu sau F5")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Use as Filter/i })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
     });
   });
 
@@ -119,44 +171,105 @@ describe("DashboardDesignerPage (UC17)", () => {
       </MemoryRouter>,
     );
 
-    const tabletBtn = screen.getByText("Tablet");
-    fireEvent.click(tabletBtn);
-
+    fireEvent.click(screen.getByText("Tablet"));
     expect(screen.getByText(/Chế độ tablet/i)).toBeInTheDocument();
 
-    const phoneBtn = screen.getByText("Phone");
-    fireEvent.click(phoneBtn);
-
+    fireEvent.click(screen.getByText("Phone"));
     expect(screen.getByText(/Chế độ phone/i)).toBeInTheDocument();
   });
 
-  it("adds objects such as Text and Filter and supports Undo/Redo (UC17 [4a])", () => {
+  it("adds KPI, Text, and Global Filter objects with real dataset values and supports Undo/Redo", async () => {
     render(
       <MemoryRouter>
         <DashboardDesignerPage />
       </MemoryRouter>,
     );
 
+    await waitFor(() => {
+      expect(workbookService.getDataset).toHaveBeenCalled();
+    });
+
     const undoBtn = screen.getByRole("button", { name: /Hoàn tác/i });
     const redoBtn = screen.getByRole("button", { name: /Làm lại/i });
     expect(undoBtn).toBeDisabled();
     expect(redoBtn).toBeDisabled();
 
+    // Add KPI card (100 + 250 + 150 = 500)
+    fireEvent.click(screen.getByText("Thẻ KPI"));
+    expect(screen.getByText("500")).toBeInTheDocument();
+
+    // Add Text card
     fireEvent.click(screen.getByText("Văn bản"));
     expect(screen.getByDisplayValue("Nhập ghi chú hoặc phân tích tại đây...")).toBeInTheDocument();
     expect(undoBtn).not.toBeDisabled();
 
-    fireEvent.click(screen.getByText("Bộ lọc"));
-    expect(screen.getByText("Bộ lọc nhanh: Vùng kinh doanh")).toBeInTheDocument();
+    // Add Global Filter populated with real Dimension values
+    fireEvent.click(screen.getByText("Bộ lọc chung"));
+    expect(screen.getByLabelText("Giá trị bộ lọc chung")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Miền Bắc" })).toBeInTheDocument();
 
-    // Undo removes Filter
+    // Filter to Miền Nam (250) and verify KPI updates live!
+    fireEvent.change(screen.getByLabelText("Giá trị bộ lọc chung"), {
+      target: { value: "Miền Nam" },
+    });
+    expect(screen.getByText("250")).toBeInTheDocument();
+
+    // Undo removes Global Filter
     fireEvent.click(undoBtn);
-    expect(screen.queryByText("Bộ lọc nhanh: Vùng kinh doanh")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Giá trị bộ lọc chung")).not.toBeInTheDocument();
     expect(redoBtn).not.toBeDisabled();
 
-    // Redo restores Filter
+    // Redo restores Global Filter
     fireEvent.click(redoBtn);
-    expect(screen.getByText("Bộ lọc nhanh: Vùng kinh doanh")).toBeInTheDocument();
+    expect(screen.getByLabelText("Giá trị bộ lọc chung")).toBeInTheDocument();
+  });
+
+  it("toggles Use as Filter on a sheet tile and saves it", async () => {
+    vi.mocked(vizService.getSheets).mockResolvedValue([
+      {
+        id: "sheet-1",
+        workbookId: DEFAULT_WORKBOOK_ID,
+        name: "Doanh số",
+        chartType: "BAR",
+        config: { chartType: "BAR", columns: ["Region"], rows: ["Sales"], aggregation: "SUM" },
+        createdAt: "2026-11-16T00:00:00Z",
+        updatedAt: "2026-11-16T00:00:00Z",
+      },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={["/dashboards/new/design"]}>
+        <Routes>
+          <Route path="/dashboards/:id/design" element={<DashboardDesignerPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Thêm Doanh số vào Dashboard")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByLabelText("Thêm Doanh số vào Dashboard"));
+    const filterBtn = screen.getByRole("button", { name: /Use as Filter/i });
+    expect(filterBtn).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.click(filterBtn);
+    expect(filterBtn).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(screen.getByText("Lưu dashboard"));
+    await waitFor(() => {
+      expect(vizService.saveDashboard).toHaveBeenCalledWith(
+        DEFAULT_WORKBOOK_ID,
+        expect.objectContaining({
+          tiles: expect.arrayContaining([
+            expect.objectContaining({
+              sheetId: "sheet-1",
+              useAsFilter: true,
+            }),
+          ]),
+        }),
+      );
+    });
   });
 
   it("saves dashboard with description (BUS-VIZ-09) and surfaces ERR-VIZ-05 on duplicate name", async () => {

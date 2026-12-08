@@ -47,6 +47,7 @@ import SheetChartRenderer, {
   type ChartType,
   type SheetChartConfig,
 } from "../../components/viz/SheetChartRenderer";
+import WorkbookBottomTabs from "../../components/viz/WorkbookBottomTabs";
 import { applyApiError, extractApiError } from "../../lib/api/error";
 import {
   buildCategorySeries,
@@ -115,6 +116,8 @@ export default function SheetBuilderPage() {
 
   const [workbooks, setWorkbooks] = useState<DashboardItem[]>([]);
   const [selectedWorkbookId, setSelectedWorkbookId] = useState<string>(initialWbParam);
+  const [workbookSheets, setWorkbookSheets] = useState<Array<{ id: string; name: string }>>([]);
+  const [workbookDashboards, setWorkbookDashboards] = useState<Array<{ id: string; name: string }>>([]);
   const [dataset, setDataset] = useState<WorkbookDatasetDto | null>(null);
   const [loadingDataset, setLoadingDataset] = useState(false);
   const [datasetError, setDatasetError] = useState<string | null>(null);
@@ -196,6 +199,30 @@ export default function SheetBuilderPage() {
     loadCalculatedAndParameters(selectedWorkbookId);
 
     const dsPromise = workbookService.getDataset?.(selectedWorkbookId);
+    const sheetsPromise = vizService.getSheets?.(selectedWorkbookId);
+    if (sheetsPromise && typeof sheetsPromise.then === "function") {
+      sheetsPromise
+        .then((list) => {
+          if (active && Array.isArray(list)) {
+            setWorkbookSheets(list.map((s) => ({ id: s.id, name: s.name })));
+          }
+        })
+        .catch(() => {
+          if (active) setWorkbookSheets([]);
+        });
+    }
+    const dashboardsPromise = vizService.getDashboards?.(selectedWorkbookId);
+    if (dashboardsPromise && typeof dashboardsPromise.then === "function") {
+      dashboardsPromise
+        .then((list) => {
+          if (active && Array.isArray(list)) {
+            setWorkbookDashboards(list.map((d) => ({ id: d.id, name: d.name })));
+          }
+        })
+        .catch(() => {
+          if (active) setWorkbookDashboards([]);
+        });
+    }
     if (dsPromise && typeof dsPromise.then === "function") {
       Promise.resolve().then(() => {
         if (active) {
@@ -1108,6 +1135,38 @@ export default function SheetBuilderPage() {
           </div>
         </div>
       </Dialog>
+      {/* Tableau-style Workbook Bottom Tabs */}
+      <WorkbookBottomTabs
+        workbookId={selectedWorkbookId || DEFAULT_WORKBOOK_ID}
+        activeTab={{ kind: "SHEET", id: savedSheetId ?? "new" }}
+        sheets={workbookSheets}
+        dashboards={workbookDashboards}
+        onSelectTab={(tab) => {
+          const targetWb = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
+          if (tab.kind === "DATASOURCE") {
+            nav(`/datasources/${targetWb}/model`);
+            return;
+          }
+          if (tab.kind === "SHEET" && tab.id) {
+            nav(`/sheets/${tab.id}/edit?workbookId=${targetWb}`);
+            return;
+          }
+          if (tab.kind === "DASHBOARD" && tab.id) {
+            nav(`/dashboards/${tab.id}/design`);
+          }
+        }}
+        onCreateSheet={() => {
+          const targetWb = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
+          reset();
+          setSavedSheetId(null);
+          setSheetName(`Sheet ${workbookSheets.length + 1}`);
+          nav(`/sheets/new/edit?workbookId=${targetWb}`);
+        }}
+        onCreateDashboard={() => {
+          const targetWb = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
+          nav(`/dashboards/${targetWb}/design`);
+        }}
+      />
     </div>
   );
 }
