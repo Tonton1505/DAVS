@@ -1,26 +1,92 @@
 import {
-  Home,
-  FolderKanban,
+  Bookmark,
+  Clock,
   Compass,
   Database,
-  Tags,
-  Users,
-  UserRoundCog,
+  Home,
   Settings,
+  Share2,
+  Star,
+  Tags,
+  Trash2,
+  UserRoundCog,
+  Users,
 } from "lucide-react";
 import type { Role } from "../constants/types";
-export const MENU = [
-  { label: "Trang chủ", to: "/", icon: Home, roles: ["viewer", "explorer", "creator", "admin"] },
+
+export interface MenuItemConfig {
+  label: string;
+  to: string;
+  icon: typeof Home;
+  roles: readonly Role[];
+}
+
+export interface MenuGroupConfig {
+  key: "personal" | "admin";
+  title: string;
+  items: readonly MenuItemConfig[];
+}
+
+export const MENU_GROUPS: readonly MenuGroupConfig[] = [
   {
-    label: "Dự án",
-    to: "/projects",
-    icon: FolderKanban,
-    roles: ["viewer", "explorer", "creator", "admin"],
+    key: "personal",
+    title: "Cá nhân & Khám phá",
+    items: [
+      {
+        label: "Trang chủ",
+        to: "/",
+        icon: Home,
+        roles: ["viewer", "explorer", "creator", "admin"],
+      },
+      {
+        label: "Khám phá / Dự án",
+        to: "/projects",
+        icon: Compass,
+        roles: ["viewer", "explorer", "creator", "admin"],
+      },
+      {
+        label: "Yêu thích",
+        to: "/favorites",
+        icon: Star,
+        roles: ["viewer", "explorer", "creator", "admin"],
+      },
+      {
+        label: "Gần đây",
+        to: "/recents",
+        icon: Clock,
+        roles: ["viewer", "explorer", "creator", "admin"],
+      },
+      {
+        label: "Chia sẻ với tôi",
+        to: "/shared-with-me",
+        icon: Share2,
+        roles: ["viewer", "explorer", "creator", "admin"],
+      },
+      {
+        label: "Bộ sưu tập",
+        to: "/collections",
+        icon: Bookmark,
+        roles: ["viewer", "explorer", "creator", "admin"],
+      },
+    ],
   },
-  { label: "Khám phá", to: "/explore", icon: Compass, roles: ["explorer", "creator", "admin"] },
-  { label: "Nguồn dữ liệu", to: "/data-sources", icon: Database, roles: ["creator", "admin"] },
-  { label: "Nhãn dữ liệu", to: "/labels", icon: Tags, roles: ["creator", "admin"] },
-  { label: "Người dùng", to: "/admin/users", icon: Users, roles: ["admin"] },
-  { label: "Nhóm", to: "/admin/groups", icon: UserRoundCog, roles: ["admin"] },
-  { label: "Cài đặt", to: "/admin/settings", icon: Settings, roles: ["admin"] },
-] as const satisfies ReadonlyArray<{ label: string; to: string; icon: typeof Home; roles: Role[] }>;
+  {
+    key: "admin",
+    title: "Dữ liệu & Quản trị",
+    items: [
+      {
+        label: "Nguồn dữ liệu",
+        to: "/data-sources",
+        icon: Database,
+        roles: ["creator", "admin"],
+      },
+      { label: "Nhãn dữ liệu", to: "/labels", icon: Tags, roles: ["creator", "admin"] },
+      { label: "Người dùng", to: "/admin/users", icon: Users, roles: ["admin"] },
+      { label: "Nhóm", to: "/admin/groups", icon: UserRoundCog, roles: ["admin"] },
+      { label: "Thùng rác", to: "/recycle-bin", icon: Trash2, roles: ["creator", "admin"] },
+      { label: "Cài đặt", to: "/admin/settings", icon: Settings, roles: ["admin"] },
+    ],
+  },
+] as const;
+
+export const MENU = MENU_GROUPS.flatMap((group) => group.items);
