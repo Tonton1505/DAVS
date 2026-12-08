@@ -123,5 +123,23 @@ describe("WorkbookUploadPage (UC08)", () => {
         }),
       );
     });
+
+    // Quick actions after upload: Xem Dashboard & Thiết kế trong Studio
+    const viewDashBtn = await screen.findByRole("button", { name: /Xem Dashboard/i });
+    const studioBtn = screen.getByRole("button", { name: /Thiết kế trong Studio/i });
+    const historyBtn = screen.getByRole("button", { name: /Xem lịch sử phiên bản/i });
+
+    fireEvent.click(studioBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/sheets/new/edit?workbookId=w1");
+
+    fireEvent.click(viewDashBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/dashboards/w1");
+
+    fireEvent.click(historyBtn);
+    expect(mockNavigate).toHaveBeenCalledWith("/workbooks/w1/versions");
+
+    // Clicking "Tải lên tệp khác" returns cleanly to dropzone
+    fireEvent.click(screen.getByRole("button", { name: /Tải lên tệp khác/i }));
+    expect(screen.getByText(/Kéo thả hoặc nhấn để chọn tệp tải lên/i)).toBeInTheDocument();
   });
 });

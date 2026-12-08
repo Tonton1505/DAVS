@@ -12,6 +12,7 @@ import vn.edu.davs.backend.dto.AuditEvent;
 import vn.edu.davs.backend.dto.DashboardDto;
 import vn.edu.davs.backend.dto.ExportLimitsDto;
 import vn.edu.davs.backend.dto.ExportRequest;
+import vn.edu.davs.backend.enu.Bucket;
 import vn.edu.davs.backend.enu.Capability;
 import vn.edu.davs.backend.enu.Effect;
 import vn.edu.davs.backend.enu.ErrorCode;
@@ -25,6 +26,7 @@ import vn.edu.davs.backend.rest.impl.ExportRestImpl;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.ExportService;
 import vn.edu.davs.backend.service.PermissionService;
+import vn.edu.davs.backend.service.StorageService;
 import vn.edu.davs.backend.service.impl.ExportServiceImpl;
 import vn.edu.davs.backend.service.impl.PermissionServiceImpl;
 import java.io.ByteArrayInputStream;
@@ -384,6 +386,274 @@ class ExportDataTests {
                         .content("{\"dashboardId\":\"" + unknownId + "\",\"format\":\"PDF\",\"scope\":\"view\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
+    }
+
+    @Test
+    void filtersRealStorageDatasetWithCrossAndGlobalFiltersAndPrintsFilterHeader() throws Exception {
+        StorageService storageService = org.mockito.Mockito.mock(StorageService.class);
+        ExportService storageExportService = new ExportServiceImpl(
+                dashboardRepository,
+                workbookRepository,
+                null,
+                permissionService,
+                auditService,
+                null,
+                new ObjectMapper(),
+                storageService
+        );
+
+        UUID workbookId = UUID.randomUUID();
+        IWorkbookDao.WorkbookRow wbRow = new IWorkbookDao.WorkbookRow(
+                workbookId, UUID.randomUUID(), "Default", "Online Retail", "Sales",
+                1, admin.getId(), admin.getFullName(), "IMPORTED", false,
+                4096L, "Online_Retail.csv", Instant.now(), Instant.now()
+        );
+        IWorkbookDao.VersionRow versionRow = new IWorkbookDao.VersionRow(
+                UUID.randomUUID(), workbookId, 1, "projects/online_retail.csv", "Online_Retail.csv",
+                4096L, "Initial", admin.getId(), admin.getFullName(), Instant.now(), true, false
+        );
+
+        // Build 35 rows where Germany only appears after row 25 (beyond 20 sampleRows)
+        StringBuilder csvBuilder = new StringBuilder("InvoiceNo,Country,Category,Quantity\n");
+        for (int i = 1; i <= 25; i++) {
+            csvBuilder.append("536").append(100 + i).append(",United Kingdom,Office,").append(i).append("\n");
+        }
+        csvBuilder.append("536901,Germany,Tech,42\n");
+        csvBuilder.append("536902,Germany,Office,15\n");
+        csvBuilder.append("536903,France,Tech,88\n");
+        byte[] csvBytes = csvBuilder.toString().getBytes(StandardCharsets.UTF_8);
+
+        when(dashboardRepository.findById(workbookId)).thenReturn(Optional.empty());
+        when(dashboardRepository.findByWorkbookId(workbookId)).thenReturn(List.of());
+        when(workbookRepository.findById(workbookId)).thenReturn(Optional.of(wbRow));
+        when(workbookRepository.findDefinitionById(workbookId)).thenReturn(Optional.of("{}"));
+        when(workbookRepository.findVersion(workbookId, 1, 1)).thenReturn(Optional.of(versionRow));
+        when(storageService.get(Bucket.WORKBOOKS, versionRow.objectKey()))
+                .thenAnswer(inv -> new ByteArrayInputStream(csvBytes));
+        when(permissionService.can(admin, Capability.DOWNLOAD, ResourceRef.workbook(workbookId))).thenReturn(true);
+
+        Map<String, Object> combinedFilters = Map.of(
+                "crossFilter", Map.of("sourceTileId", "tile-1", "field", "Country", "value", "Germany"),
+                "globalFilters", Map.of("Category", "Tech", "Region", "Tất cả")
+        );
+
+        ExportService.ExportResult csv = storageExportService.export(
+                new ExportRequest(workbookId, null, "CSV", "view", null, null, combinedFilters),
+                admin
+        );
+        String csvText = new String(csv.data(), StandardCharsets.UTF_8);
+        assertThat(csvText).contains("Bộ lọc áp dụng:");
+        assertThat(csvText).contains("Country = Germany");
+        assertThat(csvText).contains("Category = Tech");
+        assertThat(csvText).contains("InvoiceNo,Country,Category,Quantity");
+        assertThat(csvText).contains("536901,Germany,Tech,42");
+        assertThat(csvText).doesNotContain("United Kingdom");
+        assertThat(csvText).doesNotContain("536902");
+        assertThat(csvText).doesNotContain("France");
+
+        ExportService.ExportResult xlsx = storageExportService.export(
+                new ExportRequest(workbookId, null, "EXCEL", "view", null, null, combinedFilters),
+                admin
+        );
+        String sheetXml = readXlsxSheetXml(xlsx.data());
+        assertThat(sheetXml).contains("Bộ lọc áp dụng:");
+        assertThat(sheetXml).contains("Country = Germany");
+        assertThat(sheetXml).contains("536901");
+        assertThat(sheetXml).doesNotContain("United Kingdom");
+        assertThat(sheetXml).doesNotContain("536902");
+
+        ExportService.ExportResult pdf = storageExportService.export(
+                new ExportRequest(workbookId, null, "PDF", "view", "Ngang", "A4", combinedFilters),
+                admin
+        );
+        String pdfText = new String(pdf.data(), StandardCharsets.US_ASCII);
+        assertThat(pdfText).contains("Bo loc ap dung:");
+        assertThat(pdfText).contains("Country = Germany");
+        assertThat(pdfText).contains("536901");
+        assertThat(pdfText).doesNotContain("United Kingdom");
+        assertThat(pdfText).doesNotContain("France");
+
+        ExportService.ExportResult png = storageExportService.export(
+                new ExportRequest(workbookId, null, "PNG", "view", null, null, combinedFilters),
+                admin
+        );
+        assertThat(png.data()[0]).isEqualTo((byte) 0x89);
+        assertThat(png.data()[1]).isEqualTo((byte) 0x50);
+    }
+
+    @Test
+    void zeroFilteredRowsExportsHeaderOnlyWithoutFallingBackToFakeSampleData() throws Exception {
+        UUID workbookId = UUID.randomUUID();
+        IWorkbookDao.WorkbookRow wbRow = new IWorkbookDao.WorkbookRow(
+                workbookId, UUID.randomUUID(), "Default", "Online Retail", "Sales",
+                1, admin.getId(), admin.getFullName(), "IMPORTED", false,
+                2048L, "Online_Retail.xlsx", Instant.now(), Instant.now()
+        );
+        String tabularDef = """
+                {
+                  "fileName": "Online_Retail.xlsx",
+                  "previewType": "TABULAR",
+                  "columns": ["InvoiceNo", "Quantity", "Country"],
+                  "totalRows": 2,
+                  "sampleRows": [
+                    {"InvoiceNo": "536365", "Quantity": 6, "Country": "United Kingdom"},
+                    {"InvoiceNo": "536366", "Quantity": 12, "Country": "Germany"}
+                  ]
+                }
+                """;
+        when(dashboardRepository.findById(workbookId)).thenReturn(Optional.empty());
+        when(dashboardRepository.findByWorkbookId(workbookId)).thenReturn(List.of());
+        when(workbookRepository.findById(workbookId)).thenReturn(Optional.of(wbRow));
+        when(workbookRepository.findDefinitionById(workbookId)).thenReturn(Optional.of(tabularDef));
+        when(permissionService.can(admin, Capability.DOWNLOAD, ResourceRef.workbook(workbookId))).thenReturn(true);
+
+        Map<String, Object> noMatchFilter = Map.of("Country", "Antarctica");
+
+        ExportService.ExportResult csv = exportService.export(
+                new ExportRequest(workbookId, null, "CSV", "view", null, null, noMatchFilter),
+                admin
+        );
+        String csvText = new String(csv.data(), StandardCharsets.UTF_8);
+        String[] lines = csvText.replace("\uFEFF", "").trim().split("\\R");
+        assertThat(lines).hasSize(3);
+        assertThat(lines[0]).isEqualTo("Báo cáo: Online Retail");
+        assertThat(lines[1]).isEqualTo("Bộ lọc áp dụng: Country = Antarctica");
+        assertThat(lines[2]).isEqualTo("InvoiceNo,Quantity,Country");
+        assertThat(csvText).doesNotContain("Miền Bắc").doesNotContain("United Kingdom").doesNotContain("Germany");
+
+        ExportService.ExportResult xlsx = exportService.export(
+                new ExportRequest(workbookId, null, "XLSX", "view", null, null, noMatchFilter),
+                admin
+        );
+        String sheetXml = readXlsxSheetXml(xlsx.data());
+        assertThat(sheetXml).contains("Bộ lọc áp dụng: Country = Antarctica");
+        assertThat(sheetXml).contains("InvoiceNo").contains("Country");
+        assertThat(sheetXml).doesNotContain("536365").doesNotContain("Miền Bắc");
+
+        ExportService.ExportResult pdf = exportService.export(
+                new ExportRequest(workbookId, null, "PDF", "view", "Ngang", "A4", noMatchFilter),
+                admin
+        );
+        String pdfText = new String(pdf.data(), StandardCharsets.US_ASCII);
+        assertThat(pdfText).contains("Bo loc ap dung: Country = Antarctica");
+        assertThat(pdfText).contains("InvoiceNo   |   Quantity   |   Country");
+        assertThat(pdfText).contains("Khong co du lieu phu hop voi bo loc hien tai \\(0 dong\\).");
+        assertThat(pdfText).doesNotContain("Mien Bac");
+
+        ExportService.ExportResult png = exportService.export(
+                new ExportRequest(workbookId, null, "PNG", "view", null, null, noMatchFilter),
+                admin
+        );
+        assertThat(png.data()[0]).isEqualTo((byte) 0x89);
+        assertThat(png.data()[1]).isEqualTo((byte) 0x50);
+    }
+
+    @Test
+    void multiValueInFilterQuotesCsvFilterBannerAndWildcardsAreIgnored() {
+        UUID workbookId = UUID.randomUUID();
+        IWorkbookDao.WorkbookRow wbRow = new IWorkbookDao.WorkbookRow(
+                workbookId, UUID.randomUUID(), "Default", "Global Sales", "Sales",
+                1, admin.getId(), admin.getFullName(), "IMPORTED", false,
+                2048L, "global.csv", Instant.now(), Instant.now()
+        );
+        String tabularDef = """
+                {
+                  "fileName": "global.csv",
+                  "previewType": "TABULAR",
+                  "columns": ["Country", "Quantity"],
+                  "totalRows": 3,
+                  "sampleRows": [
+                    {"Country": "United Kingdom", "Quantity": 10},
+                    {"Country": "Germany", "Quantity": 20},
+                    {"Country": "France", "Quantity": 30}
+                  ]
+                }
+                """;
+        when(dashboardRepository.findById(workbookId)).thenReturn(Optional.empty());
+        when(dashboardRepository.findByWorkbookId(workbookId)).thenReturn(List.of());
+        when(workbookRepository.findById(workbookId)).thenReturn(Optional.of(wbRow));
+        when(workbookRepository.findDefinitionById(workbookId)).thenReturn(Optional.of(tabularDef));
+        when(permissionService.can(admin, Capability.DOWNLOAD, ResourceRef.workbook(workbookId))).thenReturn(true);
+
+        // Multi-value filter (comma in banner must be CSV-quoted)
+        ExportService.ExportResult multiCsv = exportService.export(
+                new ExportRequest(
+                        workbookId, null, "CSV", "view", null, null,
+                        Map.of("filters", List.of(Map.of(
+                                "field", "Country",
+                                "operator", "IN",
+                                "values", List.of("Germany", "France")
+                        )))
+                ),
+                admin
+        );
+        String multiText = new String(multiCsv.data(), StandardCharsets.UTF_8);
+        assertThat(multiText).contains("\"Bộ lọc áp dụng: Country = Germany, France\"");
+        assertThat(multiText).contains("Germany,20").contains("France,30");
+        assertThat(multiText).doesNotContain("United Kingdom");
+
+        // Wildcard filters ("ALL", "Tất cả") produce unfiltered export with no filter banner
+        ExportService.ExportResult allCsv = exportService.export(
+                new ExportRequest(
+                        workbookId, null, "CSV", "view", null, null,
+                        Map.of("Country", "Tất cả", "Region", "ALL")
+                ),
+                admin
+        );
+        String allText = new String(allCsv.data(), StandardCharsets.UTF_8);
+        assertThat(allText).doesNotContain("Bộ lọc áp dụng:");
+        assertThat(allText).contains("United Kingdom,10").contains("Germany,20").contains("France,30");
+    }
+
+    @Test
+    void definitionFallbackNormalizesCurrencyMeasuresAndHeaderAliasFiltersWork() throws Exception {
+        UUID workbookId = UUID.randomUUID();
+        IWorkbookDao.WorkbookRow wbRow = new IWorkbookDao.WorkbookRow(
+                workbookId, UUID.randomUUID(), "Default", "Revenue Sheet", "Sales",
+                1, admin.getId(), admin.getFullName(), "IMPORTED", false,
+                1024L, "rev.csv", Instant.now(), Instant.now()
+        );
+        String defWithCurrencyStrings = """
+                {
+                  "fileName": "rev.csv",
+                  "previewType": "TABULAR",
+                  "columns": ["Country", "Revenue"],
+                  "totalRows": 2,
+                  "sampleRows": [
+                    {"Country": "Germany", "Revenue": "$1,250.50"},
+                    {"Country": "France", "Revenue": "$400.00"}
+                  ]
+                }
+                """;
+        when(dashboardRepository.findById(workbookId)).thenReturn(Optional.empty());
+        when(dashboardRepository.findByWorkbookId(workbookId)).thenReturn(List.of());
+        when(workbookRepository.findById(workbookId)).thenReturn(Optional.of(wbRow));
+        when(workbookRepository.findDefinitionById(workbookId)).thenReturn(Optional.of(defWithCurrencyStrings));
+        when(permissionService.can(admin, Capability.DOWNLOAD, ResourceRef.workbook(workbookId))).thenReturn(true);
+
+        ExportService.ExportResult xlsx = exportService.export(
+                new ExportRequest(workbookId, null, "XLSX", "view", null, null, Map.of("Country", "Germany")),
+                admin
+        );
+        String sheetXml = readXlsxSheetXml(xlsx.data());
+        // Numeric measure cell written as <v>1250.5</v>, not raw text "$1,250.50"
+        assertThat(sheetXml).contains("<v>1250.5</v>").doesNotContain("France");
+
+        // Header alias filter ("Khu vực" -> "Vung") on default demo dashboard
+        DashboardDto demoDash = new DashboardDto(
+                dashboardId, UUID.randomUUID(), "Demo", "", "{}", admin.getId(), Instant.now(), Instant.now()
+        );
+        when(dashboardRepository.findById(dashboardId)).thenReturn(Optional.of(demoDash));
+        when(permissionService.can(admin, Capability.DOWNLOAD, new ResourceRef(ResourceType.DASHBOARD, dashboardId)))
+                .thenReturn(true);
+
+        ExportService.ExportResult filteredDemo = exportService.export(
+                new ExportRequest(dashboardId, null, "CSV", "view", null, null, Map.of("Khu vực", "Miền Bắc")),
+                admin
+        );
+        String demoCsv = new String(filteredDemo.data(), StandardCharsets.UTF_8);
+        assertThat(demoCsv).contains("Bộ lọc áp dụng: Khu vực = Miền Bắc");
+        assertThat(demoCsv).contains("Miền Bắc").doesNotContain("Miền Nam").doesNotContain("Miền Trung");
     }
 
     private String readXlsxSheetXml(byte[] xlsxBytes) throws Exception {

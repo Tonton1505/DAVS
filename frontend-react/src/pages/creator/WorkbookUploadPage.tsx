@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  BarChart3,
+  CheckCircle2,
+  ExternalLink,
   FileUp,
+  History,
   RefreshCw,
   ShieldCheck,
   Upload,
@@ -20,7 +24,7 @@ import {
 } from "../../components/ui";
 import { useUIStore } from "../../stores/ui.store";
 import { projectService, type ProjectDto } from "../../services/project.service";
-import { workbookService } from "../../services/workbook.service";
+import { workbookService, type WorkbookDto } from "../../services/workbook.service";
 import { extractApiError } from "../../lib/api/error";
 
 export default function WorkbookUploadPage() {
@@ -43,6 +47,7 @@ export default function WorkbookUploadPage() {
   const [statusText, setStatusText] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [canRetry, setCanRetry] = useState(false);
+  const [uploadedWorkbook, setUploadedWorkbook] = useState<WorkbookDto | null>(null);
 
   // 409 Overwrite confirmation dialog
   const [overwriteDialogOpen, setOverwriteDialogOpen] = useState(false);
@@ -66,10 +71,23 @@ export default function WorkbookUploadPage() {
     setFile(selected);
     setErrorMessage(null);
     setCanRetry(false);
+    setUploadedWorkbook(null);
     if (selected) {
       const baseName = selected.name.replace(/\.[^.]+$/, "");
       setName(baseName);
     }
+  };
+
+  const resetForAnotherUpload = () => {
+    setUploadedWorkbook(null);
+    setFile(null);
+    setName("");
+    setDescription("");
+    setNote("");
+    setProgress(0);
+    setStatusText("");
+    setErrorMessage(null);
+    setCanRetry(false);
   };
 
   const executeUpload = async (forceOverwrite = false) => {
@@ -123,9 +141,7 @@ export default function WorkbookUploadPage() {
           : "Tải lên workbook thành công",
       );
       setOverwriteDialogOpen(false);
-      setTimeout(() => {
-        nav(`/workbooks/${res.id}/versions`);
-      }, 500);
+      setUploadedWorkbook(res);
     } catch (err) {
       const apiError = extractApiError(err);
       if (apiError?.code === "ERR-PRJ-06") {
@@ -151,6 +167,64 @@ export default function WorkbookUploadPage() {
         eyebrow="Dự án & Nội dung › Tải lên"
       />
       <Card className="mx-auto max-w-2xl">
+        {uploadedWorkbook ? (
+          <div className="space-y-5 py-2">
+            <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-4">
+              <CheckCircle2 className="mt-0.5 size-6 shrink-0 text-emerald-600" />
+              <div className="min-w-0 flex-1">
+                <div className="text-base font-semibold text-emerald-950">
+                  Tải lên workbook thành công!
+                </div>
+                <div className="mt-1 text-sm text-emerald-900">
+                  <b>{uploadedWorkbook.name}</b> (phiên bản <b>v{uploadedWorkbook.currentVersion}</b>
+                  {uploadedWorkbook.fileName ? ` · ${uploadedWorkbook.fileName}` : ""}) đã sẵn sàng
+                  để xem báo cáo hoặc kéo thả thiết kế biểu đồ thật.
+                </div>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Button
+                variant="secondary"
+                className="h-11 justify-center"
+                onClick={() => nav(`/dashboards/${encodeURIComponent(uploadedWorkbook.id)}`)}
+              >
+                <ExternalLink className="size-4" />
+                Xem Dashboard
+              </Button>
+              <Button
+                variant="primary"
+                className="h-11 justify-center"
+                onClick={() =>
+                  nav(`/sheets/new/edit?workbookId=${encodeURIComponent(uploadedWorkbook.id)}`)
+                }
+              >
+                <BarChart3 className="size-4" />
+                Thiết kế trong Studio
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+              <Button
+                variant="ghost"
+                className="text-xs"
+                onClick={() => nav(`/workbooks/${encodeURIComponent(uploadedWorkbook.id)}/versions`)}
+              >
+                <History className="size-3.5" />
+                Xem lịch sử phiên bản
+              </Button>
+              <Button
+                variant="ghost"
+                className="text-xs"
+                onClick={resetForAnotherUpload}
+              >
+                <Upload className="size-3.5" />
+                Tải lên tệp khác
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
         {/* Dropzone */}
         <label
           className={`flex min-h-44 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed p-6 transition-colors ${
@@ -299,6 +373,8 @@ export default function WorkbookUploadPage() {
             </Button>
           </div>
         </div>
+          </>
+        )}
       </Card>
 
       {/* Conflict Overwrite Confirmation Dialog (ERR-PRJ-06) */}
