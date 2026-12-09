@@ -6,6 +6,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -15,11 +17,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.common.exception.FieldErrorItem;
 import vn.edu.davs.backend.dao.IProjectDao;
@@ -27,12 +31,14 @@ import vn.edu.davs.backend.dao.IWorkbookDao;
 import vn.edu.davs.backend.dto.AuditEvent;
 import vn.edu.davs.backend.dto.ProjectDto;
 import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
+import vn.edu.davs.backend.dto.UpdateWorkbookRequest;
 import vn.edu.davs.backend.dto.WorkbookDatasetDto;
 import vn.edu.davs.backend.dto.WorkbookDto;
 import vn.edu.davs.backend.dto.WorkbookVersionDto;
 import vn.edu.davs.backend.enu.Bucket;
 import vn.edu.davs.backend.enu.Capability;
 import vn.edu.davs.backend.enu.ErrorCode;
+import vn.edu.davs.backend.enu.ResourceType;
 import vn.edu.davs.backend.enu.SettingKey;
 import vn.edu.davs.backend.enu.SiteRole;
 import vn.edu.davs.backend.model.DavsUser;
@@ -40,6 +46,7 @@ import vn.edu.davs.backend.model.ResourceRef;
 import vn.edu.davs.backend.model.StoredObject;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.PermissionService;
+import vn.edu.davs.backend.service.PortalService;
 import vn.edu.davs.backend.service.ProjectService;
 import vn.edu.davs.backend.service.SettingsService;
 import vn.edu.davs.backend.service.StorageService;
@@ -48,7 +55,6 @@ import vn.edu.davs.backend.util.FileUtil;
 import vn.edu.davs.backend.util.WorkbookDataExtractor;
 
 @Slf4j
-@RequiredArgsConstructor
 @Service
 public class WorkbookServiceImpl implements WorkbookService {
 
@@ -87,6 +93,52 @@ public class WorkbookServiceImpl implements WorkbookService {
     private final SettingsService settingsService;
 
     private final AuditService auditService;
+
+    private final PortalService portalService;
+
+
+    @Autowired
+    public WorkbookServiceImpl(
+            IWorkbookDao workbookRepository,
+            IProjectDao projectRepository,
+            ProjectService projectService,
+            PermissionService permissionService,
+            StorageService storageService,
+            SettingsService settingsService,
+            AuditService auditService,
+            PortalService portalService
+    ) {
+        this.workbookRepository = workbookRepository;
+        this.projectRepository = projectRepository;
+        this.projectService = projectService;
+        this.permissionService = permissionService;
+        this.storageService = storageService;
+        this.settingsService = settingsService;
+        this.auditService = auditService;
+        this.portalService = portalService;
+    }
+
+
+    public WorkbookServiceImpl(
+            IWorkbookDao workbookRepository,
+            IProjectDao projectRepository,
+            ProjectService projectService,
+            PermissionService permissionService,
+            StorageService storageService,
+            SettingsService settingsService,
+            AuditService auditService
+    ) {
+        this(
+                workbookRepository,
+                projectRepository,
+                projectService,
+                permissionService,
+                storageService,
+                settingsService,
+                auditService,
+                null
+        );
+    }
 
 
     @Transactional
@@ -246,6 +298,7 @@ public class WorkbookServiceImpl implements WorkbookService {
     public WorkbookDto getWorkbook(UUID workbookId, DavsUser actor) {
         IWorkbookDao.WorkbookRow row = getWorkbookRowOrThrow(workbookId);
         requireViewPermission(actor, row);
+        recordRecentViewSafely(actor, row.id());
         return workbookRepository.toDto(row);
     }
 
@@ -255,6 +308,7 @@ public class WorkbookServiceImpl implements WorkbookService {
     public WorkbookDatasetDto getWorkbookDataset(UUID workbookId, DavsUser actor) {
         IWorkbookDao.WorkbookRow workbook = getWorkbookRowOrThrow(workbookId);
         requireViewPermission(actor, workbook);
+        recordRecentViewSafely(actor, workbook.id());
 
         String fallbackFileName = workbook.fileName() != null ? workbook.fileName() : "";
 
@@ -494,6 +548,151 @@ public class WorkbookServiceImpl implements WorkbookService {
     }
 
 
+    @Transactional
+    @Override
+    public WorkbookDto restoreWorkbook(UUID workbookId, DavsUser actor) {
+        if (actor == null
+                || actor.getId() == null
+                || actor.getSiteRole() == null
+                || !actor.getSiteRole().isAtLeast(SiteRole.CREATOR)) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        IWorkbookDao.DeletedWorkbookRow deletedRow = workbookRepository.findDeletedById(workbookId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Không tìm thấy workbook đã xóa trong thùng rác."
+                ));
+        IWorkbookDao.WorkbookRow wb = deletedRow.workbook();
+        boolean allowed = actor.getSiteRole() == SiteRole.SITE_ADMIN
+                || (wb.ownerId() != null && wb.ownerId().equals(actor.getId()))
+                || (permissionService != null
+                        && wb.projectId() != null
+                        && permissionService.can(actor, Capability.DELETE, ResourceRef.project(wb.projectId())));
+        if (!allowed) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+
+        int retentionDays = settingsService != null
+                ? settingsService.getInt(SettingKey.TRASH_RETENTION_DAYS)
+                : 30;
+        Instant retentionCutoff = Instant.now().minus(Duration.ofDays(retentionDays));
+        if (deletedRow.deletedAt() != null && deletedRow.deletedAt().isBefore(retentionCutoff)) {
+            throw new DavsException(ErrorCode.ERR_PRJ_09);
+        }
+
+        if (wb.projectId() == null || projectRepository.findById(wb.projectId()).isEmpty()) {
+            throw DavsException.withMessage(
+                    ErrorCode.ERR_PRJ_02,
+                    "Dự án chứa workbook này đã bị xóa. Vui lòng khôi phục dự án trước.",
+                    List.of()
+            );
+        }
+
+        if (workbookRepository.findActiveByProjectAndName(wb.projectId(), wb.name()).isPresent()) {
+            throw new DavsException(ErrorCode.ERR_PRJ_06);
+        }
+
+        workbookRepository.restoreWorkbook(workbookId);
+        IWorkbookDao.WorkbookRow restoredRow = getWorkbookRowOrThrow(workbookId);
+        WorkbookDto restoredDto = workbookRepository.toDto(restoredRow);
+
+        auditService.log(AuditEvent.of(
+                "WORKBOOK_RESTORE",
+                actor.getId(),
+                actor.getEmail(),
+                "WORKBOOK",
+                workbookId.toString()
+        ).withStates(
+                Map.of("deleted", true, "name", wb.name()),
+                Map.of("deleted", false, "name", restoredDto.name())
+        ));
+        return restoredDto;
+    }
+
+
+    @Transactional
+    @Override
+    public WorkbookDto updateWorkbook(UUID workbookId, UpdateWorkbookRequest request, DavsUser actor) {
+        if (actor == null || !actor.getSiteRole().supports(Capability.SAVE)) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        IWorkbookDao.WorkbookRow existing = workbookRepository.findById(workbookId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Không tìm thấy workbook."
+                ));
+        requireWritePermission(actor, existing);
+
+        if (request == null || (request.name() == null && request.description() == null
+                && request.projectId() == null)) {
+            return workbookRepository.toDto(existing);
+        }
+
+        String resolvedName;
+        if (request.name() != null) {
+            resolvedName = request.name().trim();
+            if (resolvedName.isEmpty() || resolvedName.length() > MAX_WORKBOOK_NAME_LENGTH) {
+                throw new DavsException(
+                        ErrorCode.ERR_PRJ_02,
+                        List.of(new FieldErrorItem("name", "Tên workbook phải từ 1 đến 255 ký tự"))
+                );
+            }
+        } else {
+            resolvedName = existing.name();
+        }
+
+        String resolvedDescription = request.description() != null
+                ? normalizeDescription(request.description())
+                : existing.description();
+
+        UUID targetProjectId = request.projectId() != null ? request.projectId() : existing.projectId();
+        boolean projectChanged = !targetProjectId.equals(existing.projectId());
+        if (projectChanged) {
+            ProjectDto targetProject = projectRepository.findById(targetProjectId)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.NOT_FOUND,
+                            "Không tìm thấy dự án đích."
+                    ));
+            if (!projectService.canPublishToProject(actor, targetProject)) {
+                throw new DavsException(ErrorCode.ERR_PRJ_03);
+            }
+        }
+
+        boolean nameChanged = !resolvedName.equals(existing.name());
+        if (nameChanged || projectChanged) {
+            Optional<IWorkbookDao.WorkbookRow> duplicate =
+                    workbookRepository.findActiveByProjectAndName(targetProjectId, resolvedName);
+            if (duplicate.isPresent() && !duplicate.get().id().equals(workbookId)) {
+                throw new DavsException(ErrorCode.ERR_PRJ_06);
+            }
+        }
+
+        workbookRepository.updateWorkbookMetadata(workbookId, resolvedName, resolvedDescription, targetProjectId);
+        IWorkbookDao.WorkbookRow updatedRow = getWorkbookRowOrThrow(workbookId);
+        WorkbookDto updatedDto = workbookRepository.toDto(updatedRow);
+
+        Map<String, Object> beforeState = new LinkedHashMap<>();
+        beforeState.put("name", existing.name());
+        beforeState.put("description", existing.description());
+        beforeState.put("projectId", existing.projectId().toString());
+
+        Map<String, Object> afterState = new LinkedHashMap<>();
+        afterState.put("name", updatedDto.name());
+        afterState.put("description", updatedDto.description());
+        afterState.put("projectId", updatedDto.projectId().toString());
+
+        auditService.log(AuditEvent.of(
+                "WORKBOOK_UPDATE",
+                actor.getId(),
+                actor.getEmail(),
+                "WORKBOOK",
+                workbookId.toString()
+        ).withStates(beforeState, afterState));
+
+        return updatedDto;
+    }
+
+
     private void enforceVersionRetention(UUID workbookId, int currentVersion) {
         int maxVersions = settingsService.getInt(SettingKey.WORKBOOK_MAX_VERSIONS);
         List<IWorkbookDao.VersionRow> excess = workbookRepository
@@ -544,6 +743,18 @@ public class WorkbookServiceImpl implements WorkbookService {
     private void requireViewPermission(DavsUser actor, IWorkbookDao.WorkbookRow row) {
         if (!canViewWorkbook(actor, row)) {
             throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+    }
+
+
+    private void recordRecentViewSafely(DavsUser actor, UUID workbookId) {
+        if (portalService == null || actor == null || actor.getId() == null || workbookId == null) {
+            return;
+        }
+        try {
+            portalService.recordRecentView(actor, ResourceType.WORKBOOK, workbookId);
+        } catch (Exception ex) {
+            log.debug("Could not record recent view for WORKBOOK {}: {}", workbookId, ex.getMessage());
         }
     }
 

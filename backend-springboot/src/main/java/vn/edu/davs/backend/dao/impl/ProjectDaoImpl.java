@@ -260,9 +260,14 @@ public class ProjectDaoImpl implements IProjectDao {
         );
         jdbcTemplate.update(
                 """
+                WITH RECURSIVE subtree AS (
+                    SELECT id FROM projects WHERE id = ?
+                    UNION ALL
+                    SELECT p.id FROM projects p INNER JOIN subtree s ON p.parent_id = s.id
+                )
                 UPDATE workbooks
                 SET deleted_at = now(), updated_at = now()
-                WHERE project_id = ? AND deleted_at IS NULL
+                WHERE project_id IN (SELECT id FROM subtree) AND deleted_at IS NULL
                 """,
                 id
         );
@@ -285,9 +290,14 @@ public class ProjectDaoImpl implements IProjectDao {
         );
         jdbcTemplate.update(
                 """
+                WITH RECURSIVE subtree AS (
+                    SELECT id FROM projects WHERE id = ?
+                    UNION ALL
+                    SELECT p.id FROM projects p INNER JOIN subtree s ON p.parent_id = s.id
+                )
                 UPDATE workbooks
                 SET deleted_at = NULL, updated_at = now()
-                WHERE project_id = ?
+                WHERE project_id IN (SELECT id FROM subtree) AND deleted_at IS NOT NULL
                 """,
                 id
         );

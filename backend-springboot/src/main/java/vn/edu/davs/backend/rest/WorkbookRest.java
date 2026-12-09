@@ -1,6 +1,8 @@
 package vn.edu.davs.backend.rest;
 
+import jakarta.validation.Valid;
 import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
+import vn.edu.davs.backend.dto.UpdateWorkbookRequest;
 import vn.edu.davs.backend.dto.WorkbookDatasetDto;
 import vn.edu.davs.backend.dto.WorkbookDto;
 import vn.edu.davs.backend.dto.WorkbookVersionDto;
@@ -12,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -95,6 +98,21 @@ public interface WorkbookRest {
     @DeleteMapping("/workbooks/{id}")
     ResponseEntity<Void> deleteWorkbook(
             @PathVariable("id") UUID workbookId,
+            @AuthenticationPrincipal DavsUser actor
+    );
+
+
+    @PostMapping("/workbooks/{id}/restore")
+    ResponseEntity<WorkbookDto> restoreWorkbook(
+            @PathVariable("id") UUID workbookId,
+            @AuthenticationPrincipal DavsUser actor
+    );
+
+
+    @PatchMapping("/workbooks/{id}")
+    ResponseEntity<WorkbookDto> updateWorkbook(
+            @PathVariable("id") UUID workbookId,
+            @Valid @RequestBody(required = false) UpdateWorkbookRequest request,
             @AuthenticationPrincipal DavsUser actor
     );
 }

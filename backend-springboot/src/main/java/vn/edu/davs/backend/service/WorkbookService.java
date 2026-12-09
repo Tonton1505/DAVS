@@ -1,6 +1,7 @@
 package vn.edu.davs.backend.service;
 
 import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
+import vn.edu.davs.backend.dto.UpdateWorkbookRequest;
 import vn.edu.davs.backend.dto.WorkbookDatasetDto;
 import vn.edu.davs.backend.dto.WorkbookDto;
 import vn.edu.davs.backend.dto.WorkbookVersionDto;
@@ -63,6 +64,14 @@ public interface WorkbookService {
 
     @Transactional
     void deleteWorkbook(UUID workbookId, DavsUser actor);
+
+
+    @Transactional
+    WorkbookDto restoreWorkbook(UUID workbookId, DavsUser actor);
+
+
+    @Transactional
+    WorkbookDto updateWorkbook(UUID workbookId, UpdateWorkbookRequest request, DavsUser actor);
 
 
     public record DownloadedVersion(String fileName, byte[] content) {

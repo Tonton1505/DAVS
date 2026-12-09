@@ -1,6 +1,8 @@
 package vn.edu.davs.backend.rest.impl;
 
+import jakarta.validation.Valid;
 import vn.edu.davs.backend.dto.RestoreWorkbookVersionRequest;
+import vn.edu.davs.backend.dto.UpdateWorkbookRequest;
 import vn.edu.davs.backend.dto.WorkbookDatasetDto;
 import vn.edu.davs.backend.dto.WorkbookDto;
 import vn.edu.davs.backend.dto.WorkbookVersionDto;
@@ -137,5 +139,22 @@ public class WorkbookRestImpl implements WorkbookRest {
     ) {
         workbookService.deleteWorkbook(workbookId, actor);
         return ResponseEntity.noContent().build();
+    }
+
+    @Override
+    public ResponseEntity<WorkbookDto> restoreWorkbook(
+            @PathVariable("id") UUID workbookId,
+            @AuthenticationPrincipal DavsUser actor
+    ) {
+        return ResponseEntity.ok(workbookService.restoreWorkbook(workbookId, actor));
+    }
+
+    @Override
+    public ResponseEntity<WorkbookDto> updateWorkbook(
+            @PathVariable("id") UUID workbookId,
+            @Valid @RequestBody(required = false) UpdateWorkbookRequest request,
+            @AuthenticationPrincipal DavsUser actor
+    ) {
+        return ResponseEntity.ok(workbookService.updateWorkbook(workbookId, request, actor));
     }
 }
