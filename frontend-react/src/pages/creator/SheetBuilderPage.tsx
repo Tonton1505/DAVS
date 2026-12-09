@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowLeftRight,
+  ArrowUpDown,
+  BarChart2,
   BarChart3,
   Calculator,
+  Calendar,
+  Hash,
   Info,
   LayoutDashboard,
   LineChart,
@@ -12,57 +17,49 @@ import {
   Search,
   Sliders,
   Table as TableIcon,
+  Tag,
+  TrendingUp,
+  Type,
   Undo2,
   X,
 } from "lucide-react";
-import { useNavigate, useParams } from "react-router";
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  LabelList,
-  Legend,
-  Line,
-  LineChart as RechartsLineChart,
-  Pie,
-  PieChart as RechartsPieChart,
-  ResponsiveContainer,
-  Scatter,
-  ScatterChart as RechartsScatterChart,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import { Button, Dialog, FieldPill, Input, Label, PageHeader, Select } from "../../components/ui";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Button, Dialog, Input, Label, PageHeader, Select } from "../../components/ui";
 import { useBuilderStore, type MarkSlot } from "../../stores/builder.store";
-import type { Field } from "../../common/constants/types";
+import type { DashboardItem, Field } from "../../common/constants/types";
 import CalculatedFieldDialog from "./CalculatedFieldDialog";
 import { useUIStore } from "../../stores/ui.store";
 import {
   DEFAULT_DATASOURCE_ID,
-  DEFAULT_SALES_2026_ROWS,
   DEFAULT_WORKBOOK_ID,
   vizService,
   type CalculatedFieldDto,
   type ParameterDto,
-  type Sales2026Row,
   type TooltipConfigDto,
 } from "../../services/viz.service";
-import { ChartCanvas } from "../../canvas/components/ChartCanvas";
+import {
+  workbookService,
+  type WorkbookColumnSchema,
+  type WorkbookDatasetDto,
+} from "../../services/workbook.service";
+import SheetChartRenderer, {
+  type AggregationType,
+  type ChartType,
+  type SheetChartConfig,
+} from "../../components/viz/SheetChartRenderer";
+import WorkbookBottomTabs from "../../components/viz/WorkbookBottomTabs";
+import { applyApiError, extractApiError } from "../../lib/api/error";
+import {
+  buildCategorySeries,
+  computeOverallMeasureValue,
+  formatFullNumber,
+  isNumericColumn,
+  normalizeFieldName,
+} from "../../utils/chart-aggregator";
 
-const initialFields: Field[] = [
-  ...["Ngày đặt hàng", "Vùng", "Khách hàng", "Sản phẩm", "Kênh"].map((name) => ({
-    name,
-    kind: "dimension" as const,
-  })),
-  ...["Doanh số", "Lợi nhuận", "Số lượng", "Giảm giá"].map((name) => ({
-    name,
-    kind: "measure" as const,
-  })),
-];
+interface SchemaField extends Field {
+  dataType: string;
+}
 
 const MARK_SLOTS: Array<{ slot: MarkSlot; label: string }> = [
   { slot: "color", label: "Color (Màu)" },
@@ -72,115 +69,83 @@ const MARK_SLOTS: Array<{ slot: MarkSlot; label: string }> = [
   { slot: "tooltip", label: "Tooltip" },
 ];
 
-const CHART_PALETTE = [
-  "#C62828",
-  "#1D4ED8",
-  "#0F766E",
-  "#D97706",
-  "#7C3AED",
-  "#374151",
+const AGGREGATION_OPTIONS: AggregationType[] = ["SUM", "AVG", "COUNT", "MIN", "MAX"];
+
+const SHOW_ME_TYPES: Array<{ id: ChartType; label: string; icon: typeof BarChart3 }> = [
+  { id: "BAR", label: "Cột", icon: BarChart3 },
+  { id: "STACKED_BAR", label: "Cột chồng", icon: BarChart2 },
+  { id: "LINE", label: "Đường", icon: LineChart },
+  { id: "AREA", label: "Vùng", icon: TrendingUp },
+  { id: "PIE", label: "Tròn", icon: PieChart },
+  { id: "SCATTER", label: "Phân tán", icon: ScatterChart },
+  { id: "TABLE", label: "Bảng", icon: TableIcon },
 ];
-
-const SAMPLE_PRODUCTS = [
-  "Laptop Pro",
-  "Điện thoại X",
-  "Màn hình 4K",
-  "Tai nghe Air",
-  "Máy tính bảng",
-  "Đồng hồ S",
-];
-
-const SAMPLE_CHANNELS = ["Trực tuyến", "Đại lý", "Cửa hàng", "Doanh nghiệp"];
-
-interface ChartPoint {
-  label: string;
-  metric: number;
-  secondaryMetric: number;
-  [key: string]: string | number;
-}
-
-function normalizeFieldName(raw: string): string {
-  const match = raw.match(/\(([^)]+)\)/);
-  return (match ? match[1] : raw).trim();
-}
-
-function readDimensionValue(row: Sales2026Row, dimName: string, idx: number): string {
-  const clean = normalizeFieldName(dimName).toLowerCase();
-  if (clean.includes("vùng") || clean === "vung" || clean === "region") {
-    return String(row.Vung ?? row.region ?? ["Miền Bắc", "Miền Nam", "Miền Trung"][idx % 3]);
-  }
-  if (clean.includes("sản phẩm") || clean.includes("san_pham") || clean === "product") {
-    return String(row.product ?? row.San_pham ?? SAMPLE_PRODUCTS[idx % SAMPLE_PRODUCTS.length]);
-  }
-  if (clean.includes("khách hàng") || clean.includes("ma_kh") || clean === "customer") {
-    return String(row.Ma_KH ?? row.customer ?? `KH${String(idx + 1).padStart(2, "0")}`);
-  }
-  if (clean.includes("kênh") || clean.includes("kenh") || clean === "channel") {
-    return String(row.channel ?? row.Kenh ?? SAMPLE_CHANNELS[idx % SAMPLE_CHANNELS.length]);
-  }
-  return String(row.month ?? row.Ngay_DH ?? `T${idx + 1}`);
-}
-
-function readMeasureValue(row: Sales2026Row, measureName: string): number {
-  const clean = normalizeFieldName(measureName).toLowerCase();
-  if (clean.includes("lợi nhuận") || clean.includes("loi_nhuan") || clean === "profit") {
-    return Number(row.profit ?? row.Loi_nhuan ?? 0);
-  }
-  if (clean.includes("số lượng") || clean.includes("so_luong") || clean === "quantity") {
-    return Number(row.quantity ?? row.So_luong ?? 0);
-  }
-  if (clean.includes("giảm giá") || clean.includes("giam_gia") || clean === "discount") {
-    return Number((Number(row.discount ?? row.Giam_gia ?? 0) * 100).toFixed(1));
-  }
-  return Number(row.value ?? row.Doanh_so ?? 0);
-}
 
 export default function SheetBuilderPage() {
   const { id: routeSheetId } = useParams<{ id?: string }>();
+  const [searchParams] = useSearchParams();
+  const initialWbParam = searchParams.get("workbookId") || "";
   const nav = useNavigate();
+
   const {
     columns,
     rows,
     marks,
     chartType: userSelectedChartType,
+    aggregation,
+    sortOrder,
+    showMarkLabels,
+    analytics,
     past,
     future,
     drop,
     remove,
+    setShelves,
+    swapAxes,
     dropMark,
     removeMark,
     setChartType,
+    setAggregation,
+    setSortOrder,
+    setShowMarkLabels,
+    setAnalytics,
     undo,
     redo,
+    reset,
   } = useBuilderStore();
 
+  const [workbooks, setWorkbooks] = useState<DashboardItem[]>([]);
+  const [selectedWorkbookId, setSelectedWorkbookId] = useState<string>(initialWbParam);
+  const [workbookSheets, setWorkbookSheets] = useState<Array<{ id: string; name: string }>>([]);
+  const [workbookDashboards, setWorkbookDashboards] = useState<Array<{ id: string; name: string }>>([]);
+  const [dataset, setDataset] = useState<WorkbookDatasetDto | null>(null);
+  const [loadingDataset, setLoadingDataset] = useState(false);
+  const [datasetError, setDatasetError] = useState<string | null>(null);
+
+  const [leftTab, setLeftTab] = useState<"data" | "analytics">("data");
   const [calc, setCalc] = useState(false);
   const [over, setOver] = useState<"columns" | "rows" | null>(null);
   const [overMark, setOverMark] = useState<MarkSlot | null>(null);
   const [search, setSearch] = useState("");
-  const [sheetName, setSheetName] = useState("Doanh số theo tháng");
+  const [sheetName, setSheetName] = useState("Sheet 1");
   const [savedSheetId, setSavedSheetId] = useState<string | null>(
     routeSheetId && routeSheetId !== "new" ? routeSheetId : null,
   );
-  const [sortOrder, setSortOrder] = useState<"default" | "asc" | "desc">("default");
-  const [useCanvasRenderer, setUseCanvasRenderer] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savingTooltip, setSavingTooltip] = useState(false);
-  const [queryRows, setQueryRows] = useState<Sales2026Row[]>(DEFAULT_SALES_2026_ROWS);
-  const [queryMarkCount, setQueryMarkCount] = useState<number | null>(null);
-  const [queryWarning, setQueryWarning] = useState<string | null>(null);
   const [calculatedFields, setCalculatedFields] = useState<CalculatedFieldDto[]>([]);
   const [parameters, setParameters] = useState<ParameterDto[]>([]);
   const [tooltipModalOpen, setTooltipModalOpen] = useState(false);
   const [tooltipConfig, setTooltipConfig] = useState<TooltipConfigDto>({
     showTooltip: true,
-    template: "Giá trị: {value} | Lợi nhuận: {profit}",
-    fields: ["Doanh số", "Lợi nhuận"],
+    template: "Giá trị: {value}",
+    fields: [],
   });
+  const [constantLineInput, setConstantLineInput] = useState("");
 
   const toast = useUIStore((s) => s.toast);
 
-  const loadCalculatedAndParameters = () => {
+  const loadCalculatedAndParameters = useCallback((wbId: string) => {
     const cfPromise = vizService.getCalculatedFields?.(DEFAULT_DATASOURCE_ID);
     if (cfPromise && typeof cfPromise.then === "function") {
       cfPromise
@@ -191,7 +156,7 @@ export default function SheetBuilderPage() {
           // Ignore when offline
         });
     }
-    const paramPromise = vizService.getParameters?.(DEFAULT_WORKBOOK_ID);
+    const paramPromise = vizService.getParameters?.(wbId || DEFAULT_WORKBOOK_ID);
     if (paramPromise && typeof paramPromise.then === "function") {
       paramPromise
         .then((list) => {
@@ -201,49 +166,221 @@ export default function SheetBuilderPage() {
           // Ignore when offline
         });
     }
-  };
-
-  useEffect(() => {
-    loadCalculatedAndParameters();
   }, []);
 
+  // Load workbook list on mount
   useEffect(() => {
     let active = true;
-    const execute = vizService.executeQuery?.({
-      datasourceId: DEFAULT_DATASOURCE_ID,
-      columns: columns.map((c) => c.name),
-      rows: rows.map((r) => r.name),
-      limit: 12,
-    });
-    if (execute && typeof execute.then === "function") {
-      execute
-        .then((res) => {
-          if (!active || !res) return;
-          if (Array.isArray(res.rows) && res.rows.length > 0) {
-            setQueryRows(res.rows as Sales2026Row[]);
+    const listPromise = workbookService.list?.();
+    if (listPromise && typeof listPromise.then === "function") {
+      listPromise
+        .then((list) => {
+          if (!active || !Array.isArray(list)) return;
+          setWorkbooks(list);
+          if (!initialWbParam && list.length > 0) {
+            setSelectedWorkbookId((prev) => prev || list[0].id);
           }
-          const returnedMarks =
-            typeof res.marksCount === "number"
-              ? res.marksCount
-              : typeof res.markCount === "number"
-                ? res.markCount
-                : null;
-          setQueryMarkCount(returnedMarks);
-          setQueryWarning(res.warning ?? null);
         })
         .catch(() => {
-          // Keep default sales 2026 dataset when offline/mocked
+          if (active) setWorkbooks([]);
         });
     }
     return () => {
       active = false;
     };
-  }, [columns, rows, marks]);
+  }, [initialWbParam]);
 
-  const allFields = useMemo<Field[]>(() => {
-    const map = new Map<string, Field>();
-    for (const f of initialFields) {
-      map.set(f.name.toLowerCase(), f);
+  // Load dataset from Contract A: GET /api/v1/workbooks/{id}/dataset
+  useEffect(() => {
+    if (!selectedWorkbookId) {
+      return;
+    }
+    let active = true;
+    loadCalculatedAndParameters(selectedWorkbookId);
+
+    const dsPromise = workbookService.getDataset?.(selectedWorkbookId);
+    const sheetsPromise = vizService.getSheets?.(selectedWorkbookId);
+    if (sheetsPromise && typeof sheetsPromise.then === "function") {
+      sheetsPromise
+        .then((list) => {
+          if (active && Array.isArray(list)) {
+            setWorkbookSheets(list.map((s) => ({ id: s.id, name: s.name })));
+          }
+        })
+        .catch(() => {
+          if (active) setWorkbookSheets([]);
+        });
+    }
+    const dashboardsPromise = vizService.getDashboards?.(selectedWorkbookId);
+    if (dashboardsPromise && typeof dashboardsPromise.then === "function") {
+      dashboardsPromise
+        .then((list) => {
+          if (active && Array.isArray(list)) {
+            setWorkbookDashboards(list.map((d) => ({ id: d.id, name: d.name })));
+          }
+        })
+        .catch(() => {
+          if (active) setWorkbookDashboards([]);
+        });
+    }
+    if (dsPromise && typeof dsPromise.then === "function") {
+      Promise.resolve().then(() => {
+        if (active) {
+          setLoadingDataset(true);
+          setDatasetError(null);
+        }
+      });
+      dsPromise
+        .then((ds) => {
+          if (!active) return;
+          setDataset(ds);
+          const schemas = ds.columnSchemas ?? [];
+          const firstDim = schemas.find(
+            (c) =>
+              c.role === "DIMENSION" ||
+              c.dataType === "STRING" ||
+              c.dataType === "DATE" ||
+              c.dataType === "BOOLEAN",
+          );
+          const firstMeas = schemas.find(
+            (c) => c.role === "MEASURE" || c.dataType === "NUMBER",
+          );
+          if (!routeSheetId || routeSheetId === "new") {
+            const nextCols: Field[] = firstDim ? [{ name: firstDim.name, kind: "dimension" }] : [];
+            const nextRows: Field[] = firstMeas ? [{ name: firstMeas.name, kind: "measure" }] : [];
+            setShelves(nextCols, nextRows, false);
+          }
+        })
+        .catch(() => {
+          if (!active) return;
+          setDataset(null);
+          setDatasetError("Không thể tải dữ liệu từ Workbook này.");
+        })
+        .finally(() => {
+          if (active) setLoadingDataset(false);
+        });
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [selectedWorkbookId, routeSheetId, loadCalculatedAndParameters, setShelves]);
+
+  const resolveFieldKind = useCallback(
+    (fieldName: string, fallback: "dimension" | "measure"): "dimension" | "measure" => {
+      const clean = normalizeFieldName(fieldName).toLowerCase();
+      const fromSchema = (dataset?.columnSchemas ?? []).find(
+        (c) => c.name.toLowerCase() === clean,
+      );
+      if (fromSchema) {
+        const isDim =
+          fromSchema.role === "DIMENSION" ||
+          fromSchema.dataType === "STRING" ||
+          fromSchema.dataType === "DATE" ||
+          fromSchema.dataType === "BOOLEAN";
+        return isDim ? "dimension" : "measure";
+      }
+      if (dataset?.rows && dataset.rows.length > 0) {
+        return isNumericColumn(dataset.rows, normalizeFieldName(fieldName))
+          ? "measure"
+          : "dimension";
+      }
+      return fallback;
+    },
+    [dataset],
+  );
+
+  // Load existing sheet config if editing /sheets/:id/edit
+  useEffect(() => {
+    if (!routeSheetId || routeSheetId === "new" || !vizService.getSheet) return;
+    let active = true;
+    const wbId = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
+    vizService
+      .getSheet(wbId, routeSheetId)
+      .then((sh) => {
+        if (!active || !sh) return;
+        setSavedSheetId(sh.id);
+        setSheetName(sh.name);
+        const cfg = (sh.config ?? sh.definition ?? {}) as Partial<SheetChartConfig>;
+        if (Array.isArray(cfg.columns) || Array.isArray(cfg.rows)) {
+          const cols: Field[] = (cfg.columns ?? []).map((n) => ({
+            name: String(n),
+            kind: resolveFieldKind(String(n), "dimension"),
+          }));
+          const rws: Field[] = (cfg.rows ?? []).map((n) => ({
+            name: String(n),
+            kind: resolveFieldKind(String(n), "measure"),
+          }));
+          setShelves(cols, rws, false);
+        }
+        if (cfg.chartType) setChartType(cfg.chartType);
+        if (cfg.aggregation) setAggregation(cfg.aggregation);
+        if (cfg.sortOrder) setSortOrder(cfg.sortOrder);
+        if (typeof cfg.showMarkLabels === "boolean") setShowMarkLabels(cfg.showMarkLabels);
+        if (cfg.analytics) {
+          setAnalytics({
+            showAverageLine: Boolean(cfg.analytics.showAverageLine),
+            constantLine: cfg.analytics.constantLine ?? null,
+            showTotals: Boolean(cfg.analytics.showTotals),
+          });
+          setConstantLineInput(
+            cfg.analytics.constantLine != null ? String(cfg.analytics.constantLine) : "",
+          );
+        }
+        if (cfg.marks) {
+          const markEntries: Array<[MarkSlot, string | null | undefined]> = [
+            ["color", cfg.marks.color],
+            ["size", cfg.marks.size],
+            ["label", cfg.marks.label],
+            ["detail", cfg.marks.detail],
+            ["tooltip", cfg.marks.tooltip],
+          ];
+          for (const [slot, val] of markEntries) {
+            if (val) {
+              dropMark(slot, {
+                name: String(val),
+                kind: resolveFieldKind(String(val), slot === "size" ? "measure" : "dimension"),
+              });
+            } else {
+              removeMark(slot);
+            }
+          }
+        }
+      })
+      .catch(() => {
+        // Ignore if sheet is not found yet
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    routeSheetId,
+    selectedWorkbookId,
+    resolveFieldKind,
+    setShelves,
+    setChartType,
+    setAggregation,
+    setSortOrder,
+    setShowMarkLabels,
+    setAnalytics,
+    dropMark,
+    removeMark,
+  ]);
+
+  const schemaFields = useMemo<SchemaField[]>(() => {
+    const map = new Map<string, SchemaField>();
+    const schemas: WorkbookColumnSchema[] = dataset?.columnSchemas ?? [];
+    for (const col of schemas) {
+      const isDim =
+        col.role === "DIMENSION" ||
+        col.dataType === "STRING" ||
+        col.dataType === "DATE" ||
+        col.dataType === "BOOLEAN";
+      map.set(col.name.toLowerCase(), {
+        name: col.name,
+        kind: isDim ? "dimension" : "measure",
+        dataType: col.dataType,
+      });
     }
     for (const cf of calculatedFields) {
       const isDim =
@@ -254,147 +391,110 @@ export default function SheetBuilderPage() {
       map.set(cf.name.toLowerCase(), {
         name: cf.name,
         kind: isDim ? "dimension" : "measure",
+        dataType: cf.returnType,
       });
     }
     return Array.from(map.values());
-  }, [calculatedFields]);
+  }, [dataset, calculatedFields]);
 
   const filteredFields = useMemo(() => {
-    if (!search.trim()) return allFields;
-    return allFields.filter((f) => f.name.toLowerCase().includes(search.toLowerCase()));
-  }, [search, allFields]);
+    if (!search.trim()) return schemaFields;
+    const q = search.trim().toLowerCase();
+    return schemaFields.filter((f) => f.name.toLowerCase().includes(q));
+  }, [search, schemaFields]);
 
-  // Active Dimension & Measure resolved from the latest dropped pills on Columns / Rows shelves
-  const activeDimension = useMemo(() => {
-    const colDims = columns.filter((f) => f.kind === "dimension");
-    if (colDims.length > 0) return colDims[colDims.length - 1].name;
-    const rowDims = rows.filter((f) => f.kind === "dimension");
-    if (rowDims.length > 0) return rowDims[rowDims.length - 1].name;
-    return "Ngày đặt hàng";
-  }, [columns, rows]);
+  const dimensions = useMemo(
+    () => filteredFields.filter((f) => f.kind === "dimension"),
+    [filteredFields],
+  );
+  const measures = useMemo(
+    () => filteredFields.filter((f) => f.kind === "measure"),
+    [filteredFields],
+  );
 
-  const activeMeasures = useMemo(() => {
-    const rowMeas = rows.filter((f) => f.kind === "measure").map((f) => f.name);
-    const colMeas = columns.filter((f) => f.kind === "measure").map((f) => f.name);
-    const merged = [...rowMeas, ...colMeas];
-    return merged.length > 0 ? merged : ["Doanh số"];
-  }, [columns, rows]);
+  const activeRows = useMemo(() => dataset?.rows ?? [], [dataset]);
 
-  const primaryMeasure = activeMeasures[activeMeasures.length - 1];
-  const secondaryMeasure =
-    activeMeasures.length > 1
-      ? activeMeasures[activeMeasures.length - 2]
-      : normalizeFieldName(primaryMeasure).toLowerCase().includes("lợi nhuận")
-        ? "Doanh số"
-        : "Số lượng";
+  const suggestedChartType = useMemo<ChartType>(() => {
+    const dimCount =
+      columns.filter((f) => f.kind === "dimension").length +
+      rows.filter((f) => f.kind === "dimension").length;
+    const measCount =
+      columns.filter((f) => f.kind === "measure").length +
+      rows.filter((f) => f.kind === "measure").length;
 
-  const activeDimLabel = normalizeFieldName(activeDimension);
-  const primaryMeasureLabel = normalizeFieldName(primaryMeasure);
-  const secondaryMeasureLabel = normalizeFieldName(secondaryMeasure);
+    const firstColName = normalizeFieldName(columns[0]?.name ?? "").toLowerCase();
+    const firstSchema = schemaFields.find((s) => s.name.toLowerCase() === firstColName);
+    const isDateAxis =
+      firstSchema?.dataType === "DATE" ||
+      firstColName.includes("date") ||
+      firstColName.includes("ngày") ||
+      firstColName.includes("tháng");
 
-  // Aggregate dataset dynamically according to the active Dimension & Measure shelves
-  const chartData = useMemo<ChartPoint[]>(() => {
-    const grouped = new Map<string, { metric: number; secondaryMetric: number; count: number }>();
-    const isAverage = normalizeFieldName(primaryMeasure).toLowerCase().includes("giảm giá");
-
-    queryRows.forEach((row, idx) => {
-      const label = readDimensionValue(row, activeDimension, idx);
-      const val = readMeasureValue(row, primaryMeasure);
-      const secVal = readMeasureValue(row, secondaryMeasure);
-      const existing = grouped.get(label);
-      if (existing) {
-        existing.metric += val;
-        existing.secondaryMetric += secVal;
-        existing.count += 1;
-      } else {
-        grouped.set(label, { metric: val, secondaryMetric: secVal, count: 1 });
-      }
-    });
-
-    const points: ChartPoint[] = Array.from(grouped.entries()).map(([label, agg]) => ({
-      label,
-      metric: isAverage ? Number((agg.metric / agg.count).toFixed(2)) : Number(agg.metric.toFixed(2)),
-      secondaryMetric: Number(agg.secondaryMetric.toFixed(2)),
-    }));
-
-    if (sortOrder === "asc") {
-      points.sort((a, b) => a.metric - b.metric);
-    } else if (sortOrder === "desc") {
-      points.sort((a, b) => b.metric - a.metric);
-    }
-
-    return points;
-  }, [queryRows, activeDimension, primaryMeasure, secondaryMeasure, sortOrder]);
-
-  // BUS-VIZ-01: Pie chart supports at most 6 slices (top 5 + "Khác" if > 6)
-  const pieData = useMemo<ChartPoint[]>(() => {
-    if (chartData.length <= 6) return chartData;
-    const sorted = [...chartData].sort((a, b) => b.metric - a.metric);
-    const topFive = sorted.slice(0, 5);
-    const othersSum = sorted.slice(5).reduce((sum, item) => sum + item.metric, 0);
-    const othersSec = sorted.slice(5).reduce((sum, item) => sum + item.secondaryMetric, 0);
-    return [
-      ...topFive,
-      {
-        label: "Khác",
-        metric: Number(othersSum.toFixed(2)),
-        secondaryMetric: Number(othersSec.toFixed(2)),
-      },
-    ];
-  }, [chartData]);
-
-  // BUS-VIZ-01: Auto suggestion for chart types based on shelves
-  const suggestedChartType = useMemo(() => {
-    const hasDate =
-      activeDimLabel.toLowerCase().includes("ngày") ||
-      activeDimLabel.toLowerCase().includes("tháng");
-    const measureCount =
-      rows.filter((f) => f.kind === "measure").length +
-      columns.filter((f) => f.kind === "measure").length;
-    const dimensionCount =
-      rows.filter((f) => f.kind === "dimension").length +
-      columns.filter((f) => f.kind === "dimension").length;
-
-    if (hasDate && measureCount >= 1) return "LINE";
-    if (measureCount >= 2 && dimensionCount === 0) return "SCATTER";
-    if (
-      dimensionCount >= 1 &&
-      measureCount >= 1 &&
-      (activeDimLabel.toLowerCase().includes("kênh") ||
-        activeDimLabel.toLowerCase().includes("vùng"))
-    ) {
-      return "PIE";
-    }
+    if (measCount >= 2 && dimCount === 0) return "SCATTER";
+    if (isDateAxis && measCount >= 1) return "LINE";
+    if (marks.color && dimCount >= 1 && measCount >= 1) return "STACKED_BAR";
     return "BAR";
-  }, [columns, rows, activeDimLabel]);
+  }, [columns, rows, marks.color, schemaFields]);
 
-  const selectedChartType = userSelectedChartType ?? suggestedChartType;
+  const selectedChartType: ChartType = userSelectedChartType ?? suggestedChartType;
 
-  // UC15 [7a] / BUS-VIZ-02 / ERR-VIZ-04: Use real markCount & warning from Query Engine
+  const chartConfig = useMemo<SheetChartConfig>(
+    () => ({
+      chartType: selectedChartType,
+      columns: columns.map((c) => normalizeFieldName(c.name)),
+      rows: rows.map((r) => normalizeFieldName(r.name)),
+      aggregation,
+      sortOrder,
+      showMarkLabels,
+      marks: {
+        color: marks.color?.name ?? null,
+        size: marks.size?.name ?? null,
+        label: marks.label?.name ?? null,
+        detail: marks.detail?.name ?? null,
+        tooltip: marks.tooltip?.name ?? null,
+      },
+      filters: [],
+      analytics: {
+        showAverageLine: analytics.showAverageLine,
+        constantLine: analytics.constantLine,
+        showTotals: analytics.showTotals,
+      },
+    }),
+    [selectedChartType, columns, rows, aggregation, sortOrder, showMarkLabels, marks, analytics],
+  );
+
+  const summaryStats = useMemo(
+    () => buildCategorySeries(activeRows, chartConfig),
+    [activeRows, chartConfig],
+  );
+
   const effectiveMarkCount = useMemo(() => {
-    if (queryMarkCount !== null) {
-      return queryMarkCount;
-    }
-    const isCustomerPresent =
-      columns.some((x) => x.name === "Khách hàng") || rows.some((x) => x.name === "Khách hàng");
-    const isProductPresent =
-      columns.some((x) => x.name === "Sản phẩm") || rows.some((x) => x.name === "Sản phẩm");
-    if (isCustomerPresent && isProductPresent) {
-      return 150_000;
-    }
-    return selectedChartType === "PIE" ? pieData.length : chartData.length;
-  }, [queryMarkCount, columns, rows, selectedChartType, pieData.length, chartData.length]);
+    return summaryStats.data.length > 0 ? summaryStats.data.length : activeRows.length;
+  }, [summaryStats.data.length, activeRows.length]);
 
-  const markWarning = effectiveMarkCount > 100_000 || Boolean(queryWarning);
+  const markWarning = effectiveMarkCount > 100_000;
+
+  const primaryMeasureName = useMemo(() => {
+    const measInRows = rows.find((r) => r.kind === "measure");
+    if (measInRows) return normalizeFieldName(measInRows.name);
+    const measInCols = columns.find((c) => c.kind === "measure");
+    if (measInCols) return normalizeFieldName(measInCols.name);
+    return rows[0] ? normalizeFieldName(rows[0].name) : "";
+  }, [columns, rows]);
+
+  const statusMeasureValue = useMemo(
+    () => computeOverallMeasureValue(activeRows, primaryMeasureName, aggregation),
+    [activeRows, primaryMeasureName, aggregation],
+  );
 
   const drag = (e: React.DragEvent, f: Field) => {
-    e.dataTransfer.setData("field", JSON.stringify(f));
+    e.dataTransfer.setData("field", JSON.stringify({ name: f.name, kind: f.kind }));
   };
 
   const receive = (e: React.DragEvent, s: "columns" | "rows") => {
     e.preventDefault();
     try {
-      const fieldData = JSON.parse(e.dataTransfer.getData("field"));
+      const fieldData = JSON.parse(e.dataTransfer.getData("field")) as Field;
       drop(s, fieldData);
     } catch {
       // Ignored
@@ -414,38 +514,52 @@ export default function SheetBuilderPage() {
     setOverMark(null);
   };
 
+  const cycleSortOrder = () => {
+    const next = sortOrder === "NONE" ? "DESC" : sortOrder === "DESC" ? "ASC" : "NONE";
+    setSortOrder(next);
+  };
+
   const handleSaveSheet = async () => {
     if (!sheetName.trim()) {
       toast("Tên sheet không được để trống", "error");
       return;
     }
+    const targetWbId = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
     setSaving(true);
     try {
-      const saved = await vizService.saveSheet(DEFAULT_WORKBOOK_ID, {
+      const payload = {
         datasourceId: DEFAULT_DATASOURCE_ID,
         name: sheetName.trim(),
         chartType: selectedChartType,
-        config: { columns, rows, marks, markCount: effectiveMarkCount },
-        definition: { columns, rows, marks, markCount: effectiveMarkCount },
+        config: chartConfig as unknown as Record<string, unknown>,
+        definition: chartConfig as unknown as Record<string, unknown>,
         tooltipConfig,
-      });
+      };
+      const saved = savedSheetId
+        ? await vizService.updateSheet(targetWbId, savedSheetId, payload)
+        : await vizService.saveSheet(targetWbId, payload);
       if (saved?.id) {
         setSavedSheetId(saved.id);
       }
-      toast(`Đã lưu sheet "${sheetName}" thành công!`);
-    } catch {
-      toast(`Đã lưu sheet "${sheetName}"`);
+      toast(`Đã lưu sheet "${sheetName.trim()}" thành công!`);
+    } catch (err) {
+      const apiErr = extractApiError(err);
+      const errMsg = apiErr?.code
+        ? `${apiErr.code}: ${apiErr.message}`
+        : applyApiError(err, { fallbackMessage: `Không thể lưu sheet "${sheetName.trim()}"` });
+      toast(errMsg, "error");
     } finally {
       setSaving(false);
     }
   };
 
   const handleApplyTooltip = async () => {
+    const targetWbId = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
     setSavingTooltip(true);
     try {
       const targetSheetId = savedSheetId || "sh-draft";
       if (vizService.updateTooltip) {
-        await vizService.updateTooltip(DEFAULT_WORKBOOK_ID, targetSheetId, tooltipConfig);
+        await vizService.updateTooltip(targetWbId, targetSheetId, tooltipConfig);
       }
       toast("Đã lưu cấu hình Tooltip");
       setTooltipModalOpen(false);
@@ -457,44 +571,75 @@ export default function SheetBuilderPage() {
     }
   };
 
-  const canvasDatum = useMemo(() => {
-    return chartData.map((d) => ({
-      label: d.label,
-      metric: d.metric,
-      secondaryMetric: d.secondaryMetric,
-    }));
-  }, [chartData]);
-
-  const tableTotalMetric = useMemo(
-    () => chartData.reduce((sum, item) => sum + item.metric, 0),
-    [chartData],
-  );
-
-  const showPointLabels = Boolean(marks.label);
-  const dotRadius = marks.size ? 6 : 4;
+  const renderFieldTypeIcon = (field: SchemaField) => {
+    if (field.kind === "measure" || field.dataType === "NUMBER") {
+      return <Hash className="size-3.5 shrink-0 text-emerald-600" />;
+    }
+    if (field.dataType === "DATE") {
+      return <Calendar className="size-3.5 shrink-0 text-sky-600" />;
+    }
+    return <Type className="size-3.5 shrink-0 text-sky-600" />;
+  };
 
   return (
-    <div className="-m-6">
+    <div className="-m-6 flex min-h-[calc(100vh-3.5rem)] flex-col">
       {/* Top Action Bar */}
       <div className="border-b bg-white px-6 py-3">
         <PageHeader
-          title={`Sheet · ${sheetName}`}
-          eyebrow="Phân tích bán hàng › Visual Analytics Studio (UC15)"
+          title={`Sheet · ${sheetName || "Chưa đặt tên"}`}
+          eyebrow={
+            dataset
+              ? `${dataset.name} (${dataset.fileName}) › Visual Analytics Studio (UC15)`
+              : "Visual Analytics Studio (UC15)"
+          }
           actions={
             <>
-              <Button onClick={undo} disabled={!past.length}>
+              <Button onClick={undo} disabled={!past.length} title="Hoàn tác">
                 <Undo2 className="size-4" />
                 Hoàn tác
               </Button>
-              <Button onClick={redo} disabled={!future.length}>
+              <Button onClick={redo} disabled={!future.length} title="Làm lại">
                 <Redo2 className="size-4" />
                 Làm lại
+              </Button>
+              <Button
+                onClick={swapAxes}
+                disabled={columns.length === 0 && rows.length === 0}
+                title="Đảo trục Cột ↔ Hàng"
+              >
+                <ArrowLeftRight className="size-4" />
+                Đảo trục
+              </Button>
+              <Button onClick={cycleSortOrder} title="Sắp xếp Tăng / Giảm / Mặc định">
+                <ArrowUpDown className="size-4" />
+                {sortOrder === "DESC"
+                  ? "Giảm dần"
+                  : sortOrder === "ASC"
+                    ? "Tăng dần"
+                    : "Sắp xếp"}
+              </Button>
+              <Button
+                variant={showMarkLabels ? "primary" : "secondary"}
+                onClick={() => setShowMarkLabels(!showMarkLabels)}
+                title="Hiện nhãn số trên biểu đồ"
+              >
+                <Tag className="size-4" />
+                Hiện nhãn số
               </Button>
               <Button onClick={() => setTooltipModalOpen(true)}>
                 <Sliders className="size-4" />
                 Tùy biến Tooltip
               </Button>
-              <Button onClick={() => nav("/dashboards/wb-default/design")}>
+              <Button variant="primary" loading={saving} onClick={handleSaveSheet}>
+                <Save className="size-4" />
+                Lưu Sheet
+              </Button>
+              <Button
+                onClick={() => {
+                  const wbId = selectedWorkbookId || "wb-default";
+                  nav(`/dashboards/${wbId}/design?workbookId=${wbId}`);
+                }}
+              >
                 <LayoutDashboard className="size-4" />
                 Tạo dashboard
               </Button>
@@ -503,489 +648,370 @@ export default function SheetBuilderPage() {
         />
       </div>
 
-      <div className="grid min-h-[calc(100vh-9rem)] grid-cols-[240px_1fr_280px] border-b max-lg:hidden">
-        {/* Left Sidebar: Data fields, Calculated Fields, Marks Card */}
-        <aside className="border-r bg-white p-4 overflow-y-auto">
-          <div className="relative">
-            <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
-            <Input
-              className="pl-9 text-xs"
-              placeholder="Tìm kiếm trường dữ liệu"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+      {/* Main 3-Column Studio Workspace */}
+      <div className="grid flex-1 grid-cols-[260px_1fr_270px] border-b max-lg:hidden">
+        {/* Left Sidebar: Data / Analytics Tabs */}
+        <aside className="flex flex-col border-r bg-white overflow-y-auto">
+          <div className="grid grid-cols-2 border-b text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => setLeftTab("data")}
+              className={`py-2.5 text-center transition-colors ${
+                leftTab === "data"
+                  ? "border-b-2 border-primary text-primary bg-primary-tint/20"
+                  : "text-muted-foreground hover:text-ink"
+              }`}
+            >
+              Data
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftTab("analytics")}
+              className={`py-2.5 text-center transition-colors ${
+                leftTab === "analytics"
+                  ? "border-b-2 border-primary text-primary bg-primary-tint/20"
+                  : "text-muted-foreground hover:text-ink"
+              }`}
+            >
+              Analytics
+            </button>
           </div>
 
-          <div className="mt-4 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Dimensions
-            </span>
-          </div>
-          <div className="mt-2 space-y-1.5">
-            {filteredFields
-              .filter((x) => x.kind === "dimension")
-              .map((f) => (
-                <FieldPill key={f.name} {...f} onDragStart={(e) => drag(e, f)} />
-              ))}
-          </div>
-
-          <div className="mt-5 flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Measures
-            </span>
-          </div>
-          <div className="mt-2 space-y-1.5">
-            {filteredFields
-              .filter((x) => x.kind === "measure")
-              .map((f) => (
-                <FieldPill key={f.name} {...f} onDragStart={(e) => drag(e, f)} />
-              ))}
-          </div>
-
-          <Button className="mt-4 w-full text-xs" onClick={() => setCalc(true)}>
-            <Calculator className="size-4" />
-            Tạo trường tính toán (UC16)
-          </Button>
-
-          {parameters.length > 0 && (
-            <div className="mt-5 border-t pt-4">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Parameters
-              </div>
-              <div className="mt-2 space-y-1.5">
-                {parameters.map((p) => (
-                  <div
-                    key={p.id}
-                    className="flex items-center justify-between rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs"
-                  >
-                    <span className="truncate font-medium text-ink">{p.name}</span>
-                    <span className="ml-2 shrink-0 rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-primary border">
-                      {p.currentValue}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Interactive Marks Card (Color, Size, Label, Detail, Tooltip) */}
-          <div className="mt-5 border-t pt-4">
-            <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Thẻ Marks
-            </div>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {MARK_SLOTS.map(({ slot, label }) => {
-                const assigned = marks[slot];
-                const isHover = overMark === slot;
-                return (
-                  <div
-                    key={slot}
-                    data-testid={`mark-slot-${slot}`}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setOverMark(slot);
+          <div className="p-4 flex-1 overflow-y-auto">
+            {leftTab === "data" ? (
+              <>
+                {/* Workbook / Data Source Selector */}
+                <div className="mb-3">
+                  <span className="block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                    Nguồn dữ liệu (Workbook)
+                  </span>
+                  <Select
+                    aria-label="Chọn Workbook"
+                    className="mt-1 w-full text-xs"
+                    value={selectedWorkbookId}
+                    onChange={(e) => {
+                      const nextWbId = e.target.value;
+                      setSelectedWorkbookId(nextWbId);
+                      setSavedSheetId(null);
+                      setSheetName("Sheet 1");
+                      setConstantLineInput("");
+                      reset();
                     }}
-                    onDragLeave={() => setOverMark((prev) => (prev === slot ? null : prev))}
-                    onDrop={(e) => receiveMark(e, slot)}
-                    onClick={() => {
-                      if (slot === "tooltip") setTooltipModalOpen(true);
-                    }}
-                    className={`rounded-lg border p-2 text-center text-[10px] cursor-pointer transition-colors ${
-                      isHover
-                        ? "border-dashed border-primary bg-primary-tint/40 text-primary"
-                        : assigned
-                          ? "border-primary/40 bg-primary-tint/20 text-ink"
-                          : "border-dashed border-muted-foreground/30 text-muted-foreground hover:border-primary"
-                    }`}
                   >
-                    <div className="font-medium">{label}</div>
-                    {assigned ? (
-                      <div className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-primary shadow-xs border border-primary/20">
-                        <span className="truncate">{assigned.name}</span>
-                        <button
-                          type="button"
-                          aria-label={`Gỡ ${assigned.name} khỏi ${label}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            removeMark(slot);
-                          }}
-                          className="rounded-full hover:bg-black/10"
-                        >
-                          <X className="size-2.5" />
-                        </button>
-                      </div>
+                    {workbooks.length === 0 ? (
+                      <option value="">-- Chưa có Workbook --</option>
                     ) : (
-                      <span className="mt-0.5 block text-[9px] text-muted-foreground/60">
-                        Kéo trường vào
-                      </span>
+                      workbooks.map((wb) => (
+                        <option key={wb.id} value={wb.id}>
+                          {wb.name}
+                        </option>
+                      ))
+                    )}
+                  </Select>
+                  {loadingDataset && (
+                    <div className="mt-1 text-[11px] text-muted-foreground">
+                      Đang tải schema & dữ liệu thật...
+                    </div>
+                  )}
+                  {datasetError && (
+                    <div className="mt-1 text-[11px] text-red-600">{datasetError}</div>
+                  )}
+                </div>
+
+                {/* Quick Field Search */}
+                <div className="relative">
+                  <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
+                  <Input
+                    className="pl-9 text-xs"
+                    placeholder="Tìm kiếm trường dữ liệu"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                </div>
+
+                {/* Dimensions (Blue) */}
+                <div className="mt-4 flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-sky-700">
+                    Dimensions ({dimensions.length})
+                  </span>
+                </div>
+                <div className="mt-2 space-y-1.5">
+                  {dimensions.map((f) => (
+                    <div
+                      key={f.name}
+                      draggable
+                      onDragStart={(e) => drag(e, f)}
+                      className="flex cursor-grab items-center gap-2 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-xs font-medium text-sky-900 hover:border-sky-400 active:cursor-grabbing"
+                    >
+                      {renderFieldTypeIcon(f)}
+                      <span className="truncate">{f.name}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Measures (Green) */}
+                <div className="mt-5 flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                    Measures ({measures.length})
+                  </span>
+                </div>
+                <div className="mt-2 space-y-1.5">
+                  {measures.map((f) => (
+                    <div
+                      key={f.name}
+                      draggable
+                      onDragStart={(e) => drag(e, f)}
+                      className="flex cursor-grab items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-xs font-medium text-emerald-900 hover:border-emerald-400 active:cursor-grabbing"
+                    >
+                      {renderFieldTypeIcon(f)}
+                      <span className="truncate">{f.name}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <Button className="mt-4 w-full text-xs" onClick={() => setCalc(true)}>
+                  <Calculator className="size-4" />
+                  Tạo trường tính toán (UC16)
+                </Button>
+
+                {parameters.length > 0 && (
+                  <div className="mt-5 border-t pt-4">
+                    <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      Parameters
+                    </div>
+                    <div className="mt-2 space-y-1.5">
+                      {parameters.map((p) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs"
+                        >
+                          <span className="truncate font-medium text-ink">{p.name}</span>
+                          <span className="ml-2 shrink-0 rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-primary border">
+                            {p.currentValue}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            ) : (
+              /* Analytics Tab */
+              <div className="space-y-4 text-xs">
+                <div className="font-semibold uppercase tracking-wide text-muted-foreground">
+                  Đường tham chiếu & Tổng hợp
+                </div>
+
+                <label className="flex items-center justify-between rounded-lg border p-3 cursor-pointer hover:bg-muted/30">
+                  <div>
+                    <div className="font-medium text-ink">Đường trung bình (Average Line)</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Hiển thị nét đứt trung bình trên Cột/Đường/Vùng
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={analytics.showAverageLine}
+                    onChange={(e) => setAnalytics({ showAverageLine: e.target.checked })}
+                    className="accent-primary"
+                  />
+                </label>
+
+                <div className="rounded-lg border p-3 space-y-2">
+                  <div className="font-medium text-ink">Đường hằng số (Constant Line)</div>
+                  <div className="flex gap-2">
+                    <Input
+                      type="number"
+                      placeholder="Nhập ngưỡng..."
+                      className="h-8 text-xs"
+                      value={constantLineInput}
+                      onChange={(e) => {
+                        setConstantLineInput(e.target.value);
+                        const num = e.target.value.trim() ? Number(e.target.value) : null;
+                        setAnalytics({
+                          constantLine: num !== null && Number.isFinite(num) ? num : null,
+                        });
+                      }}
+                    />
+                    {analytics.constantLine !== null && (
+                      <Button
+                        className="h-8 px-2 text-xs"
+                        onClick={() => {
+                          setConstantLineInput("");
+                          setAnalytics({ constantLine: null });
+                        }}
+                      >
+                        Xóa
+                      </Button>
                     )}
                   </div>
-                );
-              })}
+                </div>
+
+                <label className="flex items-center justify-between rounded-lg border p-3 cursor-pointer hover:bg-muted/30">
+                  <div>
+                    <div className="font-medium text-ink">Tổng cộng (Totals)</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Hiển thị hàng tổng ở đáy Bảng dữ liệu
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={analytics.showTotals}
+                    onChange={(e) => setAnalytics({ showTotals: e.target.checked })}
+                    className="accent-primary"
+                  />
+                </label>
+              </div>
+            )}
+
+            {/* Interactive Marks Card */}
+            <div className="mt-5 border-t pt-4">
+              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Thẻ Marks
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                {MARK_SLOTS.map(({ slot, label }) => {
+                  const assigned = marks[slot];
+                  const isHover = overMark === slot;
+                  return (
+                    <div
+                      key={slot}
+                      data-testid={`mark-slot-${slot}`}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setOverMark(slot);
+                      }}
+                      onDragLeave={() => setOverMark((prev) => (prev === slot ? null : prev))}
+                      onDrop={(e) => receiveMark(e, slot)}
+                      onClick={() => {
+                        if (slot === "tooltip") setTooltipModalOpen(true);
+                      }}
+                      className={`rounded-lg border p-2 text-center text-[10px] cursor-pointer transition-colors ${
+                        isHover
+                          ? "border-dashed border-primary bg-primary-tint/40 text-primary"
+                          : assigned
+                            ? "border-primary/40 bg-primary-tint/20 text-ink"
+                            : "border-dashed border-muted-foreground/30 text-muted-foreground hover:border-primary"
+                      }`}
+                    >
+                      <div className="font-semibold">{label}</div>
+                      {assigned ? (
+                        <div className="mt-1 inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-primary border">
+                          <span className="truncate max-w-[68px]">{assigned.name}</span>
+                          <button
+                            type="button"
+                            aria-label={`Gỡ ${assigned.name} khỏi ${label}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeMark(slot);
+                            }}
+                            className="hover:text-red-600"
+                          >
+                            <X className="size-2.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="mt-0.5 text-[9px] text-muted-foreground/70">Kéo trường vào</div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </aside>
 
-        {/* Central Workspace: Shelves & Chart View */}
-        <main className="min-w-0 bg-muted/60 p-4 overflow-y-auto">
-          {/* Columns Shelf */}
+        {/* Center: Shelves + Live Chart Canvas */}
+        <main className="dot-grid flex flex-col bg-muted/40 p-5 overflow-auto">
           <Shelf
-            name="Cột"
-            value={columns}
-            active={over === "columns"}
-            onOver={(e) => {
-              e.preventDefault();
-              setOver("columns");
-            }}
+            label="Cột"
+            fields={columns}
+            isOver={over === "columns"}
+            aggregation={aggregation}
+            onAggregationChange={setAggregation}
+            onOver={(v) => setOver(v ? "columns" : null)}
             onDrop={(e) => receive(e, "columns")}
-            onRemove={(idx) => remove("columns", idx)}
+            onRemove={(i) => remove("columns", i)}
           />
-
-          {/* Rows Shelf */}
           <Shelf
-            name="Hàng"
-            value={rows}
-            active={over === "rows"}
-            onOver={(e) => {
-              e.preventDefault();
-              setOver("rows");
-            }}
+            label="Hàng"
+            fields={rows}
+            isOver={over === "rows"}
+            aggregation={aggregation}
+            onAggregationChange={setAggregation}
+            onOver={(v) => setOver(v ? "rows" : null)}
             onDrop={(e) => receive(e, "rows")}
-            onRemove={(idx) => remove("rows", idx)}
+            onRemove={(i) => remove("rows", i)}
           />
 
-          {/* Performance Warning ERR-VIZ-04 / BUS-VIZ-02 (UC15 [7a]) */}
+          {/* ERR-VIZ-04 Performance Warning Banner (> 100,000 marks) */}
           {markWarning && (
             <div
-              role="alert"
               data-testid="err-viz-04-warning"
-              className="my-3 flex items-start gap-2 rounded-lg border border-primary-border bg-primary-tint p-3 text-xs text-primary"
+              className="mt-2 flex items-start gap-2 rounded-lg border border-primary-border bg-primary-tint p-3 text-xs text-primary"
             >
-              <Info className="size-4 shrink-0 mt-0.5" />
-              <div>
-                <strong>Cảnh báo ERR-VIZ-04:</strong>{" "}
-                {queryWarning
-                  ? `${queryWarning} (${effectiveMarkCount.toLocaleString("vi-VN")} điểm dữ liệu).`
-                  : `Biểu đồ có ${effectiveMarkCount.toLocaleString("vi-VN")} điểm dữ liệu (vượt 100.000 điểm) và có thể chậm.`}{" "}
-                Hãy lọc hoặc tổng hợp dữ liệu để tối ưu hiệu năng hiển thị.
-              </div>
+              <Info className="mt-0.5 size-4 shrink-0" />
+              <span>
+                <b>ERR-VIZ-04:</b> Biểu đồ có hơn 100.000 điểm dữ liệu (
+                {effectiveMarkCount.toLocaleString("vi-VN")} marks) và có thể chậm. Hãy thêm bộ lọc
+                hoặc tổng hợp dữ liệu.
+              </span>
             </div>
           )}
 
-          {/* Chart Display Container */}
-          <div className="mt-3 rounded-xl border bg-white p-5 shadow-sm">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-              <div className="text-xs font-semibold text-muted-foreground">
-                Hiển thị: {selectedChartType} · Trục X: <span className="text-ink">{activeDimLabel}</span> · Giá trị: <span className="text-ink">{primaryMeasureLabel}</span>
-                {marks.color && (
-                  <>
-                    {" "}· Màu: <span className="text-ink">{marks.color.name}</span>
-                  </>
-                )}
-                {marks.label && (
-                  <>
-                    {" "}· Nhãn: <span className="text-ink">{marks.label.name}</span>
-                  </>
-                )}{" "}
-                ({effectiveMarkCount.toLocaleString("vi-VN")} marks)
+          {/* Live Visualization Area */}
+          <div className="mt-3 flex-1 rounded-xl border bg-white p-5 shadow-sm flex flex-col">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+              <div>
+                <h2 className="text-sm font-bold text-ink">{sheetName || "Sheet 1"}</h2>
+                <p className="text-xs text-muted-foreground">
+                  Hiển thị: {selectedChartType}
+                  {dataset ? ` · Nguồn: ${dataset.fileName}` : ""}
+                  {rows.length > 0 ? ` · Hàm: ${aggregation}` : ""}
+                </p>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span>Renderer:</span>
-                <button
-                  type="button"
-                  className={`rounded px-2 py-0.5 text-[11px] ${!useCanvasRenderer ? "bg-primary text-white" : "border"}`}
-                  onClick={() => setUseCanvasRenderer(false)}
-                >
-                  SVG / Recharts
-                </button>
-                <button
-                  type="button"
-                  className={`rounded px-2 py-0.5 text-[11px] ${useCanvasRenderer ? "bg-primary text-white" : "border"}`}
-                  onClick={() => setUseCanvasRenderer(true)}
-                >
-                  HTML5 Canvas
-                </button>
-              </div>
-            </div>
-
-            <div className="h-[480px] w-full" data-testid={`chart-container-${selectedChartType}`}>
-              {useCanvasRenderer ? (
-                <ChartCanvas
-                  data={canvasDatum}
-                  encoding={{ x: "label", y: "metric", tooltip: ["label", "metric"] }}
-                  height={460}
-                />
-              ) : selectedChartType === "LINE" ? (
-                <ResponsiveContainer width="100%" height="95%">
-                  <RechartsLineChart data={chartData}>
-                    <CartesianGrid stroke="#E5E7EB" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6B7280" }} />
-                    <YAxis tick={{ fontSize: 11, fill: "#6B7280" }} />
-                    {tooltipConfig.showTooltip && (
-                      <Tooltip
-                        contentStyle={{
-                          background: "#111827",
-                          border: 0,
-                          borderRadius: 8,
-                          color: "white",
-                          fontSize: "12px",
-                        }}
-                      />
-                    )}
-                    <Legend />
-                    <Line
-                      type="monotone"
-                      dataKey="metric"
-                      name={primaryMeasureLabel}
-                      stroke={marks.color ? "#1D4ED8" : "#C62828"}
-                      strokeWidth={2}
-                      dot={{ r: dotRadius }}
-                    >
-                      {showPointLabels && <LabelList dataKey="metric" position="top" fontSize={10} />}
-                    </Line>
-                    {activeMeasures.length > 1 && (
-                      <Line
-                        type="monotone"
-                        dataKey="secondaryMetric"
-                        name={secondaryMeasureLabel}
-                        stroke="#0F766E"
-                        strokeWidth={2}
-                        dot={{ r: Math.max(3, dotRadius - 1) }}
-                      />
-                    )}
-                  </RechartsLineChart>
-                </ResponsiveContainer>
-              ) : selectedChartType === "PIE" ? (
-                <div className="flex h-full flex-col">
-                  <div className="flex-1 min-h-0">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <RechartsPieChart>
-                        <Pie
-                          data={pieData}
-                          dataKey="metric"
-                          nameKey="label"
-                          cx="50%"
-                          cy="50%"
-                          outerRadius={155}
-                          label={({ name, percent }) =>
-                            `${name}: ${((percent ?? 0) * 100).toFixed(1)}%`
-                          }
-                        >
-                          {pieData.map((entry, idx) => (
-                            <Cell
-                              key={`slice-${entry.label}-${idx}`}
-                              fill={CHART_PALETTE[idx % CHART_PALETTE.length]}
-                            />
-                          ))}
-                        </Pie>
-                        {tooltipConfig.showTooltip && (
-                          <Tooltip
-                            formatter={(val) => [
-                              Number(val).toLocaleString("vi-VN"),
-                              primaryMeasureLabel,
-                            ]}
-                          />
-                        )}
-                        <Legend />
-                      </RechartsPieChart>
-                    </ResponsiveContainer>
-                  </div>
-                  {chartData.length > 6 && (
-                    <div className="text-center text-[11px] text-muted-foreground">
-                      Biểu đồ tròn hiển thị tối đa 6 phần (Top 5 + Khác) theo quy tắc BUS-VIZ-01.
-                    </div>
-                  )}
-                </div>
-              ) : selectedChartType === "AREA" ? (
-                <ResponsiveContainer width="100%" height="95%">
-                  <AreaChart data={chartData}>
-                    <CartesianGrid stroke="#E5E7EB" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6B7280" }} />
-                    <YAxis tick={{ fontSize: 11, fill: "#6B7280" }} />
-                    {tooltipConfig.showTooltip && (
-                      <Tooltip
-                        contentStyle={{
-                          background: "#111827",
-                          border: 0,
-                          borderRadius: 8,
-                          color: "white",
-                          fontSize: "12px",
-                        }}
-                      />
-                    )}
-                    <Legend />
-                    <Area
-                      type="monotone"
-                      dataKey="metric"
-                      name={primaryMeasureLabel}
-                      stroke={marks.color ? "#1D4ED8" : "#C62828"}
-                      fill={marks.color ? "#1D4ED8" : "#C62828"}
-                      fillOpacity={0.2}
-                      strokeWidth={2}
-                    >
-                      {showPointLabels && <LabelList dataKey="metric" position="top" fontSize={10} />}
-                    </Area>
-                  </AreaChart>
-                </ResponsiveContainer>
-              ) : selectedChartType === "SCATTER" ? (
-                <ResponsiveContainer width="100%" height="95%">
-                  <RechartsScatterChart>
-                    <CartesianGrid stroke="#E5E7EB" />
-                    <XAxis
-                      type="number"
-                      dataKey="secondaryMetric"
-                      name={secondaryMeasureLabel}
-                      tick={{ fontSize: 11 }}
-                    />
-                    <YAxis
-                      type="number"
-                      dataKey="metric"
-                      name={primaryMeasureLabel}
-                      tick={{ fontSize: 11 }}
-                    />
-                    {tooltipConfig.showTooltip && <Tooltip cursor={{ strokeDasharray: "3 3" }} />}
-                    <Legend />
-                    <Scatter
-                      name={`${activeDimLabel} (${primaryMeasureLabel} vs ${secondaryMeasureLabel})`}
-                      data={chartData}
-                      fill={marks.color ? "#1D4ED8" : "#C62828"}
-                    />
-                  </RechartsScatterChart>
-                </ResponsiveContainer>
-              ) : selectedChartType === "TABLE" ? (
-                <div className="h-full overflow-auto rounded-lg border">
-                  <table className="w-full text-left text-xs">
-                    <thead className="sticky top-0 bg-muted text-ink">
-                      <tr>
-                        <th className="border-b px-4 py-2.5 font-semibold">{activeDimLabel}</th>
-                        <th className="border-b px-4 py-2.5 text-right font-semibold">
-                          {primaryMeasureLabel}
-                        </th>
-                        {activeMeasures.length > 1 && (
-                          <th className="border-b px-4 py-2.5 text-right font-semibold">
-                            {secondaryMeasureLabel}
-                          </th>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {chartData.map((row) => (
-                        <tr key={row.label} className="border-b hover:bg-muted/40">
-                          <td className="px-4 py-2 font-medium text-ink">{row.label}</td>
-                          <td className="px-4 py-2 text-right tabular-nums">
-                            {row.metric.toLocaleString("vi-VN")}
-                          </td>
-                          {activeMeasures.length > 1 && (
-                            <td className="px-4 py-2 text-right tabular-nums">
-                              {row.secondaryMetric.toLocaleString("vi-VN")}
-                            </td>
-                          )}
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot className="bg-muted/60 font-semibold">
-                      <tr>
-                        <td className="px-4 py-2.5">Tổng cộng ({chartData.length} nhóm)</td>
-                        <td className="px-4 py-2.5 text-right tabular-nums">
-                          {tableTotalMetric.toLocaleString("vi-VN")}
-                        </td>
-                        {activeMeasures.length > 1 && <td className="px-4 py-2.5 text-right">—</td>}
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
-              ) : (
-                <ResponsiveContainer width="100%" height="95%">
-                  <BarChart data={chartData}>
-                    <CartesianGrid stroke="#E5E7EB" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6B7280" }} />
-                    <YAxis tick={{ fontSize: 11, fill: "#6B7280" }} />
-                    {tooltipConfig.showTooltip && (
-                      <Tooltip
-                        contentStyle={{
-                          background: "#111827",
-                          border: 0,
-                          borderRadius: 8,
-                          color: "white",
-                          fontSize: "12px",
-                        }}
-                      />
-                    )}
-                    <Legend />
-                    <Bar
-                      dataKey="metric"
-                      name={primaryMeasureLabel}
-                      radius={[4, 4, 0, 0]}
-                      barSize={marks.size ? 44 : undefined}
-                    >
-                      {showPointLabels && <LabelList dataKey="metric" position="top" fontSize={10} />}
-                      {chartData.map((entry, i) => (
-                        <Cell
-                          key={`bar-${entry.label}-${i}`}
-                          fill={
-                            marks.color
-                              ? CHART_PALETTE[(i + 1) % CHART_PALETTE.length]
-                              : CHART_PALETTE[i % CHART_PALETTE.length]
-                          }
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
+              {selectedChartType === "PIE" && (
+                <span className="text-[11px] text-muted-foreground">
+                  Biểu đồ tròn hiển thị tối đa 6 phần (Top 5 + Khác · BUS-VIZ-01)
+                </span>
               )}
             </div>
 
-            <div className="mt-2 text-right text-[11px] text-muted-foreground">
-              {effectiveMarkCount.toLocaleString("vi-VN")} marks · Cập nhật từ mô hình dữ liệu hợp lệ · Tự động suy diễn: {suggestedChartType}
+            <div className="flex-1 min-h-[380px]">
+              <SheetChartRenderer rows={activeRows} config={chartConfig} height={390} />
             </div>
           </div>
         </main>
 
-        {/* Right Sidebar: Show Me & Sheet Properties */}
+        {/* Right Sidebar: Show Me + Sheet Properties */}
         <aside className="border-l bg-white p-4 overflow-y-auto">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold text-sm">Show Me</span>
-            <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-              Gợi ý: {suggestedChartType}
-            </span>
+          <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            Show Me
           </div>
-
-          {/* Show Me Chart Selection Grid */}
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {[
-              { id: "BAR", label: "Cột", icon: BarChart3 },
-              { id: "LINE", label: "Đường", icon: LineChart },
-              { id: "PIE", label: "Tròn", icon: PieChart },
-              { id: "SCATTER", label: "Phân tán", icon: ScatterChart },
-              { id: "TABLE", label: "Bảng", icon: TableIcon },
-              { id: "AREA", label: "Vùng", icon: LineChart },
-            ].map((chart) => {
-              const Icon = chart.icon;
-              const isSelected = selectedChartType === chart.id;
-              const isSuggested = suggestedChartType === chart.id;
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {SHOW_ME_TYPES.map((t) => {
+              const Icon = t.icon;
+              const isSelected = selectedChartType === t.id;
               return (
                 <button
-                  key={chart.id}
+                  key={t.id}
                   type="button"
-                  onClick={() => setChartType(chart.id)}
-                  className={`flex aspect-square flex-col items-center justify-center rounded-lg border text-[10px] transition-all relative ${
+                  onClick={() => setChartType(t.id)}
+                  className={`flex flex-col items-center justify-center rounded-lg border p-2 text-center text-[11px] transition-colors ${
                     isSelected
-                      ? "border-primary bg-primary-tint text-primary font-semibold shadow-sm"
-                      : "hover:bg-muted/60"
+                      ? "border-primary bg-primary-tint text-primary font-semibold"
+                      : "hover:border-ink text-muted-foreground"
                   }`}
                 >
-                  {isSuggested && (
-                    <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />
-                  )}
-                  <Icon className="mb-1 size-5" />
-                  {chart.label}
+                  <Icon className="mb-1 size-4" />
+                  {t.label}
                 </button>
               );
             })}
           </div>
 
-          <div className="mt-6 font-semibold text-sm">Thuộc tính Sheet</div>
-          <div className="mt-3 space-y-3">
+          <div className="mt-5 border-t pt-4 space-y-3">
+            <div className="font-semibold text-sm">Thuộc tính Sheet</div>
             <div>
               <Label required>Tên sheet (BUS-VIZ-04)</Label>
               <Input
@@ -1000,192 +1026,220 @@ export default function SheetBuilderPage() {
               <Select
                 className="w-full text-xs"
                 value={selectedChartType}
-                onChange={(e) => setChartType(e.target.value)}
+                onChange={(e) => setChartType(e.target.value as ChartType)}
               >
                 <option value="BAR">Biểu đồ cột (Bar Chart)</option>
+                <option value="STACKED_BAR">Biểu đồ cột chồng (Stacked Bar)</option>
                 <option value="LINE">Biểu đồ đường (Line Chart)</option>
-                <option value="SCATTER">Biểu đồ phân tán (Scatter Plot)</option>
-                <option value="PIE">Biểu đồ tròn (Pie Chart)</option>
                 <option value="AREA">Biểu đồ vùng (Area Chart)</option>
+                <option value="PIE">Biểu đồ tròn (Pie Chart)</option>
+                <option value="SCATTER">Biểu đồ phân tán (Scatter Plot)</option>
                 <option value="TABLE">Bảng dữ liệu (Table)</option>
               </Select>
             </div>
 
-            <div>
-              <Label>Sắp xếp</Label>
-              <Select
-                className="w-full text-xs"
-                value={sortOrder}
-                onChange={(e) => setSortOrder(e.target.value as "default" | "asc" | "desc")}
+            <div className="pt-2">
+              <Button
+                variant="primary"
+                className="w-full"
+                loading={saving}
+                onClick={handleSaveSheet}
               >
-                <option value="default">Mặc định theo nguồn</option>
-                <option value="asc">Sắp xếp tăng dần theo giá trị</option>
-                <option value="desc">Sắp xếp giảm dần theo giá trị</option>
-              </Select>
+                <Save className="size-4" />
+                Lưu cấu hình sheet
+              </Button>
             </div>
-
-            <Button
-              variant="primary"
-              className="mt-2 w-full"
-              loading={saving}
-              onClick={handleSaveSheet}
-            >
-              <Save className="size-4" />
-              Lưu cấu hình sheet
-            </Button>
           </div>
         </aside>
       </div>
 
+      {/* Tableau-style Bottom Status Bar */}
+      <footer className="flex items-center justify-between border-t bg-white px-6 py-2 text-xs text-muted-foreground max-lg:hidden">
+        <div className="flex items-center gap-4">
+          <span>
+            <strong className="text-ink">{effectiveMarkCount.toLocaleString("vi-VN")}</strong> marks
+          </span>
+          <span>
+            <strong className="text-ink">{activeRows.length.toLocaleString("vi-VN")}</strong> dòng
+          </span>
+          {primaryMeasureName && (
+            <span>
+              {aggregation}({primaryMeasureName}):{" "}
+              <strong className="text-ink">{formatFullNumber(statusMeasureValue)}</strong>
+            </span>
+          )}
+        </div>
+        <div>{dataset ? `Dataset: ${dataset.fileName}` : "Chưa chọn Workbook"}</div>
+      </footer>
+
       <div className="m-6 rounded-xl border border-primary-border bg-primary-tint p-6 text-center lg:hidden">
-        Vui lòng dùng máy tính để chỉnh sửa biểu đồ và cấu hình sheet
+        Vui lòng dùng máy tính để sử dụng Sheet Builder
       </div>
 
-      {/* Calculated Field Dialog */}
+      {/* Calculated Field & Parameter Dialog (UC16) */}
       <CalculatedFieldDialog
         open={calc}
         onOpenChange={setCalc}
         datasourceId={DEFAULT_DATASOURCE_ID}
-        workbookId={DEFAULT_WORKBOOK_ID}
-        onFieldCreated={(created) => {
-          setCalculatedFields((prev) => [
-            ...prev.filter((f) => f.name.toLowerCase() !== created.name.toLowerCase()),
-            created,
-          ]);
+        workbookId={selectedWorkbookId || DEFAULT_WORKBOOK_ID}
+        onFieldCreated={(field) => {
+          setCalculatedFields((prev) => {
+            const filtered = prev.filter(
+              (f) => f.id !== field.id && f.name.toLowerCase() !== field.name.toLowerCase(),
+            );
+            return [...filtered, field];
+          });
         }}
-        onParameterCreated={(created) => {
-          setParameters((prev) => [
-            ...prev.filter((p) => p.name.toLowerCase() !== created.name.toLowerCase()),
-            created,
-          ]);
+        onParameterCreated={(param) => {
+          setParameters((prev) => {
+            const filtered = prev.filter(
+              (p) => p.id !== param.id && p.name.toLowerCase() !== param.name.toLowerCase(),
+            );
+            return [...filtered, param];
+          });
         }}
-        onSuccess={loadCalculatedAndParameters}
+        onSuccess={() => loadCalculatedAndParameters(selectedWorkbookId || DEFAULT_WORKBOOK_ID)}
       />
 
-      {/* Tooltip Configuration Dialog */}
+      {/* Tooltip Customization Modal (UC18 / BUS-VIZ-10) */}
       <Dialog
         open={tooltipModalOpen}
         onOpenChange={setTooltipModalOpen}
         title="Tùy biến Tooltip (BUS-VIZ-10)"
-        className="max-w-lg"
       >
-        <div className="space-y-4 pt-2">
-          <label className="flex items-center gap-2 text-sm font-medium">
+        <div className="space-y-4">
+          <label className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
-              checked={tooltipConfig.showTooltip}
+              checked={tooltipConfig.showTooltip ?? true}
               onChange={(e) =>
-                setTooltipConfig((c) => ({ ...c, showTooltip: e.target.checked }))
+                setTooltipConfig({ ...tooltipConfig, showTooltip: e.target.checked })
               }
               className="accent-primary"
             />
             Bật hiển thị Tooltip khi di chuột
           </label>
-
           <div>
             <Label>Mẫu định dạng Tooltip (Template)</Label>
             <Input
-              value={tooltipConfig.template}
-              onChange={(e) =>
-                setTooltipConfig((c) => ({ ...c, template: e.target.value }))
-              }
-              placeholder="Ví dụ: {month}: Doanh số là {value} VND"
+              value={tooltipConfig.template ?? ""}
+              onChange={(e) => setTooltipConfig({ ...tooltipConfig, template: e.target.value })}
+              placeholder="Ví dụ: {month}: Doanh số là {value}"
             />
           </div>
-
-          <div>
-            <Label>Các trường hiển thị trên Tooltip</Label>
-            <div className="mt-1 flex flex-wrap gap-2">
-              {["Doanh số", "Lợi nhuận", "Số lượng", "Giảm giá"].map((f) => {
-                const active = tooltipConfig.fields.includes(f);
-                return (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => {
-                      setTooltipConfig((c) => ({
-                        ...c,
-                        fields: active ? c.fields.filter((x) => x !== f) : [...c.fields, f],
-                      }));
-                    }}
-                    className={`rounded-full border px-3 py-1 text-xs transition-colors ${
-                      active ? "bg-primary text-white border-primary" : "bg-muted"
-                    }`}
-                  >
-                    {f}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-3">
+          <div className="flex justify-end gap-2 border-t pt-3">
             <Button onClick={() => setTooltipModalOpen(false)}>Đóng</Button>
-            <Button
-              variant="primary"
-              loading={savingTooltip}
-              onClick={() => void handleApplyTooltip()}
-            >
+            <Button variant="primary" loading={savingTooltip} onClick={handleApplyTooltip}>
               Áp dụng
             </Button>
           </div>
         </div>
       </Dialog>
+      {/* Tableau-style Workbook Bottom Tabs */}
+      <WorkbookBottomTabs
+        workbookId={selectedWorkbookId || DEFAULT_WORKBOOK_ID}
+        activeTab={{ kind: "SHEET", id: savedSheetId ?? "new" }}
+        sheets={workbookSheets}
+        dashboards={workbookDashboards}
+        onSelectTab={(tab) => {
+          const targetWb = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
+          if (tab.kind === "DATASOURCE") {
+            nav(`/datasources/${targetWb}/model`);
+            return;
+          }
+          if (tab.kind === "SHEET" && tab.id) {
+            nav(`/sheets/${tab.id}/edit?workbookId=${targetWb}`);
+            return;
+          }
+          if (tab.kind === "DASHBOARD" && tab.id) {
+            nav(`/dashboards/${tab.id}/design`);
+          }
+        }}
+        onCreateSheet={() => {
+          const targetWb = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
+          reset();
+          setSavedSheetId(null);
+          setSheetName(`Sheet ${workbookSheets.length + 1}`);
+          nav(`/sheets/new/edit?workbookId=${targetWb}`);
+        }}
+        onCreateDashboard={() => {
+          const targetWb = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
+          nav(`/dashboards/${targetWb}/design`);
+        }}
+      />
     </div>
   );
 }
 
 function Shelf({
-  name,
-  value,
-  active,
+  label,
+  fields,
+  isOver,
+  aggregation,
+  onAggregationChange,
   onOver,
   onDrop,
   onRemove,
 }: {
-  name: string;
-  value: Field[];
-  active: boolean;
-  onOver: (e: React.DragEvent) => void;
+  label: string;
+  fields: Field[];
+  isOver: boolean;
+  aggregation?: AggregationType;
+  onAggregationChange?: (agg: AggregationType) => void;
+  onOver: (v: boolean) => void;
   onDrop: (e: React.DragEvent) => void;
-  onRemove: (idx: number) => void;
+  onRemove: (i: number) => void;
 }) {
   return (
     <div
-      className={`mb-2 flex min-h-12 items-center gap-2 rounded-lg border bg-white px-3 py-1.5 transition-colors ${
-        active ? "border-dashed border-primary bg-primary-tint/30" : ""
-      }`}
-      onDragOver={onOver}
+      onDragOver={(e) => {
+        e.preventDefault();
+        onOver(true);
+      }}
+      onDragLeave={() => onOver(false)}
       onDrop={onDrop}
+      className={`mb-2 flex min-h-12 flex-wrap items-center gap-2 rounded-lg border bg-white p-2 shadow-sm transition-colors ${
+        isOver ? "border-dashed border-primary bg-primary-tint/20" : ""
+      }`}
     >
-      <span className="w-12 text-xs font-semibold text-muted-foreground">{name}</span>
-      <div className="flex flex-wrap gap-1.5 flex-1">
-        {value.map((f, i) => (
-          <div
-            key={`${f.name}-${i}`}
-            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium ${
-              f.kind === "dimension"
-                ? "border-blue-200 bg-blue-50 text-blue-800"
-                : "border-emerald-200 bg-emerald-50 text-emerald-800"
-            }`}
-          >
-            <span>{f.name}</span>
-            <button
-              type="button"
-              aria-label={`Xóa ${f.name}`}
-              onClick={() => onRemove(i)}
-              className="rounded-full p-0.5 hover:bg-black/10"
+      <span className="w-12 text-xs font-semibold text-muted-foreground">{label}</span>
+      {fields.length === 0 && (
+        <span className="text-xs text-muted-foreground/70">Kéo trường vào đây...</span>
+      )}
+      {fields.map((f, i) => (
+        <span
+          key={`${f.name}-${i}`}
+          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ${
+            f.kind === "measure"
+              ? "bg-emerald-100 text-emerald-900"
+              : "bg-sky-100 text-sky-900"
+          }`}
+        >
+          {f.kind === "measure" && aggregation && onAggregationChange ? (
+            <select
+              aria-label={`Hàm tổng hợp cho ${f.name}`}
+              value={aggregation}
+              onChange={(e) => onAggregationChange(e.target.value as AggregationType)}
+              className="rounded bg-white/80 px-1 py-0.5 text-[10px] font-bold text-emerald-900 outline-none"
             >
-              <X className="size-3" />
-            </button>
-          </div>
-        ))}
-        {!value.length && (
-          <span className="text-xs text-muted-foreground/70 italic">
-            Kéo Dimension hoặc Measure thả vào đây
-          </span>
-        )}
-      </div>
+              {AGGREGATION_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <span>{normalizeFieldName(f.name)}</span>
+          <button
+            type="button"
+            aria-label={`Gỡ ${f.name}`}
+            onClick={() => onRemove(i)}
+            className="hover:text-red-600"
+          >
+            <X className="size-3" />
+          </button>
+        </span>
+      ))}
     </div>
   );
 }

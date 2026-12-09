@@ -185,6 +185,8 @@ export interface DashboardTileDto {
   height: number;
   w?: number;
   h?: number;
+  useAsFilter?: boolean;
+  config?: Record<string, unknown>;
 }
 
 export interface DashboardActionDto {
@@ -249,6 +251,8 @@ function fromBackendTile(t: DashboardTileDto): DashboardTileDto {
     height: t.height ?? t.h ?? 4,
     w: t.w ?? t.width ?? 6,
     h: t.h ?? t.height ?? 4,
+    useAsFilter: Boolean(t.useAsFilter),
+    config: t.config,
   };
 }
 
@@ -287,6 +291,8 @@ function toBackendTile(t: DashboardTileDto) {
     width: t.width ?? t.w ?? 6,
     height: t.height ?? t.h ?? 4,
     content: t.content,
+    useAsFilter: Boolean(t.useAsFilter),
+    config: t.config,
   };
 }
 
@@ -365,9 +371,11 @@ export const vizService = {
   saveSheet: async (workbookId: string, payload: SaveSheetRequest): Promise<SheetDto> => {
     const wbId = resolveWorkbookUuid(workbookId);
     const definition = payload.definition ?? payload.config ?? {};
+    const config = payload.config ?? definition;
     const res = await client.post<SheetDto>(`/v1/workbooks/${wbId}/sheets`, {
       name: payload.name,
       chartType: payload.chartType,
+      config,
       definition,
       tooltipConfig: payload.tooltipConfig,
     });
@@ -385,11 +393,13 @@ export const vizService = {
   ): Promise<SheetDto> => {
     const wbId = resolveWorkbookUuid(workbookId);
     const definition = payload.definition ?? payload.config ?? {};
+    const config = payload.config ?? definition;
     const res = await client.put<SheetDto>(
       `/v1/workbooks/${wbId}/sheets/${sheetId}`,
       {
         name: payload.name,
         chartType: payload.chartType,
+        config,
         definition,
         tooltipConfig: payload.tooltipConfig,
       },

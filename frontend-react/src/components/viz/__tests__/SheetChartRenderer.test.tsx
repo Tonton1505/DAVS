@@ -1,0 +1,225 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import SheetChartRenderer from "../SheetChartRenderer";
+
+const ROWS = [
+  { Country: "United Kingdom", Category: "Electronics", Quantity: 120, UnitPrice: 10 },
+  { Country: "Germany", Category: "Office", Quantity: 90, UnitPrice: 14 },
+  { Country: "France", Category: "Electronics", Quantity: 70, UnitPrice: 12 },
+  { Country: "Spain", Category: "Office", Quantity: 50, UnitPrice: 9 },
+  { Country: "Italy", Category: "Electronics", Quantity: 30, UnitPrice: 8 },
+  { Country: "Belgium", Category: "Office", Quantity: 20, UnitPrice: 6 },
+  { Country: "Portugal", Category: "Electronics", Quantity: 10, UnitPrice: 5 },
+];
+
+describe("SheetChartRenderer (Contract C - 7 Chart Types)", () => {
+  it("renders BAR, LINE, AREA, PIE, and TABLE charts", () => {
+    const { rerender } = render(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "BAR",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          showMarkLabels: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-BAR")).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "LINE",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "AVG",
+          analytics: { showAverageLine: true, constantLine: 50 },
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-LINE")).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "AREA",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-AREA")).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "PIE",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-PIE")).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "TABLE",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          analytics: { showTotals: true },
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-TABLE")).toBeInTheDocument();
+    expect(screen.getByText("Tổng cộng")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("United Kingdom"));
+  });
+
+  it("shows guidance on STACKED_BAR when marks.color is missing and renders when provided", () => {
+    const { rerender } = render(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "STACKED_BAR",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+    expect(screen.getByText(/Color \(Màu\)/i)).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "STACKED_BAR",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          marks: { color: "Category" },
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-STACKED_BAR")).toBeInTheDocument();
+  });
+
+  it("shows guidance on SCATTER when missing 2nd numeric axis and renders when valid", () => {
+    const { rerender } = render(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "SCATTER",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+    expect(screen.getByText(/cần 2 trường số khác nhau/i)).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "SCATTER",
+          columns: ["Quantity"],
+          rows: ["UnitPrice"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-SCATTER")).toBeInTheDocument();
+  });
+
+  it("calls onMarkClick when clicking a table dimension cell", () => {
+    const onMarkClick = vi.fn();
+    render(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "TABLE",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+        onMarkClick={onMarkClick}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Germany"));
+    expect(onMarkClick).toHaveBeenCalledWith("Country", "Germany");
+  });
+
+  it("renders horizontal BAR layout when Measure is in columns and Dimension is in rows (HD-GD1-02)", () => {
+    render(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "BAR",
+          columns: ["Quantity"],
+          rows: ["Country"],
+          aggregation: "SUM",
+          showMarkLabels: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-BAR")).toHaveAttribute("data-layout", "vertical");
+  });
+
+  it("renders PIE, STACKED_BAR, and AREA cleanly with showMarkLabels enabled (HD-GD1-03, HD-GD1-07)", () => {
+    const { rerender } = render(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "PIE",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          showMarkLabels: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-PIE")).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "STACKED_BAR",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          showMarkLabels: true,
+          marks: { color: "Category" },
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-STACKED_BAR")).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "AREA",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          showMarkLabels: true,
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-container-AREA")).toBeInTheDocument();
+  });
+});
