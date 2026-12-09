@@ -11,6 +11,7 @@ import vn.edu.davs.backend.dto.PrepPreviewRequest;
 import vn.edu.davs.backend.dto.PrepPreviewResponse;
 import vn.edu.davs.backend.dto.PrepRunDto;
 import vn.edu.davs.backend.dto.SaveDataModelRequest;
+import vn.edu.davs.backend.dto.UpdateRefreshScheduleRequest;
 import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.enu.SiteRole;
 import vn.edu.davs.backend.model.DavsUser;
@@ -36,6 +37,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -254,6 +258,75 @@ class DatasourcePrepAndModelTests {
                 ErrorCode.ERR_DAT_05.getCode(),
                 ErrorCode.ERR_DAT_05.getMessageTemplate()
         );
+    }
+
+    @Test
+    void updateScheduleSupportsAllFourFrequenciesAndRejectsInvalidSchedule() {
+        UUID dsId = UUID.randomUUID();
+        DatasourceDto ds = sampleDatasource(dsId, "Orders_Extract", "POSTGRESQL");
+        when(datasourceDao.findById(dsId)).thenReturn(Optional.of(ds));
+
+        for (String freq : List.of("HOURLY", "DAILY", "WEEKLY", "MONTHLY")) {
+            modelService.updateSchedule(
+                    dsId,
+                    new UpdateRefreshScheduleRequest(
+                            freq,
+                            "01:30",
+                            "Asia/Ho_Chi_Minh",
+                            "FULL",
+                            null,
+                            "ops@davs.local",
+                            true
+                    ),
+                    actor
+            );
+            verify(datasourceDao).upsertRefreshSchedule(
+                    eq(dsId),
+                    eq(freq),
+                    eq("01:30"),
+                    eq("Asia/Ho_Chi_Minh"),
+                    eq("FULL"),
+                    eq(null),
+                    eq("ops@davs.local"),
+                    anyBoolean(),
+                    any(),
+                    eq(actor.getId())
+            );
+        }
+
+        assertThatThrownBy(() -> modelService.updateSchedule(
+                dsId,
+                new UpdateRefreshScheduleRequest(
+                        "EVERY_SECOND",
+                        "02:00",
+                        "Asia/Ho_Chi_Minh",
+                        "FULL",
+                        null,
+                        null,
+                        true
+                ),
+                actor
+        ))
+                .isInstanceOf(DavsException.class)
+                .extracting(ex -> ((DavsException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_02);
+
+        assertThatThrownBy(() -> modelService.updateSchedule(
+                dsId,
+                new UpdateRefreshScheduleRequest(
+                        "HOURLY",
+                        "02:00",
+                        "Asia/Ho_Chi_Minh",
+                        "INCREMENTAL",
+                        "   ",
+                        null,
+                        true
+                ),
+                actor
+        ))
+                .isInstanceOf(DavsException.class)
+                .extracting(ex -> ((DavsException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_02);
     }
 
     private static DatasourceDto sampleDatasource(UUID id, String name, String connectorType) {

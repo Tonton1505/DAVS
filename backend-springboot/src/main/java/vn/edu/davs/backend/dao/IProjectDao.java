@@ -89,6 +89,12 @@ public interface IProjectDao {
     void addCollectionItem(UUID collectionId, String resourceType, UUID resourceId);
 
 
+    void removeCollectionItem(UUID collectionId, String resourceType, UUID resourceId);
+
+
+    void deleteCollection(UUID collectionId);
+
+
     List<CollectionDto.CollectionItemDto> listCollectionItems(UUID collectionId);
 
 

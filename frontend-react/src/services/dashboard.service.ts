@@ -1,4 +1,5 @@
 import client from "../lib/axios/client";
+import type { DashboardActionDto } from "./viz.service";
 
 export interface DashboardDto {
   id: string;
@@ -9,6 +10,31 @@ export interface DashboardDto {
   ownerId: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DashboardViewTileDto {
+  id: string;
+  tileType: "SHEET" | "KPI" | "TEXT" | "FILTER" | string;
+  type?: string;
+  sheetId?: string | null;
+  title?: string | null;
+  content?: string | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  w?: number;
+  h?: number;
+  useAsFilter?: boolean;
+  config?: Record<string, unknown> | null;
+}
+
+export interface DashboardViewSheetDto {
+  id: string;
+  name: string;
+  chartType?: string;
+  config?: Record<string, unknown> | string | null;
+  definition?: Record<string, unknown> | string | null;
 }
 
 export interface DashboardViewDto {
@@ -25,6 +51,12 @@ export interface DashboardViewDto {
   canDownload: boolean;
   canComment: boolean;
   canWebEdit: boolean;
+  appliedFilters?: Record<string, unknown>;
+  // Contract B extended fields (backward-compatible)
+  isFavorite?: boolean;
+  tiles?: DashboardViewTileDto[];
+  sheets?: DashboardViewSheetDto[];
+  actions?: DashboardActionDto[];
 }
 
 export interface QueryRequest {

@@ -161,10 +161,7 @@ export const projectService = {
     return response.data;
   },
 
-  async createCollection(payload: {
-    name: string;
-    description?: string;
-  }): Promise<CollectionDto> {
+  async createCollection(payload: { name: string; description?: string }): Promise<CollectionDto> {
     const response = await client.post<CollectionDto>("/v1/collections", payload);
     return response.data;
   },
@@ -178,5 +175,20 @@ export const projectService = {
       payload,
     );
     return response.data;
+  },
+
+  async removeFromCollection(
+    collectionId: string,
+    resourceType: string,
+    resourceId: string,
+  ): Promise<CollectionDto> {
+    const response = await client.delete<CollectionDto>(`/v1/collections/${collectionId}/items`, {
+      params: { resourceType, resourceId },
+    });
+    return response.data;
+  },
+
+  async deleteCollection(collectionId: string): Promise<void> {
+    await client.delete(`/v1/collections/${collectionId}`);
   },
 };

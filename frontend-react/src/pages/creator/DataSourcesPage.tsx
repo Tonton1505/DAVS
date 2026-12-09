@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  CalendarClock,
   Database,
   GitFork,
   History,
-  MoreHorizontal,
   Plus,
   RefreshCw,
   Settings2,
@@ -66,18 +66,20 @@ export default function DataSourcesPage() {
   const [runTime, setRunTime] = useState("02:00");
   const [timezone, setTimezone] = useState("Asia/Ho_Chi_Minh");
   const [refreshType, setRefreshType] = useState<"FULL" | "INCREMENTAL">("FULL");
-  const [incrementalColumn, setIncrementalColumn] = useState("updated_at");
-  const [alertEmails, setAlertEmails] = useState("ha.le@congty.vn");
+  const [incrementalColumn, setIncrementalColumn] = useState("");
+  const [alertEmails, setAlertEmails] = useState("");
   const [scheduleError, setScheduleError] = useState<string | null>(null);
 
   // Extract history modal state
   const [historyTarget, setHistoryTarget] = useState<DataSource | null>(null);
   const [refreshRuns, setRefreshRuns] = useState<RefreshRunDto[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
   // Edit connection modal state
   const [connectionTarget, setConnectionTarget] = useState<DataSource | null>(null);
   const [dependents, setDependents] = useState<DependentWorkbookDto[]>([]);
+  const [connectionLoading, setConnectionLoading] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [connHost, setConnHost] = useState("");
   const [connPort, setConnPort] = useState("5432");
@@ -104,26 +106,45 @@ export default function DataSourcesPage() {
       );
       if (cancelled) return;
       const next: Record<string, LabelDto[]> = {};
+      let firstError: unknown = null;
       for (const res of results) {
         if (res.status === "fulfilled" && Array.isArray(res.value.labels)) {
           next[res.value.id] = res.value.labels;
+        } else if (res.status === "rejected" && firstError === null) {
+          firstError = res.reason;
         }
       }
       setLabelsByDsId(next);
+      if (firstError !== null) {
+        toast(
+          formatApiErrorMessage(firstError, "Không thể tải nhãn nguồn dữ liệu").message,
+          "error",
+        );
+      }
     }
 
     void fetchLabelsForDatasources();
     return () => {
       cancelled = true;
     };
-  }, [items]);
+  }, [items, toast]);
 
   const warningSources = items.filter((x) => x.status === "Thất bại" || x.status === "Tạm dừng");
 
   async function handleRefreshNow(row: DataSource) {
     setActionError(null);
     try {
-      await datasourceService.triggerRefresh(row.id);
+      const run = await datasourceService.triggerRefresh(row.id);
+      if (run?.status === "FAILED") {
+        const msg = formatApiErrorMessage(
+          { code: run.errorCode ?? "ERR-DAT-05", message: run.errorMessage ?? undefined },
+          `Làm mới dữ liệu thất bại · ${row.name}`,
+        ).message;
+        setActionError(msg);
+        toast(msg, "error");
+        await load();
+        return;
+      }
       toast(`Đã bắt đầu làm mới dữ liệu · ${row.name}`);
       await load();
     } catch (err) {
@@ -200,14 +221,15 @@ export default function DataSourcesPage() {
     setRunTime(sched?.runTime || "02:00");
     setTimezone(sched?.timezone || "Asia/Ho_Chi_Minh");
     setRefreshType(sched?.refreshType?.toUpperCase() === "INCREMENTAL" ? "INCREMENTAL" : "FULL");
-    setIncrementalColumn(sched?.incrementalColumn ?? "updated_at");
-    setAlertEmails(sched?.alertEmails ?? "ha.le@congty.vn");
+    setIncrementalColumn(sched?.incrementalColumn ?? "");
+    setAlertEmails(sched?.alertEmails ?? "");
   }
 
   async function openHistoryModal(row: DataSource) {
     setHistoryTarget(row);
     setHistoryError(null);
     setRefreshRuns([]);
+    setHistoryLoading(true);
     try {
       const runs = await datasourceService.listRefreshRuns(row.id);
       setRefreshRuns(Array.isArray(runs) ? runs : []);
@@ -215,6 +237,8 @@ export default function DataSourcesPage() {
       const msg = formatApiErrorMessage(err, "Không thể tải lịch sử chạy Extract").message;
       setHistoryError(msg);
       toast(msg, "error");
+    } finally {
+      setHistoryLoading(false);
     }
   }
 
@@ -222,6 +246,7 @@ export default function DataSourcesPage() {
     setConnectionTarget(row);
     setConnectionError(null);
     setDependents([]);
+    setConnectionLoading(true);
     setConnHost(row.connection?.host ?? "");
     setConnPort(String(row.connection?.port ?? 5432));
     setConnDb(row.connection?.databaseName ?? "");
@@ -234,6 +259,8 @@ export default function DataSourcesPage() {
       const msg = formatApiErrorMessage(err, "Không thể tải danh sách workbook phụ thuộc").message;
       setConnectionError(msg);
       toast(msg, "error");
+    } finally {
+      setConnectionLoading(false);
     }
   }
 
@@ -313,7 +340,9 @@ export default function DataSourcesPage() {
               <b>{src.name}:</b>{" "}
               {src.status === "Tạm dừng"
                 ? "Lịch làm mới đã tự động tạm dừng (PAUSED) sau 5 lần thất bại liên tiếp (BUS-DAT-11)."
-                : "Đã thất bại 4 lần liên tiếp. Lịch sẽ tạm dừng sau lần thất bại tiếp theo (BUS-DAT-11)."}
+                : src.schedule?.consecutiveFailures
+                  ? `Đã thất bại ${src.schedule.consecutiveFailures} lần liên tiếp. Lịch sẽ tạm dừng sau ${Math.max(1, 5 - src.schedule.consecutiveFailures)} lần thất bại tiếp theo (BUS-DAT-11).`
+                  : "Đã thất bại 4 lần liên tiếp. Lịch sẽ tạm dừng sau lần thất bại tiếp theo (BUS-DAT-11)."}
             </div>
           ))}
         </div>
@@ -432,10 +461,11 @@ export default function DataSourcesPage() {
                     type="button"
                     aria-label={`Đặt lịch làm mới ${x.name}`}
                     title="Đặt lịch làm mới"
-                    className="p-2"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
                     onClick={() => openScheduleModal(x)}
                   >
-                    <MoreHorizontal className="size-4" />
+                    <CalendarClock className="size-3.5" />
+                    <span>Đặt lịch</span>
                   </button>
                 </div>
               </Td>
@@ -462,10 +492,13 @@ export default function DataSourcesPage() {
                   dashboard sẽ gửi câu lệnh trực tiếp đến nguồn dữ liệu gốc theo thời gian thực, có
                   thể làm tăng độ trễ và tải cho máy chủ dữ liệu.
                 </p>
-                {modeSwitchTarget?.rowCount != null && modeSwitchTarget.rowCount >= 1_000_000 && (
+                {modeSwitchTarget?.rowCount != null && modeSwitchTarget.rowCount > 0 && (
                   <p className="text-xs font-medium text-amber-900">
-                    Nguồn dữ liệu hiện có {modeSwitchTarget.rowCount.toLocaleString("vi-VN")} dòng —
-                    hệ thống khuyến nghị duy trì chế độ Extract để đảm bảo tốc độ phản hồi.
+                    Nguồn dữ liệu hiện có {modeSwitchTarget.rowCount.toLocaleString("vi-VN")} dòng
+                    {modeSwitchTarget.rowCount >= 1_000_000 ||
+                    modeSwitchTarget.suggestedMode === "EXTRACT"
+                      ? " — hệ thống khuyến nghị duy trì chế độ Extract để đảm bảo tốc độ phản hồi."
+                      : "."}
                   </p>
                 )}
               </div>
@@ -611,6 +644,8 @@ export default function DataSourcesPage() {
         <div className="space-y-3 text-xs">
           {historyError ? (
             <Alert role="alert">{historyError}</Alert>
+          ) : historyLoading ? (
+            <div className="p-4 text-center text-muted-foreground">Đang tải lịch sử làm mới…</div>
           ) : refreshRuns.length === 0 ? (
             <div className="p-4 text-center text-muted-foreground">
               Chưa có lịch sử làm mới nào.
@@ -639,6 +674,11 @@ export default function DataSourcesPage() {
       >
         <div className="space-y-4">
           {connectionError && <Alert role="alert">{connectionError}</Alert>}
+          {connectionLoading && (
+            <div className="text-xs text-muted-foreground">
+              Đang kiểm tra các workbook phụ thuộc…
+            </div>
+          )}
           {(dependents ?? []).length > 0 && (
             <div className="rounded-lg border border-primary-border bg-primary-tint p-4 text-sm text-foreground">
               <div>

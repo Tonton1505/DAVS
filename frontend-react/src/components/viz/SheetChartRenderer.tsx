@@ -142,6 +142,40 @@ export default function SheetChartRenderer({
     onMarkClick(categorySeries.xField, label);
   };
 
+  const renderQuickMarkButtons = (items: Array<{ name?: string | number }>) => {
+    if (!onMarkClick || !categorySeries.xField || items.length === 0) return null;
+    const clickableItems = items
+      .map((item) => String(item.name ?? ""))
+      .filter((name) => name && name !== "Khác")
+      .slice(0, 6);
+    if (clickableItems.length === 0) return null;
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <span className="text-[10px] font-medium text-muted-foreground">
+          Lọc theo {categorySeries.xField}:
+        </span>
+        {clickableItems.map((name) => {
+          const isActive =
+            crossFilter?.field === categorySeries.xField && crossFilter?.value === name;
+          return (
+            <button
+              key={name}
+              type="button"
+              onClick={() => handleCategoryClick(name)}
+              className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                isActive
+                  ? "border-primary bg-primary text-white"
+                  : "border-border bg-white text-ink hover:border-primary hover:text-primary"
+              }`}
+            >
+              {name}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
   const tooltipStyle = {
     background: "#111827",
     border: 0,
@@ -273,55 +307,58 @@ export default function SheetChartRenderer({
     }
 
     return (
-      <div data-testid="chart-container-PIE" style={{ height: chartHeight }}>
-        <ResponsiveContainer width="100%" height="100%">
-          <PieChart>
-            <Pie
-              data={pieSeries}
-              dataKey="value"
-              nameKey="name"
-              cx="50%"
-              cy="48%"
-              innerRadius={compact ? 34 : 55}
-              outerRadius={compact ? 68 : 105}
-              paddingAngle={2}
-              label={
-                config.showMarkLabels
-                  ? ({ name, percent }) =>
-                      `${String(name).slice(0, 12)} (${((percent ?? 0) * 100).toFixed(1)}%)`
-                  : undefined
-              }
-              onClick={(entry) => {
-                if (entry?.name && entry.name !== "Khác") {
-                  handleCategoryClick(String(entry.name));
+      <div data-testid="chart-container-PIE">
+        <div style={{ height: chartHeight }}>
+          <ResponsiveContainer width="100%" height="100%">
+            <PieChart>
+              <Pie
+                data={pieSeries}
+                dataKey="value"
+                nameKey="name"
+                cx="50%"
+                cy="48%"
+                innerRadius={compact ? 34 : 55}
+                outerRadius={compact ? 68 : 105}
+                paddingAngle={2}
+                label={
+                  config.showMarkLabels
+                    ? ({ name, percent }) =>
+                        `${String(name).slice(0, 12)} (${((percent ?? 0) * 100).toFixed(1)}%)`
+                    : undefined
                 }
-              }}
-            >
-              {pieSeries.map((entry, idx) => (
-                <Cell
-                  key={entry.name}
-                  cursor="pointer"
-                  fill={PALETTE[idx % PALETTE.length]}
-                  opacity={
-                    crossFilter &&
-                    crossFilter.field === categorySeries.xField &&
-                    crossFilter.value !== entry.name
-                      ? 0.35
-                      : 1
+                onClick={(entry) => {
+                  if (entry?.name && entry.name !== "Khác") {
+                    handleCategoryClick(String(entry.name));
                   }
-                />
-              ))}
-            </Pie>
-            <Tooltip
-              contentStyle={tooltipStyle}
-              formatter={(value, _name, item) => {
-                const pct = (item?.payload as PieSliceItem | undefined)?.percent ?? 0;
-                return [`${formatFullNumber(Number(value))} (${pct}%)`, categorySeries.yField || "Giá trị"];
-              }}
-            />
-            <Legend wrapperStyle={{ fontSize: 11 }} />
-          </PieChart>
-        </ResponsiveContainer>
+                }}
+              >
+                {pieSeries.map((entry, idx) => (
+                  <Cell
+                    key={entry.name}
+                    cursor="pointer"
+                    fill={PALETTE[idx % PALETTE.length]}
+                    opacity={
+                      crossFilter &&
+                      crossFilter.field === categorySeries.xField &&
+                      crossFilter.value !== entry.name
+                        ? 0.35
+                        : 1
+                    }
+                  />
+                ))}
+              </Pie>
+              <Tooltip
+                contentStyle={tooltipStyle}
+                formatter={(value, _name, item) => {
+                  const pct = (item?.payload as PieSliceItem | undefined)?.percent ?? 0;
+                  return [`${formatFullNumber(Number(value))} (${pct}%)`, categorySeries.yField || "Giá trị"];
+                }}
+              />
+              <Legend wrapperStyle={{ fontSize: 11 }} />
+            </PieChart>
+          </ResponsiveContainer>
+        </div>
+        {renderQuickMarkButtons(pieSeries)}
       </div>
     );
   }
@@ -411,9 +448,9 @@ export default function SheetChartRenderer({
       <div
         data-testid="chart-container-STACKED_BAR"
         data-layout={isHoriz ? "vertical" : "horizontal"}
-        style={{ height: chartHeight }}
       >
-        <ResponsiveContainer width="100%" height="100%">
+        <div style={{ height: chartHeight }}>
+          <ResponsiveContainer width="100%" height="100%">
           <BarChart
             layout={isHoriz ? "vertical" : "horizontal"}
             data={categorySeries.data}
@@ -525,6 +562,8 @@ export default function SheetChartRenderer({
             ))}
           </BarChart>
         </ResponsiveContainer>
+        </div>
+        {renderQuickMarkButtons(categorySeries.data)}
       </div>
     );
   }
@@ -537,8 +576,9 @@ export default function SheetChartRenderer({
         : ["value"];
 
     return (
-      <div data-testid="chart-container-LINE" style={{ height: chartHeight }}>
-        <ResponsiveContainer width="100%" height="100%">
+      <div data-testid="chart-container-LINE">
+        <div style={{ height: chartHeight }}>
+          <ResponsiveContainer width="100%" height="100%">
           <LineChart data={categorySeries.data} margin={{ top: 16, right: 16, left: 4, bottom: 8 }}>
             <CartesianGrid stroke="#E5E7EB" vertical={false} />
             <XAxis
@@ -612,6 +652,8 @@ export default function SheetChartRenderer({
             ))}
           </LineChart>
         </ResponsiveContainer>
+        </div>
+        {renderQuickMarkButtons(categorySeries.data)}
       </div>
     );
   }
@@ -624,8 +666,9 @@ export default function SheetChartRenderer({
         : ["value"];
 
     return (
-      <div data-testid="chart-container-AREA" style={{ height: chartHeight }}>
-        <ResponsiveContainer width="100%" height="100%">
+      <div data-testid="chart-container-AREA">
+        <div style={{ height: chartHeight }}>
+          <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={categorySeries.data} margin={{ top: 16, right: 16, left: 4, bottom: 8 }}>
             <CartesianGrid stroke="#E5E7EB" vertical={false} />
             <XAxis
@@ -701,6 +744,8 @@ export default function SheetChartRenderer({
             ))}
           </AreaChart>
         </ResponsiveContainer>
+        </div>
+        {renderQuickMarkButtons(categorySeries.data)}
       </div>
     );
   }
@@ -711,9 +756,9 @@ export default function SheetChartRenderer({
     <div
       data-testid="chart-container-BAR"
       data-layout={isHoriz ? "vertical" : "horizontal"}
-      style={{ height: chartHeight }}
     >
-      <ResponsiveContainer width="100%" height="100%">
+      <div style={{ height: chartHeight }}>
+        <ResponsiveContainer width="100%" height="100%">
         <BarChart
           layout={isHoriz ? "vertical" : "horizontal"}
           data={categorySeries.data}
@@ -818,6 +863,8 @@ export default function SheetChartRenderer({
           </Bar>
         </BarChart>
       </ResponsiveContainer>
+      </div>
+      {renderQuickMarkButtons(categorySeries.data)}
     </div>
   );
 }

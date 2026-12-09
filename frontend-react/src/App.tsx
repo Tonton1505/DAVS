@@ -15,6 +15,11 @@ import LoginPage from "./pages/auth/LoginPage";
 import ActivateAccountPage from "./pages/auth/ActivateAccountPage";
 import HomePage from "./pages/viewer/HomePage";
 import DashboardViewPage from "./pages/viewer/DashboardViewPage";
+import FavoritesPage from "./pages/portal/FavoritesPage";
+import RecentsPage from "./pages/portal/RecentsPage";
+import SharedWithMePage from "./pages/portal/SharedWithMePage";
+import CollectionsPage from "./pages/portal/CollectionsPage";
+import RecycleBinPage from "./pages/portal/RecycleBinPage";
 import ExplorePage from "./pages/explorer/ExplorePage";
 import AdHocAnalysisPage from "./pages/explorer/AdHocAnalysisPage";
 import ProjectsPage from "./pages/creator/ProjectsPage";
@@ -77,6 +82,11 @@ const router = createBrowserRouter([
         Component: MainLayout,
         children: [
           { index: true, Component: HomePage },
+          { path: "favorites", Component: FavoritesPage },
+          { path: "recents", Component: RecentsPage },
+          { path: "shared-with-me", Component: SharedWithMePage },
+          { path: "collections", Component: CollectionsPage },
+          { path: "recycle-bin", Component: RecycleBinPage },
           { path: "projects", Component: ProjectsPage },
           { path: "projects/new", Component: CreateProjectPage },
           { path: "projects/:id", Component: ProjectsPage },

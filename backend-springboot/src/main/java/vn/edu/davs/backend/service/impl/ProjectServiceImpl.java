@@ -558,6 +558,47 @@ public class ProjectServiceImpl implements ProjectService {
                 .orElseThrow(() -> new IllegalStateException("Collection not found: " + collectionId));
     }
 
+    @Transactional
+    @Override
+    public CollectionDto removeCollectionItem(
+            UUID collectionId,
+            String resourceType,
+            UUID resourceId,
+            DavsUser actor
+    ) {
+        if (actor == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        CollectionDto collection = projectRepository.findCollectionById(collectionId)
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_02));
+        if (!actor.getId().equals(collection.ownerId()) && actor.getSiteRole() != SiteRole.SITE_ADMIN) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        if (resourceId == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_02);
+        }
+        String type = resourceType != null && !resourceType.isBlank()
+                ? resourceType.trim().toUpperCase(Locale.ROOT)
+                : "WORKBOOK";
+        projectRepository.removeCollectionItem(collectionId, type, resourceId);
+        return projectRepository.findCollectionById(collectionId)
+                .orElseThrow(() -> new IllegalStateException("Collection not found: " + collectionId));
+    }
+
+    @Transactional
+    @Override
+    public void deleteCollection(UUID collectionId, DavsUser actor) {
+        if (actor == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        CollectionDto collection = projectRepository.findCollectionById(collectionId)
+                .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_02));
+        if (!actor.getId().equals(collection.ownerId()) && actor.getSiteRole() != SiteRole.SITE_ADMIN) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        projectRepository.deleteCollection(collectionId);
+    }
+
     @Override
     public boolean canPublishToProject(DavsUser actor, ProjectDto project) {
         if (actor == null || project == null || !actor.getSiteRole().supports(Capability.PUBLISH)) {

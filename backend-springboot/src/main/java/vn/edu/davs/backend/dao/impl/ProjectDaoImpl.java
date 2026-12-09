@@ -458,6 +458,28 @@ public class ProjectDaoImpl implements IProjectDao {
     }
 
     @Override
+    public void removeCollectionItem(UUID collectionId, String resourceType, UUID resourceId) {
+        jdbcTemplate.update(
+                """
+                DELETE FROM collection_items
+                WHERE collection_id = ? AND resource_type = ? AND resource_id = ?
+                """,
+                collectionId,
+                resourceType,
+                resourceId
+        );
+        jdbcTemplate.update(
+                "UPDATE collections SET updated_at = now() WHERE id = ?",
+                collectionId
+        );
+    }
+
+    @Override
+    public void deleteCollection(UUID collectionId) {
+        jdbcTemplate.update("DELETE FROM collections WHERE id = ?", collectionId);
+    }
+
+    @Override
     public List<CollectionDto.CollectionItemDto> listCollectionItems(UUID collectionId) {
         String sql = """
                 SELECT ci.collection_id, ci.resource_type, ci.resource_id, ci.added_at,

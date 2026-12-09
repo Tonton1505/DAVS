@@ -25,18 +25,18 @@ describe("WorkbookBottomTabs (Contract C)", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: /Nguồn dữ liệu/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Doanh thu tháng/i })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: /Nguồn dữ liệu/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Doanh thu tháng/i })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(screen.getByRole("button", { name: /Top sản phẩm/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Tổng quan Q4/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Top sản phẩm/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Tổng quan Q4/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /Nguồn dữ liệu/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Nguồn dữ liệu/i }));
     expect(onSelectTab).toHaveBeenCalledWith({ kind: "DATASOURCE" });
 
-    fireEvent.click(screen.getByRole("button", { name: /Tổng quan Q4/i }));
+    fireEvent.click(screen.getByRole("tab", { name: /Tổng quan Q4/i }));
     expect(onSelectTab).toHaveBeenCalledWith({ kind: "DASHBOARD", id: "dash-1" });
 
     fireEvent.click(screen.getByRole("button", { name: /\+ Sheet/i }));
@@ -46,7 +46,7 @@ describe("WorkbookBottomTabs (Contract C)", () => {
     expect(onCreateDashboard).toHaveBeenCalledTimes(1);
   });
 
-  it("hides + Sheet and + Dashboard when readOnly is true", () => {
+  it("hides + Sheet, + Dashboard, and Datasource when readOnly is true", () => {
     render(
       <WorkbookBottomTabs
         workbookId="wb-1"
@@ -60,9 +60,10 @@ describe("WorkbookBottomTabs (Contract C)", () => {
       />,
     );
 
+    expect(screen.queryByRole("tab", { name: /Nguồn dữ liệu/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /\+ Sheet/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /\+ Dashboard/i })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Tổng quan Q4/i })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: /Tổng quan Q4/i })).toHaveAttribute(
       "aria-current",
       "page",
     );

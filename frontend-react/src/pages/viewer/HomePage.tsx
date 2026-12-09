@@ -2,24 +2,42 @@ import { useEffect, useState } from "react";
 import {
   ArrowRight,
   BarChart3,
+  Bookmark,
+  ChevronDown,
+  ChevronUp,
+  Compass,
   Database,
   FileSpreadsheet,
   FileText,
   Folder,
   Layers,
   LayoutDashboard,
+  MousePointerClick,
+  Share2,
+  Sparkles,
   Star,
   Upload,
-  WandSparkles,
 } from "lucide-react";
 import { useNavigate } from "react-router";
-import { Button, Card, PageHeader, Progress, SkeletonRows } from "../../components/ui";
+import { Badge, Button, Card, PageHeader, Progress, SkeletonRows } from "../../components/ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { useWorkbookStore } from "../../stores/workbook.store";
 import { projectService, type ProjectDto } from "../../services/project.service";
 import { formatPermissionMode } from "../../services/permission.service";
 import { userService, type LicensePoolDto } from "../../services/user.service";
 import { dashboardService } from "../../services/dashboard.service";
+import { portalService } from "../../services/portal.service";
+
+const ONBOARDING_STORAGE_KEY = "davs-home-onboarding-collapsed";
+
+function readOnboardingCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
 
 interface ParsedPreview {
   fileName?: string;
@@ -40,7 +58,8 @@ function parseDefinitionPreview(raw?: string | null): ParsedPreview | null {
   if (!raw) return null;
   try {
     const obj = JSON.parse(raw) as ParsedPreview;
-    return obj && (obj.previewType || obj.fileName || (obj.primarySeries && obj.primarySeries.length > 0))
+    return obj &&
+      (obj.previewType || obj.fileName || (obj.primarySeries && obj.primarySeries.length > 0))
       ? obj
       : null;
   } catch {
@@ -70,10 +89,27 @@ export default function HomePage() {
   const [projects, setProjects] = useState<ProjectDto[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [previews, setPreviews] = useState<Record<string, ParsedPreview | null>>({});
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(() => new Set());
+  const [onboardingCollapsed, setOnboardingCollapsed] = useState<boolean>(readOnboardingCollapsed);
+
+  const canAuthor = role === "creator" || role === "admin";
+
+  const toggleOnboarding = () => {
+    setOnboardingCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(ONBOARDING_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     load();
     let cancelled = false;
+
     projectService
       .list()
       .then((data) => {
@@ -85,6 +121,19 @@ export default function HomePage() {
       .finally(() => {
         if (!cancelled) setProjectsLoading(false);
       });
+
+    if (typeof portalService?.listFavorites === "function") {
+      portalService
+        .listFavorites()
+        .then((favs) => {
+          if (!cancelled) {
+            setFavoriteIds(new Set(favs.map((f) => f.resourceId)));
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setFavoriteIds(new Set());
+        });
+    }
 
     if (role === "admin") {
       userService
@@ -126,13 +175,15 @@ export default function HomePage() {
     };
   }, [items]);
 
+  const firstDashboardRoute = items.length > 0 ? `/dashboards/${items[0].id}` : "/recents";
+
   return (
     <>
       <PageHeader
         title={`Xin chào${name ? `, ${name}` : ""}`}
         eyebrow="DAVS"
         actions={
-          role === "creator" || role === "admin" ? (
+          canAuthor ? (
             <Button variant="primary" onClick={() => nav("/data-sources/new")}>
               <Database className="size-4" />
               Kết nối dữ liệu
@@ -140,6 +191,7 @@ export default function HomePage() {
           ) : undefined
         }
       />
+
       {role === "admin" && licenses.length > 0 && (
         <div className="mb-6 grid gap-4 md:grid-cols-3">
           {licenses
@@ -157,18 +209,280 @@ export default function HomePage() {
             })}
         </div>
       )}
-      {(role === "creator" || role === "admin") && (
-        <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Quick icon={Database} label="Kết nối dữ liệu" onClick={() => nav("/data-sources/new")} />
-          <Quick icon={WandSparkles} label="Tạo sheet" onClick={() => nav("/sheets/new/edit")} />
-          <Quick
-            icon={LayoutDashboard}
-            label="Thiết kế dashboard"
-            onClick={() => nav("/dashboards/new/design")}
-          />
-          <Quick icon={Upload} label="Tải lên workbook" onClick={() => nav("/workbooks/upload")} />
+
+      {/* Tableau-style 4-step Onboarding Quickstart Strip (tailored for Author vs Viewer/Explorer) */}
+      <section aria-label="Bắt đầu nhanh với DAVS (4 bước)" className="mb-6">
+        <div className="rounded-xl border bg-white p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-tint text-primary">
+                <Sparkles className="size-5" />
+              </span>
+              <div>
+                <h2 className="text-base font-semibold text-ink">
+                  Bắt đầu nhanh với DAVS (4 bước)
+                </h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {canAuthor
+                    ? "Đi theo 4 bước chuẩn Tableau Cloud để biến file dữ liệu thành Dashboard sống chỉ trong vài phút."
+                    : "4 bước nhanh giúp bạn khám phá, lọc chéo tương tác, lưu Yêu thích và xuất báo cáo ngay."}
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant={onboardingCollapsed ? "secondary" : "ghost"}
+              aria-expanded={!onboardingCollapsed}
+              onClick={toggleOnboarding}
+              className="h-9 px-3 text-xs"
+            >
+              {onboardingCollapsed ? (
+                <>
+                  <ChevronDown className="size-4" />
+                  <span>Mở lại</span>
+                </>
+              ) : (
+                <>
+                  <ChevronUp className="size-4" />
+                  <span>Thu gọn</span>
+                </>
+              )}
+            </Button>
+          </div>
+
+          {!onboardingCollapsed &&
+            (canAuthor ? (
+              <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                {/* Author Step 1 */}
+                <div className="flex flex-col justify-between rounded-xl border bg-muted/25 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="dark">Bước 1</Badge>
+                      <Upload className="size-4 text-primary" />
+                    </div>
+                    <div className="mt-2.5 text-sm font-semibold text-ink">Tải dữ liệu lên</div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Nhập file Excel/CSV hoặc kết nối trực tiếp vào CSDL thật.
+                    </p>
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => nav("/workbooks/upload")}
+                      className="h-8 px-3 text-xs"
+                    >
+                      Tải lên Workbook
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => nav("/data-sources/new")}
+                      className="h-8 px-2.5 text-xs"
+                    >
+                      Kết nối DB
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Author Step 2 */}
+                <div className="flex flex-col justify-between rounded-xl border bg-muted/25 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="dark">Bước 2</Badge>
+                      <BarChart3 className="size-4 text-primary" />
+                    </div>
+                    <div className="mt-2.5 text-sm font-semibold text-ink">
+                      Kéo thả tạo biểu đồ (Sheet)
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Chọn file vừa tải, kéo cột chữ & cột số để vẽ 7 loại biểu đồ động.
+                    </p>
+                  </div>
+                  <div className="mt-4">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => nav("/sheets/new/edit")}
+                      className="h-8 w-full justify-between px-3 text-xs"
+                    >
+                      <span>Tạo Sheet biểu đồ</span>
+                      <ArrowRight className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Author Step 3 */}
+                <div className="flex flex-col justify-between rounded-xl border bg-muted/25 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="dark">Bước 3</Badge>
+                      <LayoutDashboard className="size-4 text-primary" />
+                    </div>
+                    <div className="mt-2.5 text-sm font-semibold text-ink">
+                      Ghép thành Dashboard sống
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Kéo các Sheet vào lưới 12 cột, thêm thẻ KPI và bật lọc chéo tức thì.
+                    </p>
+                  </div>
+                  <div className="mt-4">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => nav("/dashboards/new/design")}
+                      className="h-8 w-full justify-between px-3 text-xs"
+                    >
+                      <span>Thiết kế Dashboard</span>
+                      <ArrowRight className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Author Step 4 */}
+                <div className="flex flex-col justify-between rounded-xl border bg-muted/25 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="dark">Bước 4</Badge>
+                      <Share2 className="size-4 text-primary" />
+                    </div>
+                    <div className="mt-2.5 text-sm font-semibold text-ink">
+                      Chia sẻ & Xuất báo cáo
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Mở Khám phá / Dự án để phân quyền, chia sẻ và xuất PDF, Excel, PNG.
+                    </p>
+                  </div>
+                  <div className="mt-4">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => nav("/projects")}
+                      className="h-8 w-full justify-between px-3 text-xs"
+                    >
+                      <span>Mở Khám phá / Dự án</span>
+                      <ArrowRight className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                {/* Viewer / Explorer Step 1 */}
+                <div className="flex flex-col justify-between rounded-xl border bg-muted/25 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="dark">Bước 1</Badge>
+                      <Compass className="size-4 text-primary" />
+                    </div>
+                    <div className="mt-2.5 text-sm font-semibold text-ink">Khám phá Dự án</div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Duyệt danh sách Dự án và Workbook bạn được cấp quyền xem trong tổ chức.
+                    </p>
+                  </div>
+                  <div className="mt-4">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      onClick={() => nav("/projects")}
+                      className="h-8 w-full justify-between px-3 text-xs"
+                    >
+                      <span>Mở Khám phá / Dự án</span>
+                      <ArrowRight className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Viewer / Explorer Step 2 */}
+                <div className="flex flex-col justify-between rounded-xl border bg-muted/25 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="dark">Bước 2</Badge>
+                      <MousePointerClick className="size-4 text-primary" />
+                    </div>
+                    <div className="mt-2.5 text-sm font-semibold text-ink">Xem & Lọc chéo</div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Mở Dashboard và bấm trực tiếp vào từng cột hoặc miếng biểu đồ để lọc chéo.
+                    </p>
+                  </div>
+                  <div className="mt-4">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => nav(firstDashboardRoute)}
+                      className="h-8 w-full justify-between px-3 text-xs"
+                    >
+                      <span>Xem Dashboard gần đây</span>
+                      <ArrowRight className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Viewer / Explorer Step 3 */}
+                <div className="flex flex-col justify-between rounded-xl border bg-muted/25 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="dark">Bước 3</Badge>
+                      <Bookmark className="size-4 text-primary" />
+                    </div>
+                    <div className="mt-2.5 text-sm font-semibold text-ink">
+                      Yêu thích & Bộ sưu tập
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Gắn sao báo cáo quan trọng hoặc gom vào Bộ sưu tập cá nhân để mở lại nhanh.
+                    </p>
+                  </div>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => nav("/favorites")}
+                      className="h-8 flex-1 px-2.5 text-xs"
+                    >
+                      Yêu thích
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => nav("/collections")}
+                      className="h-8 flex-1 px-2.5 text-xs"
+                    >
+                      Bộ sưu tập
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Viewer / Explorer Step 4 */}
+                <div className="flex flex-col justify-between rounded-xl border bg-muted/25 p-4">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge variant="dark">Bước 4</Badge>
+                      <Share2 className="size-4 text-primary" />
+                    </div>
+                    <div className="mt-2.5 text-sm font-semibold text-ink">
+                      Xuất báo cáo & Chia sẻ
+                    </div>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                      Xem nhanh nội dung được đồng nghiệp gửi và tải PDF, Excel, CSV, PNG.
+                    </p>
+                  </div>
+                  <div className="mt-4">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => nav("/shared-with-me")}
+                      className="h-8 w-full justify-between px-3 text-xs"
+                    >
+                      <span>Mở Chia sẻ với tôi</span>
+                      <ArrowRight className="size-3.5" />
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ))}
         </div>
-      )}
+      </section>
+
       <section>
         <div className="mb-3 flex items-center justify-between">
           <div className="text-base font-semibold">Dự án</div>
@@ -185,7 +499,7 @@ export default function HomePage() {
             {projects.slice(0, 6).map((p) => (
               <button
                 key={p.id}
-                onClick={() => nav("/projects")}
+                onClick={() => nav(`/projects/${p.id}`)}
                 className="flex items-start gap-3 rounded-xl border bg-white p-5 text-left transition hover:-translate-y-0.5 hover:border-muted-foreground"
               >
                 <span className="rounded-lg bg-muted p-3">
@@ -194,7 +508,9 @@ export default function HomePage() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-semibold text-ink">{p.name}</div>
                   {p.description && (
-                    <div className="mt-1 truncate text-xs text-muted-foreground">{p.description}</div>
+                    <div className="mt-1 truncate text-xs text-muted-foreground">
+                      {p.description}
+                    </div>
                   )}
                   <div className="mt-2 inline-block rounded bg-muted px-2 py-0.5 text-[10px]">
                     {formatPermissionMode(p.permissionMode)}
@@ -209,7 +525,7 @@ export default function HomePage() {
       <section className="mt-8">
         <div className="mb-3 flex items-center justify-between">
           <div className="text-base font-semibold">Dashboard gần đây</div>
-          <Button variant="ghost" onClick={() => nav("/projects")}>
+          <Button variant="ghost" onClick={() => nav("/recents")}>
             Xem tất cả <ArrowRight className="size-4" />
           </Button>
         </div>
@@ -224,6 +540,7 @@ export default function HomePage() {
             {items.map((x) => {
               const hasLoadedPreview = Object.prototype.hasOwnProperty.call(previews, x.id);
               const preview = previews[x.id] ?? null;
+              const isFavorite = favoriteIds.has(x.id) || Boolean(x.favorite);
               return (
                 <button
                   key={x.id}
@@ -234,7 +551,12 @@ export default function HomePage() {
                   <div className="p-4">
                     <div className="flex items-center justify-between gap-2 font-semibold">
                       <span className="truncate">{x.name}</span>
-                      {x.favorite && <Star className="size-4 shrink-0 fill-foreground" />}
+                      {isFavorite && (
+                        <Star
+                          aria-label="Đã yêu thích"
+                          className="size-4 shrink-0 fill-amber-400 text-amber-500"
+                        />
+                      )}
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">
                       {x.project} · {x.updated}
@@ -265,7 +587,11 @@ function WorkbookPreviewThumb({
     );
   }
 
-  if (preview?.previewType === "TABULAR" && preview.primarySeries && preview.primarySeries.length > 0) {
+  if (
+    preview?.previewType === "TABULAR" &&
+    preview.primarySeries &&
+    preview.primarySeries.length > 0
+  ) {
     const series = preview.primarySeries.slice(0, 7);
     const maxVal = Math.max(...series.map((s) => Math.abs(s.value)), 1);
     const maxIdx = series.reduce(
@@ -368,27 +694,5 @@ function Kpi({ title, value, p }: { title: string; value: string; p: number }) {
       <div className="my-3 text-[28px] font-semibold text-ink">{value}</div>
       <Progress value={p} />
     </Card>
-  );
-}
-
-function Quick({
-  icon: Icon,
-  label,
-  onClick,
-}: {
-  icon: typeof Database;
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className="flex items-center gap-3 rounded-xl border bg-white p-4 text-left font-medium hover:bg-muted"
-    >
-      <span className="rounded-lg bg-muted p-2">
-        <Icon className="size-5" />
-      </span>
-      {label}
-    </button>
   );
 }

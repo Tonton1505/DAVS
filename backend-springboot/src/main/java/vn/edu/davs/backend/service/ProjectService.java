@@ -75,6 +75,14 @@ public interface ProjectService {
     CollectionDto addCollectionItem(UUID collectionId, AddCollectionItemRequest request, DavsUser actor);
 
 
+    @Transactional
+    CollectionDto removeCollectionItem(UUID collectionId, String resourceType, UUID resourceId, DavsUser actor);
+
+
+    @Transactional
+    void deleteCollection(UUID collectionId, DavsUser actor);
+
+
     boolean canPublishToProject(DavsUser actor, ProjectDto project);
 
 

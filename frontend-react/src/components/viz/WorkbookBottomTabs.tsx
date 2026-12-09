@@ -29,22 +29,29 @@ export default function WorkbookBottomTabs({
       data-workbook-id={workbookId}
       className="sticky bottom-0 z-20 flex items-center gap-1 overflow-x-auto border-t bg-slate-50 px-4 py-1.5 text-xs shadow-sm"
     >
-      {/* Datasource Tab */}
-      <button
-        type="button"
-        aria-current={isDatasourceActive ? "page" : undefined}
-        onClick={() => onSelectTab({ kind: "DATASOURCE" })}
-        className={`inline-flex shrink-0 items-center gap-1.5 rounded-t border-b-2 px-3 py-1.5 font-medium transition-colors ${
-          isDatasourceActive
-            ? "border-primary bg-white text-primary shadow-sm"
-            : "border-transparent text-muted-foreground hover:bg-white/70 hover:text-ink"
-        }`}
-      >
-        <Database className="size-3.5 shrink-0" />
-        <span>Nguồn dữ liệu</span>
-      </button>
+      <div role="tablist" aria-label="Danh sách tab Workbook" className="flex items-center gap-1">
+        {/* Datasource Tab (hidden in Viewer readOnly mode) */}
+      {!readOnly && (
+        <>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isDatasourceActive}
+            aria-current={isDatasourceActive ? "page" : undefined}
+            onClick={() => onSelectTab({ kind: "DATASOURCE" })}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-t border-b-2 px-3 py-1.5 font-medium transition-colors ${
+              isDatasourceActive
+                ? "border-primary bg-white text-primary shadow-sm"
+                : "border-transparent text-muted-foreground hover:bg-white/70 hover:text-ink"
+            }`}
+          >
+            <Database className="size-3.5 shrink-0" />
+            <span>Nguồn dữ liệu</span>
+          </button>
 
-      <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+          <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+        </>
+      )}
 
       {/* Sheet Tabs */}
       {sheets.map((sheet) => {
@@ -53,6 +60,8 @@ export default function WorkbookBottomTabs({
           <button
             key={`sheet-${sheet.id}`}
             type="button"
+            role="tab"
+            aria-selected={isActive}
             aria-current={isActive ? "page" : undefined}
             onClick={() => onSelectTab({ kind: "SHEET", id: sheet.id })}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-t border-b-2 px-3 py-1.5 font-medium transition-colors ${
@@ -74,6 +83,8 @@ export default function WorkbookBottomTabs({
           <button
             key={`dashboard-${dashboard.id}`}
             type="button"
+            role="tab"
+            aria-selected={isActive}
             aria-current={isActive ? "page" : undefined}
             onClick={() => onSelectTab({ kind: "DASHBOARD", id: dashboard.id })}
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-t border-b-2 px-3 py-1.5 font-medium transition-colors ${
@@ -89,6 +100,7 @@ export default function WorkbookBottomTabs({
       })}
 
       {/* Create actions (hidden in readOnly mode) */}
+      </div>
       {!readOnly && (
         <>
           <span className="mx-1 h-4 w-px shrink-0 bg-border" aria-hidden="true" />

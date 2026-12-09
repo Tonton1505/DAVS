@@ -62,4 +62,23 @@ public class ContentRestImpl implements ContentRest {
     ) {
         return ResponseEntity.ok(projectService.addCollectionItem(id, request, actor));
     }
+
+    @Override
+    public ResponseEntity<CollectionDto> removeCollectionItem(
+            @PathVariable UUID id,
+            @RequestParam("resourceType") String resourceType,
+            @RequestParam("resourceId") UUID resourceId,
+            @AuthenticationPrincipal DavsUser actor
+    ) {
+        return ResponseEntity.ok(projectService.removeCollectionItem(id, resourceType, resourceId, actor));
+    }
+
+    @Override
+    public ResponseEntity<Void> deleteCollection(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal DavsUser actor
+    ) {
+        projectService.deleteCollection(id, actor);
+        return ResponseEntity.noContent().build();
+    }
 }

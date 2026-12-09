@@ -40,10 +40,12 @@ export interface WorkbookColumnSchema {
   role: "DIMENSION" | "MEASURE" | string;
 }
 
+export type WorkbookColumnSchemaDto = WorkbookColumnSchema;
+
 export interface WorkbookDatasetDto {
   workbookId: string;
   name: string;
-  fileName: string;
+  fileName: string | null;
   totalRows: number;
   returnedRows: number;
   columnSchemas: WorkbookColumnSchema[];
