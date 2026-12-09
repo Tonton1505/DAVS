@@ -613,7 +613,7 @@ public class WorkbookServiceImpl implements WorkbookService {
     @Transactional
     @Override
     public WorkbookDto updateWorkbook(UUID workbookId, UpdateWorkbookRequest request, DavsUser actor) {
-        if (actor == null || !actor.getSiteRole().supports(Capability.SAVE)) {
+        if (actor == null || actor.getSiteRole() == null || !actor.getSiteRole().supports(Capability.SAVE)) {
             throw new DavsException(ErrorCode.ERR_PRJ_03);
         }
         IWorkbookDao.WorkbookRow existing = workbookRepository.findById(workbookId)
