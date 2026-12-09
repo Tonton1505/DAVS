@@ -222,4 +222,68 @@ describe("SheetChartRenderer (Contract C - 7 Chart Types)", () => {
     );
     expect(screen.getByTestId("chart-container-AREA")).toBeInTheDocument();
   });
+
+  it("renders clean empty states on 0-row datasets for BAR, PIE, and TABLE (Stage 3 edge-case)", () => {
+    const { rerender } = render(
+      <SheetChartRenderer
+        rows={[]}
+        config={{
+          chartType: "BAR",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-empty-BAR")).toHaveTextContent(/Chưa có dữ liệu nguồn/i);
+
+    rerender(
+      <SheetChartRenderer
+        rows={[]}
+        config={{
+          chartType: "PIE",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-empty-PIE")).toBeInTheDocument();
+
+    rerender(
+      <SheetChartRenderer
+        rows={[]}
+        config={{
+          chartType: "TABLE",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-empty-TABLE")).toBeInTheDocument();
+  });
+
+  it("truncates long column headers & cell values in TABLE while exposing full text via title tooltip (Stage 3 edge-case)", () => {
+    const longHeader = "Tên_cột_phân_tích_doanh_số_cực_kỳ_dài_2026";
+    const longValue = "Giá trị danh mục sản phẩm xuất khẩu đặc biệt khu vực Đông Nam Á";
+    render(
+      <SheetChartRenderer
+        rows={[{ [longHeader]: longValue, Quantity: 1200 }]}
+        config={{
+          chartType: "TABLE",
+          columns: [longHeader],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+
+    const headerEl = screen.getByTitle(`${longHeader} — Bấm để sắp xếp`);
+    expect(headerEl).toBeInTheDocument();
+
+    const cellEl = screen.getByTitle(longValue);
+    expect(cellEl).toBeInTheDocument();
+    expect(cellEl).toHaveClass("truncate");
+  });
 });

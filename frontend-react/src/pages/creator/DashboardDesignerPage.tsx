@@ -20,11 +20,12 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import { Button, Input, Label, PageHeader, Select, Textarea } from "../../components/ui";
 import ActionsDrawer from "./ActionsDrawer";
 import { useUIStore } from "../../stores/ui.store";
 import { extractApiError } from "../../lib/axios/client";
+import type { DashboardItem } from "../../common/constants/types";
 import {
   DEFAULT_WORKBOOK_ID,
   vizService,
@@ -116,14 +117,19 @@ function isMeasureSchema(col: WorkbookColumnSchema): boolean {
 export default function DashboardDesignerPage() {
   const nav = useNavigate();
   const { id: routeId } = useParams<{ id?: string }>();
+  const [searchParams] = useSearchParams();
+  const queryWorkbookId = searchParams.get("workbookId") || "";
   const toast = useUIStore((s) => s.toast);
 
   const isNewRoute = routeId === "new";
   const initialWorkbookId =
-    routeId && routeId !== "new" && routeId !== "wb-default" && UUID_REGEX.test(routeId)
-      ? routeId
-      : DEFAULT_WORKBOOK_ID;
+    queryWorkbookId && queryWorkbookId !== "new" && queryWorkbookId !== "wb-default"
+      ? queryWorkbookId
+      : routeId && routeId !== "new" && routeId !== "wb-default" && UUID_REGEX.test(routeId)
+        ? routeId
+        : DEFAULT_WORKBOOK_ID;
 
+  const [workbooks, setWorkbooks] = useState<DashboardItem[]>([]);
   const [activeWorkbookId, setActiveWorkbookId] = useState<string>(initialWorkbookId);
   const [savedDashboardId, setSavedDashboardId] = useState<string | null>(null);
   const [savedDashboards, setSavedDashboards] = useState<DashboardDto[]>([]);
@@ -190,38 +196,13 @@ export default function DashboardDesignerPage() {
     setSaveError(null);
   }, []);
 
-  // Load real workbook sheets, dashboards, and dataset on mount / route change
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadInitialData = async () => {
-      let resolvedWbId =
-        routeId && routeId !== "new" && routeId !== "wb-default" && UUID_REGEX.test(routeId)
-          ? routeId
-          : DEFAULT_WORKBOOK_ID;
-
-      // 1. If routeId is a UUID, check if it's an existing saved dashboard ID first
-      if (routeId && UUID_REGEX.test(routeId) && typeof vizService.getDashboard === "function") {
-        try {
-          const existing = await vizService.getDashboard(DEFAULT_WORKBOOK_ID, routeId);
-          if (!cancelled && existing) {
-            applyDashboardToState(existing);
-            resolvedWbId = existing.workbookId || DEFAULT_WORKBOOK_ID;
-          }
-        } catch {
-          // routeId may be a workbookId rather than a dashboardId; continue below
-        }
-      }
-
-      if (!cancelled) {
-        setActiveWorkbookId(resolvedWbId);
-      }
-
-      // 2. Load saved dashboards list for the workbook
+  const loadWorkbookResources = useCallback(
+    async (wbId: string, isCancelled?: () => boolean) => {
+      // Load saved dashboards list for the workbook
       if (typeof vizService.getDashboards === "function") {
         try {
-          const list = await vizService.getDashboards(resolvedWbId);
-          if (!cancelled && Array.isArray(list)) {
+          const list = await vizService.getDashboards(wbId);
+          if (!isCancelled?.() && Array.isArray(list)) {
             setSavedDashboards(list);
             if (!isNewRoute && list.length > 0 && !(routeId && UUID_REGEX.test(routeId))) {
               const latest = [...list].sort(
@@ -238,36 +219,99 @@ export default function DashboardDesignerPage() {
         }
       }
 
-      // 3. Load real sheets in the same workbook (VAL-VIZ-14)
+      // Load real sheets in the same workbook (VAL-VIZ-14)
       if (typeof vizService.getSheets === "function") {
         try {
-          const sheets = await vizService.getSheets(resolvedWbId);
-          if (!cancelled && Array.isArray(sheets)) {
+          const sheets = await vizService.getSheets(wbId);
+          if (!isCancelled?.() && Array.isArray(sheets)) {
             setAvailableSheets(sheets);
           }
         } catch {
-          if (!cancelled) setAvailableSheets([]);
+          if (!isCancelled?.()) setAvailableSheets([]);
         }
       }
 
-      // 4. Load real workbook dataset (Contract A)
+      // Load real workbook dataset (Contract A)
       if (typeof workbookService.getDataset === "function") {
         try {
-          const ds = await workbookService.getDataset(resolvedWbId);
-          if (!cancelled && ds) {
+          const ds = await workbookService.getDataset(wbId);
+          if (!isCancelled?.() && ds) {
             setDataset(ds);
           }
         } catch {
-          if (!cancelled) setDataset(null);
+          if (!isCancelled?.()) setDataset(null);
         }
       }
+    },
+    [applyDashboardToState, isNewRoute, routeId],
+  );
+
+  // Load workbook list and initial resources on mount / route change
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadInitialData = async () => {
+      let resolvedWbId =
+        queryWorkbookId && queryWorkbookId !== "new" && queryWorkbookId !== "wb-default"
+          ? queryWorkbookId
+          : routeId && routeId !== "new" && routeId !== "wb-default" && UUID_REGEX.test(routeId)
+            ? routeId
+            : DEFAULT_WORKBOOK_ID;
+
+      // Load workbook list for selector dropdown (HD-GD2-01)
+      if (typeof workbookService.list === "function") {
+        try {
+          const wbList = await workbookService.list();
+          if (!cancelled && Array.isArray(wbList)) {
+            setWorkbooks(wbList);
+            if (isNewRoute && !queryWorkbookId && wbList.length > 0) {
+              resolvedWbId = wbList[0].id;
+            }
+          }
+        } catch {
+          if (!cancelled) setWorkbooks([]);
+        }
+      }
+
+      // 1. If routeId is a UUID, check if it's an existing saved dashboard ID first
+      if (routeId && UUID_REGEX.test(routeId) && typeof vizService.getDashboard === "function") {
+        try {
+          const existing = await vizService.getDashboard(resolvedWbId, routeId);
+          if (!cancelled && existing) {
+            applyDashboardToState(existing);
+            resolvedWbId = existing.workbookId || resolvedWbId;
+          }
+        } catch {
+          // routeId may be a workbookId rather than a dashboardId; continue below
+        }
+      }
+
+      if (!cancelled) {
+        setActiveWorkbookId(resolvedWbId);
+      }
+
+      await loadWorkbookResources(resolvedWbId, () => cancelled);
     };
 
     void loadInitialData();
     return () => {
       cancelled = true;
     };
-  }, [routeId, isNewRoute, applyDashboardToState]);
+  }, [routeId, queryWorkbookId, isNewRoute, applyDashboardToState, loadWorkbookResources]);
+
+  const handleSelectWorkbook = async (nextWbId: string) => {
+    if (!nextWbId || nextWbId === activeWorkbookId) return;
+    setActiveWorkbookId(nextWbId);
+    setSavedDashboardId(null);
+    setTiles([]);
+    setActions([]);
+    setCrossFilter(null);
+    setGlobalFilters({});
+    setPast([]);
+    setFuture([]);
+    setSaveError(null);
+    await loadWorkbookResources(nextWbId);
+  };
 
   const handleUndo = useCallback(() => {
     if (past.length === 0) return;
@@ -398,10 +442,26 @@ export default function DashboardDesignerPage() {
   };
 
   const handleDeleteTile = (id: string) => {
+    const target = tiles.find((t) => t.id === id);
+    const nextTiles = tiles.filter((t) => t.id !== id);
     pushHistory();
-    setTiles((prev) => prev.filter((t) => t.id !== id));
+    setTiles(nextTiles);
     if (crossFilter?.sourceTileId === id) {
       setCrossFilter(null);
+    }
+    if (target?.tileType === "FILTER" && typeof target.config?.field === "string") {
+      const removedField = target.config.field;
+      const stillUsed = nextTiles.some(
+        (t) => t.tileType === "FILTER" && t.config?.field === removedField,
+      );
+      if (!stillUsed) {
+        setGlobalFilters((prev) => {
+          if (!(removedField in prev)) return prev;
+          const next = { ...prev };
+          delete next[removedField];
+          return next;
+        });
+      }
     }
   };
 
@@ -816,7 +876,10 @@ export default function DashboardDesignerPage() {
                     >
                       {/* Tile Header & Mini Toolbar */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-                        <div className="max-w-[200px] truncate text-xs font-semibold">
+                        <div
+                          className="max-w-[200px] truncate text-xs font-semibold"
+                          title={tile.title}
+                        >
                           {tile.title}
                         </div>
                         <div className="flex items-center gap-1">
@@ -935,6 +998,14 @@ export default function DashboardDesignerPage() {
                             onChangeFilterValue={(field, value) =>
                               setGlobalFilters((prev) => ({ ...prev, [field]: value }))
                             }
+                            onClearFilterField={(oldField) =>
+                              setGlobalFilters((prev) => {
+                                if (!(oldField in prev)) return prev;
+                                const next = { ...prev };
+                                delete next[oldField];
+                                return next;
+                              })
+                            }
                           />
                         ) : (
                           <div className="flex h-28 items-center justify-center rounded border border-dashed text-xs text-muted-foreground">
@@ -965,6 +1036,26 @@ export default function DashboardDesignerPage() {
             )}
           </div>
           <div className="mt-4 space-y-4">
+            <div>
+              <Label>Workbook nguồn dữ liệu</Label>
+              <Select
+                aria-label="Chọn Workbook"
+                className="w-full text-xs"
+                value={activeWorkbookId}
+                onChange={(e) => void handleSelectWorkbook(e.target.value)}
+              >
+                {workbooks.length === 0 ? (
+                  <option value={activeWorkbookId}>Workbook mặc định</option>
+                ) : (
+                  workbooks.map((wb) => (
+                    <option key={wb.id} value={wb.id}>
+                      {wb.name}
+                    </option>
+                  ))
+                )}
+              </Select>
+            </div>
+
             {savedDashboards.length > 0 && (
               <div>
                 <Label>Dashboard đã lưu</Label>
@@ -1211,6 +1302,7 @@ function GlobalFilterTileBody({
   globalFilters,
   onUpdateConfig,
   onChangeFilterValue,
+  onClearFilterField,
 }: {
   tile: DashboardTileDto;
   dimensionColumns: WorkbookColumnSchema[];
@@ -1218,6 +1310,7 @@ function GlobalFilterTileBody({
   globalFilters: Record<string, string>;
   onUpdateConfig: (patch: Record<string, unknown>) => void;
   onChangeFilterValue: (field: string, value: string) => void;
+  onClearFilterField: (field: string) => void;
 }) {
   const selectedField =
     (typeof tile.config?.field === "string" && tile.config.field) ||
@@ -1246,7 +1339,13 @@ function GlobalFilterTileBody({
           aria-label="Trường bộ lọc chung"
           className="mt-1 w-full text-xs"
           value={selectedField}
-          onChange={(e) => onUpdateConfig({ field: e.target.value })}
+          onChange={(e) => {
+            const nextField = e.target.value;
+            if (selectedField && selectedField !== nextField) {
+              onClearFilterField(selectedField);
+            }
+            onUpdateConfig({ field: nextField });
+          }}
         >
           {dimensionColumns.length === 0 ? (
             <option value="">Chưa có Dimension</option>
