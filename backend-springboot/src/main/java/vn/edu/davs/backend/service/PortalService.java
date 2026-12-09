@@ -23,4 +23,12 @@ public interface PortalService {
     List<SharedWithMeItemDto> listSharedWithMe(DavsUser actor);
 
     void recordRecentView(DavsUser actor, ResourceType resourceType, UUID resourceId);
+
+    default boolean isFavorite(DavsUser actor, ResourceType resourceType, UUID resourceId) {
+        return false;
+    }
+
+    default boolean isInDefaultProject(ResourceType resourceType, UUID resourceId) {
+        return false;
+    }
 }

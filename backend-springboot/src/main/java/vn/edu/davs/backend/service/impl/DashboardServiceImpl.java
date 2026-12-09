@@ -6,11 +6,14 @@ import vn.edu.davs.backend.dao.IWorkbookDao;
 import vn.edu.davs.backend.dao.VizRepository;
 import vn.edu.davs.backend.dto.AuditEvent;
 import vn.edu.davs.backend.dto.CreateDashboardRequest;
+import vn.edu.davs.backend.dto.DashboardActionDto;
 import vn.edu.davs.backend.dto.DashboardDto;
+import vn.edu.davs.backend.dto.DashboardTileDto;
 import vn.edu.davs.backend.dto.DashboardViewDto;
 import vn.edu.davs.backend.dto.QueryRequest;
 import vn.edu.davs.backend.dto.QueryResultDto;
 import vn.edu.davs.backend.dto.SaveDashboardRequest;
+import vn.edu.davs.backend.dto.SheetDto;
 import vn.edu.davs.backend.enu.Bucket;
 import vn.edu.davs.backend.enu.Capability;
 import vn.edu.davs.backend.enu.ErrorCode;
@@ -22,10 +25,12 @@ import java.io.InputStream;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -50,6 +55,14 @@ public class DashboardServiceImpl implements DashboardService {
             UUID.fromString("00000000-0000-0000-0000-000000000201");
 
     private static final long MAX_LAZY_EXTRACT_BYTES = 20L * 1024 * 1024;
+
+    private static final Set<Capability> DEFAULT_PROJECT_VIEWER_CAPABILITIES = EnumSet.of(
+            Capability.VIEW,
+            Capability.INTERACT,
+            Capability.FILTER,
+            Capability.DOWNLOAD,
+            Capability.COMMENT
+    );
 
 
     private final VizRepository vizRepository;
@@ -291,7 +304,8 @@ public class DashboardServiceImpl implements DashboardService {
         }
 
         ResourceRef dRef = new ResourceRef(ResourceType.DASHBOARD, dashboard.id());
-        if (!permissionService.can(actor, Capability.VIEW, dRef)) {
+        boolean inDefaultProject = isInDefaultProjectSafely(ResourceType.DASHBOARD, dashboard.id());
+        if (!hasCapability(actor, Capability.VIEW, dRef, inDefaultProject)) {
             throw new DavsException(ErrorCode.ERR_PRJ_03, "Bạn không có quyền xem dashboard này");
         }
 
@@ -302,15 +316,19 @@ public class DashboardServiceImpl implements DashboardService {
         String effectiveDefinition = resolveEffectiveDefinition(wb, dashboard.definition());
 
         boolean canView = true;
-        boolean canInteract = permissionService.can(actor, Capability.INTERACT, dRef);
-        boolean canFilter = permissionService.can(actor, Capability.FILTER, dRef);
-        boolean canDownload = permissionService.can(actor, Capability.DOWNLOAD, dRef);
-        boolean canComment = permissionService.can(actor, Capability.COMMENT, dRef);
-        boolean canWebEdit = permissionService.can(actor, Capability.WEB_EDIT, dRef);
+        boolean canInteract = hasCapability(actor, Capability.INTERACT, dRef, inDefaultProject);
+        boolean canFilter = hasCapability(actor, Capability.FILTER, dRef, inDefaultProject);
+        boolean canDownload = hasCapability(actor, Capability.DOWNLOAD, dRef, inDefaultProject);
+        boolean canComment = hasCapability(actor, Capability.COMMENT, dRef, inDefaultProject);
+        boolean canWebEdit = hasCapability(actor, Capability.WEB_EDIT, dRef, inDefaultProject);
 
         auditService.log(AuditEvent.of("DASHBOARD_VIEW", actor.getId(), actor.getEmail(),
                 "DASHBOARD", dashboard.id().toString()));
+        boolean isFavorite = isFavoriteSafely(actor, ResourceType.DASHBOARD, dashboard.id());
         recordRecentViewSafely(actor, ResourceType.DASHBOARD, dashboard.id());
+        List<DashboardTileDto> tiles = dashboard.tiles() != null ? dashboard.tiles() : List.of();
+        List<DashboardActionDto> actions = dashboard.actions() != null ? dashboard.actions() : List.of();
+        List<DashboardViewDto.SheetSummary> sheets = loadWorkbookSheets(dashboard.workbookId());
 
         return new DashboardViewDto(
                 dashboard.id(),
@@ -326,26 +344,33 @@ public class DashboardServiceImpl implements DashboardService {
                 canDownload,
                 canComment,
                 canWebEdit,
-                Collections.emptyMap()
+                Collections.emptyMap(),
+                isFavorite,
+                tiles,
+                sheets,
+                actions
         );
     }
 
     private DashboardViewDto buildWorkbookDashboardView(IWorkbookDao.WorkbookRow wb, DavsUser actor) {
         ResourceRef wbRef = ResourceRef.workbook(wb.id());
-        if (!permissionService.can(actor, Capability.VIEW, wbRef)) {
+        boolean inDefaultProject = isInDefaultProjectSafely(ResourceType.WORKBOOK, wb.id());
+        if (!hasCapability(actor, Capability.VIEW, wbRef, inDefaultProject)) {
             throw new DavsException(ErrorCode.ERR_PRJ_03, "Bạn không có quyền xem workbook này");
         }
-        boolean canInteract = permissionService.can(actor, Capability.INTERACT, wbRef);
-        boolean canFilter = permissionService.can(actor, Capability.FILTER, wbRef);
-        boolean canDownload = permissionService.can(actor, Capability.DOWNLOAD, wbRef);
-        boolean canComment = permissionService.can(actor, Capability.COMMENT, wbRef);
-        boolean canWebEdit = permissionService.can(actor, Capability.WEB_EDIT, wbRef);
+        boolean canInteract = hasCapability(actor, Capability.INTERACT, wbRef, inDefaultProject);
+        boolean canFilter = hasCapability(actor, Capability.FILTER, wbRef, inDefaultProject);
+        boolean canDownload = hasCapability(actor, Capability.DOWNLOAD, wbRef, inDefaultProject);
+        boolean canComment = hasCapability(actor, Capability.COMMENT, wbRef, inDefaultProject);
+        boolean canWebEdit = hasCapability(actor, Capability.WEB_EDIT, wbRef, inDefaultProject);
 
         auditService.log(AuditEvent.of("DASHBOARD_VIEW", actor.getId(), actor.getEmail(),
                 "WORKBOOK", wb.id().toString()));
+        boolean isFavorite = isFavoriteSafely(actor, ResourceType.WORKBOOK, wb.id());
         recordRecentViewSafely(actor, ResourceType.WORKBOOK, wb.id());
 
         String wbDef = resolveEffectiveDefinition(wb, null);
+        List<DashboardViewDto.SheetSummary> sheets = loadWorkbookSheets(wb.id());
 
         return new DashboardViewDto(
                 wb.id(),
@@ -361,8 +386,81 @@ public class DashboardServiceImpl implements DashboardService {
                 canDownload,
                 canComment,
                 canWebEdit,
-                Collections.emptyMap()
+                Collections.emptyMap(),
+                isFavorite,
+                List.of(),
+                sheets,
+                List.of()
         );
+    }
+
+    private boolean hasCapability(
+            DavsUser actor,
+            Capability capability,
+            ResourceRef ref,
+            boolean inDefaultProject
+    ) {
+        if (actor == null || actor.getSiteRole() == null || capability == null || ref == null) {
+            return false;
+        }
+        if (!actor.getSiteRole().supports(capability)) {
+            return false;
+        }
+        if (permissionService == null) {
+            return false;
+        }
+        if (permissionService.can(actor, capability, ref)) {
+            return true;
+        }
+        if (inDefaultProject && DEFAULT_PROJECT_VIEWER_CAPABILITIES.contains(capability)) {
+            return !permissionService.hasExplicitDeny(actor, capability, ref);
+        }
+        return false;
+    }
+
+    private boolean isInDefaultProjectSafely(ResourceType type, UUID resourceId) {
+        if (portalService == null || type == null || resourceId == null) {
+            return false;
+        }
+        try {
+            return portalService.isInDefaultProject(type, resourceId);
+        } catch (Exception ex) {
+            log.debug("Could not check default project flag for {} {}: {}", type, resourceId, ex.getMessage());
+            return false;
+        }
+    }
+
+    private boolean isFavoriteSafely(DavsUser actor, ResourceType type, UUID resourceId) {
+        if (portalService == null || actor == null || actor.getId() == null || type == null || resourceId == null) {
+            return false;
+        }
+        try {
+            return portalService.isFavorite(actor, type, resourceId);
+        } catch (Exception ex) {
+            log.debug("Could not check favorite status for {} {}: {}", type, resourceId, ex.getMessage());
+            return false;
+        }
+    }
+
+    private List<DashboardViewDto.SheetSummary> loadWorkbookSheets(UUID workbookId) {
+        if (vizRepository == null || workbookId == null) {
+            return List.of();
+        }
+        List<SheetDto> rawSheets = vizRepository.listSheets(workbookId);
+        if (rawSheets == null || rawSheets.isEmpty()) {
+            return List.of();
+        }
+        List<DashboardViewDto.SheetSummary> summaries = new ArrayList<>(rawSheets.size());
+        for (SheetDto sheet : rawSheets) {
+            if (sheet != null && sheet.id() != null) {
+                summaries.add(new DashboardViewDto.SheetSummary(
+                        sheet.id(),
+                        sheet.name(),
+                        sheet.config()
+                ));
+            }
+        }
+        return summaries;
     }
 
     private void recordRecentViewSafely(DavsUser actor, ResourceType type, UUID resourceId) {
@@ -444,8 +542,17 @@ public class DashboardServiceImpl implements DashboardService {
     @Override
     public QueryResultDto executeQuery(QueryRequest request, DavsUser actor) {
         if (request.dashboardId() != null) {
-            ResourceRef dRef = new ResourceRef(ResourceType.DASHBOARD, request.dashboardId());
-            if (!permissionService.can(actor, Capability.VIEW, dRef)) {
+            UUID targetId = request.dashboardId();
+            ResourceRef dRef = ResourceRef.dashboard(targetId);
+            boolean inDefaultDashboard = isInDefaultProjectSafely(ResourceType.DASHBOARD, targetId);
+            boolean allowed = hasCapability(actor, Capability.VIEW, dRef, inDefaultDashboard);
+            if (!allowed && dashboardRepository != null && workbookRepository != null
+                    && dashboardRepository.findById(targetId).isEmpty()
+                    && workbookRepository.findById(targetId).isPresent()) {
+                boolean inDefaultWb = isInDefaultProjectSafely(ResourceType.WORKBOOK, targetId);
+                allowed = hasCapability(actor, Capability.VIEW, ResourceRef.workbook(targetId), inDefaultWb);
+            }
+            if (!allowed) {
                 throw new DavsException(ErrorCode.ERR_PRJ_03, "Bạn không có quyền truy cập dữ liệu dashboard");
             }
         }

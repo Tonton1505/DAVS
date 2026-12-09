@@ -115,6 +115,27 @@ public class PortalServiceImpl implements PortalService {
         portalDao.upsertRecentView(actor.getId(), resourceType, resourceId);
     }
 
+    @Transactional(readOnly = true)
+    @Override
+    public boolean isFavorite(DavsUser actor, ResourceType resourceType, UUID resourceId) {
+        if (actor == null || actor.getId() == null || resourceType == null || resourceId == null) {
+            return false;
+        }
+        if (!SUPPORTED_TYPES.contains(resourceType)) {
+            return false;
+        }
+        return portalDao.existsFavorite(actor.getId(), resourceType, resourceId);
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public boolean isInDefaultProject(ResourceType resourceType, UUID resourceId) {
+        if (resourceType == null || resourceId == null || !SUPPORTED_TYPES.contains(resourceType)) {
+            return false;
+        }
+        return portalDao.isInDefaultProject(resourceType, resourceId);
+    }
+
     private DavsUser requireActor(DavsUser actor) {
         if (actor == null || actor.getId() == null) {
             throw new DavsException(ErrorCode.ERR_AUTH_05);

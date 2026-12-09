@@ -309,7 +309,7 @@ public class JdbcVizRepository implements VizRepository {
         String sql = """
                 SELECT id, workbook_id, name, description, size_type, width, height, tiles, actions, created_at, updated_at
                 FROM dashboards
-                WHERE workbook_id = ?
+                WHERE workbook_id = ? AND deleted_at IS NULL
                 ORDER BY lower(name) ASC
                 """;
         return jdbcTemplate.query(sql, this::mapDashboardRow, workbookId);
@@ -319,15 +319,15 @@ public class JdbcVizRepository implements VizRepository {
         String sql = """
                 SELECT id, workbook_id, name, description, size_type, width, height, tiles, actions, created_at, updated_at
                 FROM dashboards
-                WHERE id = ?
+                WHERE id = ? AND deleted_at IS NULL
                 """;
         return jdbcTemplate.query(sql, this::mapDashboardRow, id).stream().findFirst();
     }
 
     public boolean existsDashboardName(UUID workbookId, String name, UUID excludeId) {
         String sql = excludeId == null
-                ? "SELECT COUNT(*) FROM dashboards WHERE workbook_id = ? AND lower(name) = lower(?)"
-                : "SELECT COUNT(*) FROM dashboards WHERE workbook_id = ? AND lower(name) = lower(?) AND id <> ?";
+                ? "SELECT COUNT(*) FROM dashboards WHERE workbook_id = ? AND deleted_at IS NULL AND lower(name) = lower(?)"
+                : "SELECT COUNT(*) FROM dashboards WHERE workbook_id = ? AND deleted_at IS NULL AND lower(name) = lower(?) AND id <> ?";
         Integer count = excludeId == null
                 ? jdbcTemplate.queryForObject(sql, Integer.class, workbookId, name.trim())
                 : jdbcTemplate.queryForObject(sql, Integer.class, workbookId, name.trim(), excludeId);
@@ -361,7 +361,7 @@ public class JdbcVizRepository implements VizRepository {
                 UPDATE dashboards
                 SET name = ?, description = ?, size_type = ?, width = ?, height = ?,
                     tiles = ?::jsonb, actions = ?::jsonb, updated_at = ?
-                WHERE id = ?
+                WHERE id = ? AND deleted_at IS NULL
                 """;
         jdbcTemplate.update(sql, request.name().trim(), request.description(), request.sizeType(),
                 request.width(), request.height(), tilesJson, actionsJson, Timestamp.from(now), id);
@@ -374,7 +374,7 @@ public class JdbcVizRepository implements VizRepository {
 
     public boolean updateDashboardActions(UUID dashboardId, List<DashboardActionDto> actions) {
         String actionsJson = toJson(actions);
-        String sql = "UPDATE dashboards SET actions = ?::jsonb, updated_at = ? WHERE id = ?";
+        String sql = "UPDATE dashboards SET actions = ?::jsonb, updated_at = ? WHERE id = ? AND deleted_at IS NULL";
         return jdbcTemplate.update(sql, actionsJson, Timestamp.from(Instant.now()), dashboardId) > 0;
     }
 
