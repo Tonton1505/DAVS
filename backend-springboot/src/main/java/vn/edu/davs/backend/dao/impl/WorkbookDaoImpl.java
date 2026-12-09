@@ -67,7 +67,7 @@ public class WorkbookDaoImpl implements IWorkbookDao {
                 LEFT JOIN users u ON u.id = w.owner_id
                 LEFT JOIN workbook_versions v
                   ON v.workbook_id = w.id AND v.version_number = w.current_version
-                WHERE w.id = ? AND w.deleted_at IS NULL
+                WHERE w.id = ? AND w.deleted_at IS NULL AND p.deleted_at IS NULL
                 """;
         return jdbcTemplate.query(sql, (rs, rowNum) -> mapWorkbookRow(rs), workbookId)
                 .stream()

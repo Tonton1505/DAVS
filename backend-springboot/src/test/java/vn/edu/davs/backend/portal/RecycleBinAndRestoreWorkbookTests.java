@@ -27,6 +27,7 @@ import vn.edu.davs.backend.common.exception.GlobalExceptionHandler;
 import vn.edu.davs.backend.dao.IProjectDao;
 import vn.edu.davs.backend.dao.IRecycleBinDao;
 import vn.edu.davs.backend.dao.IWorkbookDao;
+import vn.edu.davs.backend.dao.impl.ProjectDaoImpl;
 import vn.edu.davs.backend.dao.impl.RecycleBinDaoImpl;
 import vn.edu.davs.backend.dao.impl.WorkbookDaoImpl;
 import vn.edu.davs.backend.dto.AuditEvent;
@@ -173,21 +174,36 @@ class RecycleBinAndRestoreWorkbookTests {
                 .andExpect(jsonPath("$[0].id").value(workbookId.toString()));
         verify(recycleBinDao).listDeletedItems(creator.getId());
 
+        currentActor = otherExplorer;
+        MvcResult explorerBinResult = mockMvc.perform(get("/api/v1/recycle-bin"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"))
+                .andReturn();
+        assertThat(explorerBinResult.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("Bạn không có quyền thực hiện thao tác này.");
+        verify(recycleBinDao, never()).listDeletedItems(otherExplorer.getId());
+
         currentActor = viewer;
-        mockMvc.perform(get("/api/v1/recycle-bin"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(0));
+        MvcResult viewerBinResult = mockMvc.perform(get("/api/v1/recycle-bin"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"))
+                .andReturn();
+        assertThat(viewerBinResult.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("Bạn không có quyền thực hiện thao tác này.");
         verify(recycleBinDao, never()).listDeletedItems(viewer.getId());
     }
 
     @Test
-    void restoreWorkbookRejectsViewerAndUnauthorizedExplorer() throws Exception {
+    void restoreWorkbookRejectsViewerExplorerAndUnauthorizedCreator() throws Exception {
         IWorkbookDao.WorkbookRow viewerOwnedWb = workbookRow(workbookId, projectId, "Viewer WB", viewer.getId());
 
         currentActor = viewer;
-        mockMvc.perform(post("/api/v1/workbooks/{id}/restore", workbookId))
+        MvcResult viewerRestoreResult = mockMvc.perform(post("/api/v1/workbooks/{id}/restore", workbookId))
                 .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"))
+                .andReturn();
+        assertThat(viewerRestoreResult.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("Bạn không có quyền thực hiện thao tác này.");
 
         lenient().when(workbookDao.findDeletedById(workbookId))
                 .thenReturn(Optional.of(new IWorkbookDao.DeletedWorkbookRow(
@@ -196,13 +212,29 @@ class RecycleBinAndRestoreWorkbookTests {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
 
+        // Even if EXPLORER owns the workbook, UC06 requires at least CREATOR
+        IWorkbookDao.WorkbookRow explorerOwnedWb =
+                workbookRow(workbookId, projectId, "Explorer WB", otherExplorer.getId());
+        lenient().when(workbookDao.findDeletedById(workbookId))
+                .thenReturn(Optional.of(new IWorkbookDao.DeletedWorkbookRow(
+                        explorerOwnedWb, Instant.now().minus(1, ChronoUnit.DAYS))));
+        currentActor = otherExplorer;
+        MvcResult explorerRestoreResult = mockMvc.perform(post("/api/v1/workbooks/{id}/restore", workbookId))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"))
+                .andReturn();
+        assertThat(explorerRestoreResult.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("Bạn không có quyền thực hiện thao tác này.");
+
+        // Non-owner CREATOR without project DELETE capability is still rejected with 403
+        DavsUser otherCreator = DavsUser.of(UUID.randomUUID(), "creator2@davs.vn", "Creator 2", SiteRole.CREATOR);
         IWorkbookDao.WorkbookRow creatorOwnedWb = workbookRow(workbookId, projectId, "Sales", creator.getId());
         when(workbookDao.findDeletedById(workbookId))
                 .thenReturn(Optional.of(new IWorkbookDao.DeletedWorkbookRow(
                         creatorOwnedWb, Instant.now().minus(1, ChronoUnit.DAYS))));
-        when(permissionService.can(otherExplorer, Capability.DELETE, ResourceRef.project(projectId))).thenReturn(false);
+        when(permissionService.can(otherCreator, Capability.DELETE, ResourceRef.project(projectId))).thenReturn(false);
 
-        currentActor = otherExplorer;
+        currentActor = otherCreator;
         mockMvc.perform(post("/api/v1/workbooks/{id}/restore", workbookId))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
@@ -321,6 +353,65 @@ class RecycleBinAndRestoreWorkbookTests {
                 .contains("SET deleted_at = NULL")
                 .contains("id = ?")
                 .contains("deleted_at IS NOT NULL");
+
+        JdbcTemplate activeFindJdbc = mock(JdbcTemplate.class);
+        WorkbookDaoImpl activeWbDao = new WorkbookDaoImpl(activeFindJdbc, null);
+        when(activeFindJdbc.query(anyString(), any(RowMapper.class), eq(workbookId))).thenReturn(List.of());
+        activeWbDao.findById(workbookId);
+        ArgumentCaptor<String> findByIdSql = ArgumentCaptor.forClass(String.class);
+        verify(activeFindJdbc).query(findByIdSql.capture(), any(RowMapper.class), eq(workbookId));
+        assertThat(findByIdSql.getValue())
+                .contains("w.deleted_at IS NULL")
+                .contains("p.deleted_at IS NULL");
+
+        JdbcTemplate projectJdbc = mock(JdbcTemplate.class);
+        ProjectDaoImpl projectDaoImpl = new ProjectDaoImpl(projectJdbc);
+        projectDaoImpl.softDeleteProject(projectId);
+        ArgumentCaptor<String> softDeleteSqls = ArgumentCaptor.forClass(String.class);
+        verify(projectJdbc, org.mockito.Mockito.times(2)).update(softDeleteSqls.capture(), eq(projectId));
+        assertThat(softDeleteSqls.getAllValues().get(1))
+                .contains("WITH RECURSIVE subtree")
+                .contains("UPDATE workbooks")
+                .contains("WHERE project_id IN (SELECT id FROM subtree) AND deleted_at IS NULL");
+
+        JdbcTemplate projectRestoreJdbc = mock(JdbcTemplate.class);
+        ProjectDaoImpl projectRestoreDaoImpl = new ProjectDaoImpl(projectRestoreJdbc);
+        projectRestoreDaoImpl.restoreProject(projectId);
+        ArgumentCaptor<String> restoreProjectSqls = ArgumentCaptor.forClass(String.class);
+        verify(projectRestoreJdbc, org.mockito.Mockito.times(2))
+                .update(restoreProjectSqls.capture(), eq(projectId));
+        assertThat(restoreProjectSqls.getAllValues().get(1))
+                .contains("WITH RECURSIVE subtree")
+                .contains("UPDATE workbooks")
+                .contains("WHERE project_id IN (SELECT id FROM subtree) AND deleted_at IS NOT NULL");
+    }
+
+    @Test
+    void retentionThresholdUsesExactInstantPrecisionNotTruncatedDays() throws Exception {
+        Instant expiredByOneHour = Instant.now().minus(30, ChronoUnit.DAYS).minus(1, ChronoUnit.HOURS);
+        Instant validWithinOneHour = Instant.now().minus(29, ChronoUnit.DAYS).minus(23, ChronoUnit.HOURS);
+        UUID validWbId = UUID.randomUUID();
+
+        IRecycleBinDao.RecycleBinRow expiredRow = new IRecycleBinDao.RecycleBinRow(
+                "WORKBOOK", workbookId, "Expired By 1h", "Default", expiredByOneHour, creator.getId(), "Creator"
+        );
+        IRecycleBinDao.RecycleBinRow validRow = new IRecycleBinDao.RecycleBinRow(
+                "WORKBOOK", validWbId, "Still Valid", "Default", validWithinOneHour, creator.getId(), "Creator"
+        );
+        when(recycleBinDao.listDeletedItems(null)).thenReturn(List.of(validRow, expiredRow));
+
+        currentActor = admin;
+        mockMvc.perform(get("/api/v1/recycle-bin"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(validWbId.toString()));
+
+        IWorkbookDao.WorkbookRow wb = workbookRow(workbookId, projectId, "Expired By 1h", creator.getId());
+        when(workbookDao.findDeletedById(workbookId))
+                .thenReturn(Optional.of(new IWorkbookDao.DeletedWorkbookRow(wb, expiredByOneHour)));
+        mockMvc.perform(post("/api/v1/workbooks/{id}/restore", workbookId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-09"));
     }
 
     private IWorkbookDao.WorkbookRow workbookRow(UUID id, UUID prjId, String name, UUID ownerId) {

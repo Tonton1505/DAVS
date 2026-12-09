@@ -17,8 +17,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,6 +38,7 @@ import vn.edu.davs.backend.dto.WorkbookVersionDto;
 import vn.edu.davs.backend.enu.Bucket;
 import vn.edu.davs.backend.enu.Capability;
 import vn.edu.davs.backend.enu.ErrorCode;
+import vn.edu.davs.backend.enu.ResourceType;
 import vn.edu.davs.backend.enu.SettingKey;
 import vn.edu.davs.backend.enu.SiteRole;
 import vn.edu.davs.backend.model.DavsUser;
@@ -45,6 +46,7 @@ import vn.edu.davs.backend.model.ResourceRef;
 import vn.edu.davs.backend.model.StoredObject;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.PermissionService;
+import vn.edu.davs.backend.service.PortalService;
 import vn.edu.davs.backend.service.ProjectService;
 import vn.edu.davs.backend.service.SettingsService;
 import vn.edu.davs.backend.service.StorageService;
@@ -53,7 +55,6 @@ import vn.edu.davs.backend.util.FileUtil;
 import vn.edu.davs.backend.util.WorkbookDataExtractor;
 
 @Slf4j
-@RequiredArgsConstructor
 @Service
 public class WorkbookServiceImpl implements WorkbookService {
 
@@ -92,6 +93,52 @@ public class WorkbookServiceImpl implements WorkbookService {
     private final SettingsService settingsService;
 
     private final AuditService auditService;
+
+    private final PortalService portalService;
+
+
+    @Autowired
+    public WorkbookServiceImpl(
+            IWorkbookDao workbookRepository,
+            IProjectDao projectRepository,
+            ProjectService projectService,
+            PermissionService permissionService,
+            StorageService storageService,
+            SettingsService settingsService,
+            AuditService auditService,
+            PortalService portalService
+    ) {
+        this.workbookRepository = workbookRepository;
+        this.projectRepository = projectRepository;
+        this.projectService = projectService;
+        this.permissionService = permissionService;
+        this.storageService = storageService;
+        this.settingsService = settingsService;
+        this.auditService = auditService;
+        this.portalService = portalService;
+    }
+
+
+    public WorkbookServiceImpl(
+            IWorkbookDao workbookRepository,
+            IProjectDao projectRepository,
+            ProjectService projectService,
+            PermissionService permissionService,
+            StorageService storageService,
+            SettingsService settingsService,
+            AuditService auditService
+    ) {
+        this(
+                workbookRepository,
+                projectRepository,
+                projectService,
+                permissionService,
+                storageService,
+                settingsService,
+                auditService,
+                null
+        );
+    }
 
 
     @Transactional
@@ -251,6 +298,7 @@ public class WorkbookServiceImpl implements WorkbookService {
     public WorkbookDto getWorkbook(UUID workbookId, DavsUser actor) {
         IWorkbookDao.WorkbookRow row = getWorkbookRowOrThrow(workbookId);
         requireViewPermission(actor, row);
+        recordRecentViewSafely(actor, row.id());
         return workbookRepository.toDto(row);
     }
 
@@ -260,6 +308,7 @@ public class WorkbookServiceImpl implements WorkbookService {
     public WorkbookDatasetDto getWorkbookDataset(UUID workbookId, DavsUser actor) {
         IWorkbookDao.WorkbookRow workbook = getWorkbookRowOrThrow(workbookId);
         requireViewPermission(actor, workbook);
+        recordRecentViewSafely(actor, workbook.id());
 
         String fallbackFileName = workbook.fileName() != null ? workbook.fileName() : "";
 
@@ -502,7 +551,10 @@ public class WorkbookServiceImpl implements WorkbookService {
     @Transactional
     @Override
     public WorkbookDto restoreWorkbook(UUID workbookId, DavsUser actor) {
-        if (actor == null || actor.getId() == null || actor.getSiteRole() == SiteRole.VIEWER) {
+        if (actor == null
+                || actor.getId() == null
+                || actor.getSiteRole() == null
+                || !actor.getSiteRole().isAtLeast(SiteRole.CREATOR)) {
             throw new DavsException(ErrorCode.ERR_PRJ_03);
         }
         IWorkbookDao.DeletedWorkbookRow deletedRow = workbookRepository.findDeletedById(workbookId)
@@ -523,8 +575,8 @@ public class WorkbookServiceImpl implements WorkbookService {
         int retentionDays = settingsService != null
                 ? settingsService.getInt(SettingKey.TRASH_RETENTION_DAYS)
                 : 30;
-        if (deletedRow.deletedAt() != null
-                && Duration.between(deletedRow.deletedAt(), Instant.now()).toDays() > retentionDays) {
+        Instant retentionCutoff = Instant.now().minus(Duration.ofDays(retentionDays));
+        if (deletedRow.deletedAt() != null && deletedRow.deletedAt().isBefore(retentionCutoff)) {
             throw new DavsException(ErrorCode.ERR_PRJ_09);
         }
 
@@ -691,6 +743,18 @@ public class WorkbookServiceImpl implements WorkbookService {
     private void requireViewPermission(DavsUser actor, IWorkbookDao.WorkbookRow row) {
         if (!canViewWorkbook(actor, row)) {
             throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+    }
+
+
+    private void recordRecentViewSafely(DavsUser actor, UUID workbookId) {
+        if (portalService == null || actor == null || actor.getId() == null || workbookId == null) {
+            return;
+        }
+        try {
+            portalService.recordRecentView(actor, ResourceType.WORKBOOK, workbookId);
+        } catch (Exception ex) {
+            log.debug("Could not record recent view for WORKBOOK {}: {}", workbookId, ex.getMessage());
         }
     }
 

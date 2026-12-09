@@ -11,7 +11,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,24 +36,39 @@ import org.springframework.web.method.support.HandlerMethodArgumentResolver;
 import org.springframework.web.method.support.ModelAndViewContainer;
 import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.common.exception.GlobalExceptionHandler;
+import vn.edu.davs.backend.dao.GroupMembershipProvider;
 import vn.edu.davs.backend.dao.IDashboardDao;
 import vn.edu.davs.backend.dao.IPortalDao;
+import vn.edu.davs.backend.dao.IProjectDao;
 import vn.edu.davs.backend.dao.IWorkbookDao;
+import vn.edu.davs.backend.dao.PermissionRuleStore;
+import vn.edu.davs.backend.dao.ResourceMetadataResolver;
 import vn.edu.davs.backend.dao.impl.PortalDaoImpl;
 import vn.edu.davs.backend.dto.DashboardDto;
 import vn.edu.davs.backend.dto.PortalResourceItemDto;
+import vn.edu.davs.backend.dto.ProjectDto;
+import vn.edu.davs.backend.dto.WorkbookDto;
 import vn.edu.davs.backend.enu.Capability;
-import vn.edu.davs.backend.enu.ErrorCode;
+import vn.edu.davs.backend.enu.Effect;
+import vn.edu.davs.backend.enu.PermissionMode;
 import vn.edu.davs.backend.enu.ResourceType;
 import vn.edu.davs.backend.enu.SiteRole;
+import vn.edu.davs.backend.enu.SubjectType;
 import vn.edu.davs.backend.model.DavsUser;
+import vn.edu.davs.backend.model.PermissionRule;
+import vn.edu.davs.backend.model.ResourceMetadata;
 import vn.edu.davs.backend.model.ResourceRef;
 import vn.edu.davs.backend.rest.impl.PortalRestImpl;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.PermissionService;
 import vn.edu.davs.backend.service.PortalService;
+import vn.edu.davs.backend.service.ProjectService;
+import vn.edu.davs.backend.service.SettingsService;
+import vn.edu.davs.backend.service.StorageService;
 import vn.edu.davs.backend.service.impl.DashboardServiceImpl;
+import vn.edu.davs.backend.service.impl.PermissionServiceImpl;
 import vn.edu.davs.backend.service.impl.PortalServiceImpl;
+import vn.edu.davs.backend.service.impl.WorkbookServiceImpl;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -233,9 +250,8 @@ class PortalFavoritesAndRecentsTests {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ERR-HTTP-404"));
 
-        lenient().doThrow(new DavsException(ErrorCode.ERR_PRJ_03))
-                .when(permissionService)
-                .require(userB, Capability.VIEW, new ResourceRef(ResourceType.DASHBOARD, dashboardId));
+        when(permissionService.can(userB, Capability.VIEW, new ResourceRef(ResourceType.DASHBOARD, dashboardId)))
+                .thenReturn(false);
 
         currentActor = userB;
         String forbiddenBody = """
@@ -285,15 +301,354 @@ class PortalFavoritesAndRecentsTests {
 
         IPortalDao spyDao = mock(IPortalDao.class);
         PortalServiceImpl serviceWithMock = new PortalServiceImpl(spyDao, permissionService);
-        when(spyDao.listRecents(userA.getId(), 100)).thenReturn(List.of(
-                new PortalResourceItemDto("WORKBOOK", workbookId, "Online Retail", "Default",
-                        Instant.now(), Instant.now()),
-                new PortalResourceItemDto("PROJECT", projectId, "Marketing", "Root",
-                        Instant.now(), Instant.now())
+        when(spyDao.listRecentRows(userA.getId(), 100)).thenReturn(List.of(
+                new IPortalDao.PortalResourceRow(
+                        new PortalResourceItemDto("WORKBOOK", workbookId, "Online Retail", "Default",
+                                Instant.now(), Instant.now()),
+                        false
+                ),
+                new IPortalDao.PortalResourceRow(
+                        new PortalResourceItemDto("PROJECT", projectId, "Marketing", "Root",
+                                Instant.now(), Instant.now()),
+                        false
+                )
         ));
         assertThat(serviceWithMock.listRecents(userA, 500)).hasSize(2);
         assertThat(serviceWithMock.listRecents(userA, 1)).hasSize(1);
-        verify(spyDao, org.mockito.Mockito.times(2)).listRecents(userA.getId(), 100);
+        verify(spyDao, org.mockito.Mockito.times(2)).listRecentRows(userA.getId(), 100);
+    }
+
+    @Test
+    void defaultProjectResourcesAllowNonAdminFavoritesAndRecentsUnlessExplicitlyDeniedWithRealPermissionService()
+            throws Exception {
+        UUID adminId = UUID.randomUUID();
+        DavsUser viewer = DavsUser.of(UUID.randomUUID(), "viewer@davs.local", "Viewer", SiteRole.VIEWER);
+        DavsUser explorer = DavsUser.of(UUID.randomUUID(), "explorer@davs.local", "Explorer", SiteRole.EXPLORER);
+        DavsUser creator = DavsUser.of(UUID.randomUUID(), "creator@davs.local", "Creator", SiteRole.CREATOR);
+        UUID restrictedGroupId = UUID.randomUUID();
+
+        UUID defaultProjectId = UUID.randomUUID();
+        UUID defaultWorkbookId = UUID.randomUUID();
+        UUID defaultDashboardId = UUID.randomUUID();
+        UUID privateProjectId = UUID.randomUUID();
+        UUID privateWorkbookId = UUID.randomUUID();
+
+        List<PermissionRule> rules = new ArrayList<>();
+        PermissionRuleStore realRuleStore = (resource, uid, groupIds) -> rules.stream()
+                .filter(r -> r.resourceType() == resource.type() && r.resourceId().equals(resource.id()))
+                .filter(r -> (r.subjectType() == SubjectType.USER && r.subjectId().equals(uid))
+                        || (r.subjectType() == SubjectType.GROUP && groupIds.contains(r.subjectId())))
+                .toList();
+        GroupMembershipProvider realGroupProvider = uid ->
+                viewer.getId().equals(uid) ? Set.of(restrictedGroupId) : Set.of();
+
+        Map<ResourceRef, ResourceMetadata> metadata = new HashMap<>();
+        metadata.put(ResourceRef.project(defaultProjectId), new ResourceMetadata(
+                ResourceRef.project(defaultProjectId), adminId, null, PermissionMode.CUSTOM));
+        metadata.put(ResourceRef.workbook(defaultWorkbookId), new ResourceMetadata(
+                ResourceRef.workbook(defaultWorkbookId), adminId,
+                ResourceRef.project(defaultProjectId), PermissionMode.INHERIT));
+        metadata.put(ResourceRef.dashboard(defaultDashboardId), new ResourceMetadata(
+                ResourceRef.dashboard(defaultDashboardId), adminId,
+                ResourceRef.workbook(defaultWorkbookId), PermissionMode.INHERIT));
+        metadata.put(ResourceRef.project(privateProjectId), new ResourceMetadata(
+                ResourceRef.project(privateProjectId), adminId, null, PermissionMode.CUSTOM));
+        metadata.put(ResourceRef.workbook(privateWorkbookId), new ResourceMetadata(
+                ResourceRef.workbook(privateWorkbookId), adminId,
+                ResourceRef.project(privateProjectId), PermissionMode.INHERIT));
+
+        PermissionServiceImpl realPermissionService = new PermissionServiceImpl(
+                realRuleStore,
+                realGroupProvider,
+                List.of(
+                        resolverOf(ResourceType.PROJECT, metadata),
+                        resolverOf(ResourceType.WORKBOOK, metadata),
+                        resolverOf(ResourceType.DASHBOARD, metadata)
+                )
+        );
+
+        InMemoryPortalDao realFlowDao = new InMemoryPortalDao();
+        Instant updatedAt = Instant.parse("2026-12-08T10:00:00Z");
+        realFlowDao.putResource(ResourceType.PROJECT, defaultProjectId, "Default", null, updatedAt, true);
+        realFlowDao.putResource(ResourceType.WORKBOOK, defaultWorkbookId, "Online Retail", "Default", updatedAt, true);
+        realFlowDao.putResource(ResourceType.DASHBOARD, defaultDashboardId, "Retail Overview", "Default", updatedAt,
+                true);
+        realFlowDao.putResource(ResourceType.PROJECT, privateProjectId, "Private Finance", null, updatedAt, false);
+        realFlowDao.putResource(ResourceType.WORKBOOK, privateWorkbookId, "Secret Budget", "Private Finance",
+                updatedAt, false);
+
+        PortalServiceImpl realPortalService = new PortalServiceImpl(realFlowDao, realPermissionService);
+        DavsUser[] activePrincipal = new DavsUser[] {viewer};
+        MockMvc realMvc = MockMvcBuilders.standaloneSetup(new PortalRestImpl(realPortalService))
+                .setControllerAdvice(new GlobalExceptionHandler())
+                .setCustomArgumentResolvers(new HandlerMethodArgumentResolver() {
+                    @Override
+                    public boolean supportsParameter(MethodParameter parameter) {
+                        return parameter.hasParameterAnnotation(AuthenticationPrincipal.class)
+                                && DavsUser.class.isAssignableFrom(parameter.getParameterType());
+                    }
+
+                    @Override
+                    public Object resolveArgument(
+                            MethodParameter parameter,
+                            ModelAndViewContainer mavContainer,
+                            NativeWebRequest webRequest,
+                            WebDataBinderFactory binderFactory
+                    ) {
+                        return activePrincipal[0];
+                    }
+                })
+                .build();
+
+        // 1. Viewer / Explorer / Creator can favorite & list Default project, Workbook, and Dashboard with empty rules
+        for (DavsUser nonAdmin : List.of(viewer, explorer, creator)) {
+            activePrincipal[0] = nonAdmin;
+            realMvc.perform(post("/api/v1/favorites/toggle")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"resourceType\":\"PROJECT\",\"resourceId\":\"" + defaultProjectId + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.favorited").value(true));
+
+            realMvc.perform(post("/api/v1/favorites/toggle")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"resourceType\":\"WORKBOOK\",\"resourceId\":\"" + defaultWorkbookId + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.favorited").value(true));
+
+            realMvc.perform(post("/api/v1/favorites/toggle")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"resourceType\":\"DASHBOARD\",\"resourceId\":\"" + defaultDashboardId + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.favorited").value(true));
+
+            realPortalService.recordRecentView(nonAdmin, ResourceType.WORKBOOK, defaultWorkbookId);
+            realPortalService.recordRecentView(nonAdmin, ResourceType.WORKBOOK, privateWorkbookId);
+
+            realMvc.perform(get("/api/v1/favorites"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(3));
+
+            realMvc.perform(get("/api/v1/recents"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].resourceId").value(defaultWorkbookId.toString()));
+        }
+
+        // 2. Viewer is still denied (403 ERR-PRJ-03) on a non-default private workbook without ALLOW rule
+        activePrincipal[0] = viewer;
+        realMvc.perform(post("/api/v1/favorites/toggle")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resourceType\":\"WORKBOOK\",\"resourceId\":\"" + privateWorkbookId + "\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
+
+        // 3. Explicit DENY VIEW (on Default project via group) overrides Default visibility for Viewer
+        rules.add(new PermissionRule(
+                UUID.randomUUID(),
+                SubjectType.GROUP,
+                restrictedGroupId,
+                ResourceType.PROJECT,
+                defaultProjectId,
+                Capability.VIEW,
+                Effect.DENY
+        ));
+
+        realMvc.perform(get("/api/v1/favorites"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        realMvc.perform(get("/api/v1/recents"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        // Unfavoriting existing star still succeeds, then re-favoriting under DENY VIEW is rejected with 403
+        realMvc.perform(post("/api/v1/favorites/toggle")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resourceType\":\"WORKBOOK\",\"resourceId\":\"" + defaultWorkbookId + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.favorited").value(false));
+
+        realMvc.perform(post("/api/v1/favorites/toggle")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"resourceType\":\"WORKBOOK\",\"resourceId\":\"" + defaultWorkbookId + "\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
+
+        // Explorer (not in restrictedGroupId) is unaffected by Viewer's group DENY rule
+        activePrincipal[0] = explorer;
+        realMvc.perform(get("/api/v1/favorites"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3));
+    }
+
+    @Test
+    void listRecentsAndFavoritesAvoidNPlusOneByCachingGroupAndParentLookupsAndStoppingEarly() throws Exception {
+        UUID adminId = UUID.randomUUID();
+        UUID defaultProjectId = UUID.randomUUID();
+        DavsUser viewer = DavsUser.of(UUID.randomUUID(), "viewer-perf@davs.local", "Viewer Perf", SiteRole.VIEWER);
+
+        AtomicInteger groupLookupCount = new AtomicInteger();
+        AtomicInteger projectMetaLookupCount = new AtomicInteger();
+        AtomicInteger workbookMetaLookupCount = new AtomicInteger();
+        AtomicInteger projectRuleLookupCount = new AtomicInteger();
+
+        Map<ResourceRef, ResourceMetadata> metadata = new HashMap<>();
+        metadata.put(ResourceRef.project(defaultProjectId), new ResourceMetadata(
+                ResourceRef.project(defaultProjectId), adminId, null, PermissionMode.CUSTOM));
+
+        InMemoryPortalDao perfDao = new InMemoryPortalDao();
+        Instant baseTime = Instant.parse("2026-12-08T10:00:00Z");
+        List<UUID> workbookIds = new ArrayList<>();
+        for (int i = 0; i < 25; i++) {
+            UUID wbId = UUID.randomUUID();
+            workbookIds.add(wbId);
+            metadata.put(ResourceRef.workbook(wbId), new ResourceMetadata(
+                    ResourceRef.workbook(wbId), adminId,
+                    ResourceRef.project(defaultProjectId), PermissionMode.INHERIT));
+            perfDao.putResource(ResourceType.WORKBOOK, wbId, "Workbook " + i, "Default", baseTime, true);
+            perfDao.upsertRecentView(viewer.getId(), ResourceType.WORKBOOK, wbId);
+            if (i < 10) {
+                perfDao.insertFavorite(viewer.getId(), ResourceType.WORKBOOK, wbId);
+            }
+        }
+
+        GroupMembershipProvider countingGroupProvider = uid -> {
+            groupLookupCount.incrementAndGet();
+            return Set.of();
+        };
+        PermissionRuleStore countingRuleStore = (resource, uid, groupIds) -> {
+            if (ResourceRef.project(defaultProjectId).equals(resource)) {
+                projectRuleLookupCount.incrementAndGet();
+            }
+            return List.of();
+        };
+        ResourceMetadataResolver countingProjectResolver = new ResourceMetadataResolver() {
+            @Override
+            public ResourceType supports() {
+                return ResourceType.PROJECT;
+            }
+
+            @Override
+            public Optional<ResourceMetadata> resolve(UUID resourceId) {
+                projectMetaLookupCount.incrementAndGet();
+                return Optional.ofNullable(metadata.get(ResourceRef.project(resourceId)));
+            }
+        };
+        ResourceMetadataResolver countingWorkbookResolver = new ResourceMetadataResolver() {
+            @Override
+            public ResourceType supports() {
+                return ResourceType.WORKBOOK;
+            }
+
+            @Override
+            public Optional<ResourceMetadata> resolve(UUID resourceId) {
+                workbookMetaLookupCount.incrementAndGet();
+                return Optional.ofNullable(metadata.get(ResourceRef.workbook(resourceId)));
+            }
+        };
+
+        PermissionServiceImpl realPermissionService = new PermissionServiceImpl(
+                countingRuleStore,
+                countingGroupProvider,
+                List.of(countingProjectResolver, countingWorkbookResolver)
+        );
+        PortalServiceImpl perfPortalService = new PortalServiceImpl(perfDao, realPermissionService);
+
+        List<PortalResourceItemDto> recents = perfPortalService.listRecents(viewer, 5);
+        assertThat(recents).hasSize(5);
+        assertThat(groupLookupCount.get()).isEqualTo(1);
+        assertThat(projectMetaLookupCount.get()).isEqualTo(1);
+        assertThat(projectRuleLookupCount.get()).isEqualTo(1);
+        assertThat(workbookMetaLookupCount.get()).isEqualTo(5);
+
+        List<PortalResourceItemDto> favorites = perfPortalService.listFavorites(viewer);
+        assertThat(favorites).hasSize(10);
+        assertThat(groupLookupCount.get()).isEqualTo(2);
+        assertThat(projectMetaLookupCount.get()).isEqualTo(2);
+        assertThat(projectRuleLookupCount.get()).isEqualTo(2);
+        assertThat(workbookMetaLookupCount.get()).isEqualTo(15);
+    }
+
+    @Test
+    void openingWorkbookOrDatasetRecordsRecentViewSafelyOnlyWhenAuthorized() {
+        IWorkbookDao mockWorkbookDao = mock(IWorkbookDao.class);
+        IProjectDao mockProjectDao = mock(IProjectDao.class);
+        ProjectService mockProjectService = mock(ProjectService.class);
+        StorageService mockStorageService = mock(StorageService.class);
+        SettingsService mockSettingsService = mock(SettingsService.class);
+        AuditService mockAuditService = mock(AuditService.class);
+        PortalService mockPortalService = mock(PortalService.class);
+
+        WorkbookServiceImpl wbService = new WorkbookServiceImpl(
+                mockWorkbookDao,
+                mockProjectDao,
+                mockProjectService,
+                permissionService,
+                mockStorageService,
+                mockSettingsService,
+                mockAuditService,
+                mockPortalService
+        );
+
+        UUID wbId = UUID.randomUUID();
+        UUID prjId = UUID.randomUUID();
+        Instant now = Instant.now();
+        IWorkbookDao.WorkbookRow wbRow = new IWorkbookDao.WorkbookRow(
+                wbId, prjId, "Default", "Studio Workbook", "Desc",
+                1, userA.getId(), "Alice", "IMPORTED", false, 1024L,
+                "studio.csv", now, now
+        );
+        WorkbookDto wbDto = new WorkbookDto(
+                wbId, prjId, "Default", "Studio Workbook", "Desc",
+                1, userA.getId(), "Alice", "IMPORTED", false, 1024L,
+                "studio.csv", List.of(), now, now
+        );
+        when(mockWorkbookDao.findById(wbId)).thenReturn(Optional.of(wbRow));
+        when(mockWorkbookDao.toDto(wbRow)).thenReturn(wbDto);
+        when(mockWorkbookDao.findVersion(wbId, 1, 1)).thenReturn(Optional.empty());
+        when(mockWorkbookDao.findDefinitionById(wbId)).thenReturn(Optional.empty());
+
+        assertThat(wbService.getWorkbook(wbId, userA)).isEqualTo(wbDto);
+        verify(mockPortalService).recordRecentView(userA, ResourceType.WORKBOOK, wbId);
+
+        assertThat(wbService.getWorkbookDataset(wbId, userA)).isNotNull();
+        verify(mockPortalService, org.mockito.Mockito.times(2))
+                .recordRecentView(userA, ResourceType.WORKBOOK, wbId);
+
+        doThrow(new RuntimeException("Simulated recent-view failure"))
+                .when(mockPortalService)
+                .recordRecentView(userA, ResourceType.WORKBOOK, wbId);
+        assertThat(wbService.getWorkbook(wbId, userA)).isEqualTo(wbDto);
+        assertThat(wbService.getWorkbookDataset(wbId, userA)).isNotNull();
+
+        ProjectDto privateProject = new ProjectDto(
+                prjId, "Private", "Desc", null, userA.getId(), "CUSTOMIZABLE", false, 1, now, now
+        );
+        when(mockProjectDao.findById(prjId)).thenReturn(Optional.of(privateProject));
+        when(permissionService.can(userB, Capability.VIEW, ResourceRef.workbook(wbId))).thenReturn(false);
+
+        assertThatThrownBy(() -> wbService.getWorkbook(wbId, userB))
+                .isInstanceOf(DavsException.class);
+        assertThatThrownBy(() -> wbService.getWorkbookDataset(wbId, userB))
+                .isInstanceOf(DavsException.class);
+        verify(mockPortalService, never()).recordRecentView(eq(userB), any(), any());
+    }
+
+    private ResourceMetadataResolver resolverOf(
+            ResourceType type,
+            Map<ResourceRef, ResourceMetadata> metadata
+    ) {
+        return new ResourceMetadataResolver() {
+            @Override
+            public ResourceType supports() {
+                return type;
+            }
+
+            @Override
+            public Optional<ResourceMetadata> resolve(UUID resourceId) {
+                return Optional.ofNullable(metadata.get(new ResourceRef(type, resourceId)));
+            }
+        };
     }
 
     @Test
@@ -377,7 +732,8 @@ class PortalFavoritesAndRecentsTests {
         assertThat(favSqlCaptor.getValue())
                 .contains("p.deleted_at IS NULL")
                 .contains("w.deleted_at IS NULL")
-                .contains("d.deleted_at IS NULL");
+                .contains("d.deleted_at IS NULL")
+                .contains("in_default_project");
 
         when(jdbcTemplate.query(anyString(), any(RowMapper.class), eq(userA.getId()), anyInt())).thenReturn(List.of());
         daoImpl.listRecents(userA.getId(), 20);
@@ -387,7 +743,14 @@ class PortalFavoritesAndRecentsTests {
                 .contains("p.deleted_at IS NULL")
                 .contains("w.deleted_at IS NULL")
                 .contains("d.deleted_at IS NULL")
+                .contains("in_default_project")
                 .containsIgnoringCase("ORDER BY r.viewed_at DESC");
+
+        when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), eq(workbookId))).thenReturn(1);
+        assertThat(daoImpl.isInDefaultProject(ResourceType.WORKBOOK, workbookId)).isTrue();
+        ArgumentCaptor<String> defaultSqlCaptor = ArgumentCaptor.forClass(String.class);
+        verify(jdbcTemplate).queryForObject(defaultSqlCaptor.capture(), eq(Integer.class), eq(workbookId));
+        assertThat(defaultSqlCaptor.getValue()).contains("p.is_default = TRUE");
     }
 
     private static final class InMemoryPortalDao implements IPortalDao {
@@ -395,7 +758,14 @@ class PortalFavoritesAndRecentsTests {
         private record ResourceKey(ResourceType type, UUID id) {
         }
 
-        private record ResourceInfo(ResourceType type, UUID id, String name, String projectName, Instant updatedAt) {
+        private record ResourceInfo(
+                ResourceType type,
+                UUID id,
+                String name,
+                String projectName,
+                Instant updatedAt,
+                boolean inDefaultProject
+        ) {
         }
 
         private record UserResourceKey(UUID userId, ResourceType type, UUID resourceId) {
@@ -406,7 +776,27 @@ class PortalFavoritesAndRecentsTests {
         private final Map<UserResourceKey, Instant> recents = new LinkedHashMap<>();
 
         void putResource(ResourceType type, UUID id, String name, String projectName, Instant updatedAt) {
-            resources.put(new ResourceKey(type, id), new ResourceInfo(type, id, name, projectName, updatedAt));
+            putResource(type, id, name, projectName, updatedAt, false);
+        }
+
+        void putResource(
+                ResourceType type,
+                UUID id,
+                String name,
+                String projectName,
+                Instant updatedAt,
+                boolean inDefaultProject
+        ) {
+            resources.put(
+                    new ResourceKey(type, id),
+                    new ResourceInfo(type, id, name, projectName, updatedAt, inDefaultProject)
+            );
+        }
+
+        @Override
+        public boolean isInDefaultProject(ResourceType resourceType, UUID resourceId) {
+            ResourceInfo info = resources.get(new ResourceKey(resourceType, resourceId));
+            return info != null && info.inDefaultProject();
         }
 
         @Override

@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import vn.edu.davs.backend.dto.PortalResourceItemDto;
+import vn.edu.davs.backend.dto.SharedWithMeItemDto;
 import vn.edu.davs.backend.dto.ToggleFavoriteRequest;
 import vn.edu.davs.backend.dto.ToggleFavoriteResponse;
 import vn.edu.davs.backend.model.DavsUser;
@@ -42,5 +43,12 @@ public class PortalRestImpl implements PortalRest {
             @AuthenticationPrincipal DavsUser actor
     ) {
         return ResponseEntity.ok(portalService.listRecents(actor, limit));
+    }
+
+    @Override
+    public ResponseEntity<List<SharedWithMeItemDto>> listSharedWithMe(
+            @AuthenticationPrincipal DavsUser actor
+    ) {
+        return ResponseEntity.ok(portalService.listSharedWithMe(actor));
     }
 }

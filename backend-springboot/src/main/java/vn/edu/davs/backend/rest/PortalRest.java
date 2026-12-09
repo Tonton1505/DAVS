@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import vn.edu.davs.backend.dto.PortalResourceItemDto;
+import vn.edu.davs.backend.dto.SharedWithMeItemDto;
 import vn.edu.davs.backend.dto.ToggleFavoriteRequest;
 import vn.edu.davs.backend.dto.ToggleFavoriteResponse;
 import vn.edu.davs.backend.model.DavsUser;
@@ -38,6 +39,12 @@ public interface PortalRest {
     @GetMapping("/api/v1/recents")
     ResponseEntity<List<PortalResourceItemDto>> listRecents(
             @RequestParam(name = "limit", required = false) Integer limit,
+            @AuthenticationPrincipal DavsUser actor
+    );
+
+    @Operation(summary = "List active resources shared with the current user")
+    @GetMapping("/api/v1/shared-with-me")
+    ResponseEntity<List<SharedWithMeItemDto>> listSharedWithMe(
             @AuthenticationPrincipal DavsUser actor
     );
 }

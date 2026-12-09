@@ -1,8 +1,12 @@
 package vn.edu.davs.backend.service.impl;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.dao.IPortalDao;
 import vn.edu.davs.backend.dto.PortalResourceItemDto;
+import vn.edu.davs.backend.dto.SharedWithMeItemDto;
 import vn.edu.davs.backend.dto.ToggleFavoriteRequest;
 import vn.edu.davs.backend.dto.ToggleFavoriteResponse;
 import vn.edu.davs.backend.enu.Capability;
@@ -57,7 +62,10 @@ public class PortalServiceImpl implements PortalService {
         if (!portalDao.resourceExists(type, resourceId)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tài nguyên yêu cầu.");
         }
-        permissionService.require(authenticatedActor, Capability.VIEW, new ResourceRef(type, resourceId));
+        boolean inDefaultProject = portalDao.isInDefaultProject(type, resourceId);
+        if (!canView(authenticatedActor, type, resourceId, inDefaultProject)) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
         portalDao.insertFavorite(authenticatedActor.getId(), type, resourceId);
         return new ToggleFavoriteResponse(true);
     }
@@ -66,9 +74,8 @@ public class PortalServiceImpl implements PortalService {
     @Override
     public List<PortalResourceItemDto> listFavorites(DavsUser actor) {
         DavsUser authenticatedActor = requireActor(actor);
-        return portalDao.listFavorites(authenticatedActor.getId()).stream()
-                .filter(item -> canView(authenticatedActor, item))
-                .toList();
+        List<IPortalDao.PortalResourceRow> rows = portalDao.listFavoriteRows(authenticatedActor.getId());
+        return filterViewableRows(authenticatedActor, rows, rows.size());
     }
 
     @Transactional(readOnly = true)
@@ -79,9 +86,20 @@ public class PortalServiceImpl implements PortalService {
         if (limit != null) {
             effectiveLimit = Math.max(1, Math.min(limit, MAX_RECENTS_LIMIT));
         }
-        return portalDao.listRecents(authenticatedActor.getId(), MAX_RECENTS_LIMIT).stream()
-                .filter(item -> canView(authenticatedActor, item))
-                .limit(effectiveLimit)
+        List<IPortalDao.PortalResourceRow> rows =
+                portalDao.listRecentRows(authenticatedActor.getId(), MAX_RECENTS_LIMIT);
+        return filterViewableRows(authenticatedActor, rows, effectiveLimit);
+    }
+
+    @Transactional(readOnly = true)
+    @Override
+    public List<SharedWithMeItemDto> listSharedWithMe(DavsUser actor) {
+        DavsUser authenticatedActor = requireActor(actor);
+        if (!authenticatedActor.getSiteRole().supports(Capability.VIEW)) {
+            return List.of();
+        }
+        return portalDao.listSharedWithMe(authenticatedActor.getId(), authenticatedActor.getEmail()).stream()
+                .filter(item -> isNotDeniedView(authenticatedActor, item))
                 .toList();
     }
 
@@ -127,7 +145,96 @@ public class PortalServiceImpl implements PortalService {
         );
     }
 
-    private boolean canView(DavsUser actor, PortalResourceItemDto item) {
+    private List<PortalResourceItemDto> filterViewableRows(
+            DavsUser actor,
+            List<IPortalDao.PortalResourceRow> rows,
+            int maxItems
+    ) {
+        if (rows == null || rows.isEmpty() || maxItems <= 0) {
+            return List.of();
+        }
+        List<PortalResourceItemDto> result = new ArrayList<>(Math.min(rows.size(), maxItems));
+        int chunkSize = Math.max(1, maxItems);
+        for (int start = 0; start < rows.size() && result.size() < maxItems; start += chunkSize) {
+            int end = Math.min(rows.size(), start + chunkSize);
+            List<IPortalDao.PortalResourceRow> chunk = rows.subList(start, end);
+            Map<ResourceRef, Boolean> decisions = evaluateViewForChunk(actor, chunk);
+            for (IPortalDao.PortalResourceRow row : chunk) {
+                ResourceRef ref = toSupportedRef(row);
+                if (ref != null && Boolean.TRUE.equals(decisions.get(ref))) {
+                    result.add(row.item());
+                    if (result.size() >= maxItems) {
+                        break;
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    private Map<ResourceRef, Boolean> evaluateViewForChunk(
+            DavsUser actor,
+            List<IPortalDao.PortalResourceRow> chunk
+    ) {
+        List<ResourceRef> refs = new ArrayList<>(chunk.size());
+        Set<ResourceRef> defaultRefs = new HashSet<>();
+        for (IPortalDao.PortalResourceRow row : chunk) {
+            ResourceRef ref = toSupportedRef(row);
+            if (ref != null) {
+                refs.add(ref);
+                if (row.inDefaultProject()) {
+                    defaultRefs.add(ref);
+                }
+            }
+        }
+        if (refs.isEmpty()) {
+            return Map.of();
+        }
+        Map<ResourceRef, Boolean> batchResult = permissionService.evaluateViewBatch(actor, refs, defaultRefs);
+        if (batchResult != null && !batchResult.isEmpty()) {
+            return batchResult;
+        }
+        Map<ResourceRef, Boolean> fallback = new LinkedHashMap<>();
+        for (ResourceRef ref : refs) {
+            fallback.computeIfAbsent(ref, key -> canView(actor, key.type(), key.id(), defaultRefs.contains(key)));
+        }
+        return fallback;
+    }
+
+    private ResourceRef toSupportedRef(IPortalDao.PortalResourceRow row) {
+        if (row == null || row.item() == null || row.item().resourceId() == null || row.item().resourceType() == null) {
+            return null;
+        }
+        ResourceType type;
+        try {
+            type = ResourceType.valueOf(row.item().resourceType().trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+        if (!SUPPORTED_TYPES.contains(type)) {
+            return null;
+        }
+        return new ResourceRef(type, row.item().resourceId());
+    }
+
+    private boolean canView(DavsUser actor, ResourceType type, UUID resourceId, boolean inDefaultProject) {
+        if (actor == null || type == null || resourceId == null || !SUPPORTED_TYPES.contains(type)) {
+            return false;
+        }
+        if (!actor.getSiteRole().supports(Capability.VIEW)) {
+            return false;
+        }
+        ResourceRef ref = new ResourceRef(type, resourceId);
+        if (permissionService.can(actor, Capability.VIEW, ref)) {
+            return true;
+        }
+        if (inDefaultProject) {
+            return !permissionService.hasExplicitDeny(actor, Capability.VIEW, ref);
+        }
+        return false;
+    }
+
+    private boolean isNotDeniedView(DavsUser actor, SharedWithMeItemDto item) {
         if (item == null || item.resourceId() == null || item.resourceType() == null) {
             return false;
         }
@@ -140,6 +247,6 @@ public class PortalServiceImpl implements PortalService {
         if (!SUPPORTED_TYPES.contains(type)) {
             return false;
         }
-        return permissionService.can(actor, Capability.VIEW, new ResourceRef(type, item.resourceId()));
+        return !permissionService.hasExplicitDeny(actor, Capability.VIEW, new ResourceRef(type, item.resourceId()));
     }
 }

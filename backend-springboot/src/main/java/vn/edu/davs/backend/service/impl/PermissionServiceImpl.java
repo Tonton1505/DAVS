@@ -18,7 +18,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -108,6 +110,54 @@ public class PermissionServiceImpl implements PermissionService {
     }
 
 
+    @Override
+    public boolean hasExplicitDeny(DavsUser user, Capability capability, ResourceRef resource) {
+        if (user == null || capability == null || resource == null) {
+            return false;
+        }
+        EvaluationContext ctx = buildContext(user, resource);
+        return hasExplicitDeny(ctx, capability);
+    }
+
+
+    @Override
+    public Map<ResourceRef, Boolean> evaluateViewBatch(
+            DavsUser user,
+            List<ResourceRef> resources,
+            Set<ResourceRef> defaultProjectResources
+    ) {
+        if (user == null || resources == null || resources.isEmpty()) {
+            return Map.of();
+        }
+        Map<ResourceRef, Boolean> result = new LinkedHashMap<>();
+        if (!user.getSiteRole().supports(Capability.VIEW)) {
+            for (ResourceRef ref : resources) {
+                if (ref != null) {
+                    result.putIfAbsent(ref, false);
+                }
+            }
+            return result;
+        }
+
+        Set<UUID> groupIds = groupMembershipProvider.findGroupIdsForUser(user.getId());
+        Map<ResourceRef, Optional<ResourceMetadata>> metadataCache = new HashMap<>();
+        Map<ResourceRef, List<PermissionRule>> rulesCache = new HashMap<>();
+
+        for (ResourceRef ref : resources) {
+            if (ref == null || result.containsKey(ref)) {
+                continue;
+            }
+            EvaluationContext ctx = buildContext(user, ref, groupIds, metadataCache, rulesCache);
+            boolean allowed = evaluateCapability(user, Capability.VIEW, ref, ctx);
+            if (!allowed && defaultProjectResources != null && defaultProjectResources.contains(ref)) {
+                allowed = !hasExplicitDeny(ctx, Capability.VIEW);
+            }
+            result.put(ref, allowed);
+        }
+        return result;
+    }
+
+
     /**
      * Computes the full effective set of {@link Capability} values granted to {@code user} on {@code resource}.
      */
@@ -170,8 +220,25 @@ public class PermissionServiceImpl implements PermissionService {
     }
 
 
+    private boolean hasExplicitDeny(EvaluationContext ctx, Capability capability) {
+        return ctx.rulesByCapability.getOrDefault(capability, List.of()).stream()
+                .anyMatch(rule -> rule.effect() == Effect.DENY);
+    }
+
+
     private EvaluationContext buildContext(DavsUser user, ResourceRef resource) {
-        ResourceMetadata targetMeta = resolveMetadata(resource).orElse(null);
+        return buildContext(user, resource, null, null, null);
+    }
+
+
+    private EvaluationContext buildContext(
+            DavsUser user,
+            ResourceRef resource,
+            Set<UUID> cachedGroupIds,
+            Map<ResourceRef, Optional<ResourceMetadata>> metadataCache,
+            Map<ResourceRef, List<PermissionRule>> rulesCache
+    ) {
+        ResourceMetadata targetMeta = resolveMetadataCached(resource, metadataCache).orElse(null);
         boolean isOwner = targetMeta != null && user.getId().equals(targetMeta.ownerId());
 
         List<ResourceRef> effectiveScope = new ArrayList<>();
@@ -193,7 +260,7 @@ public class PermissionServiceImpl implements PermissionService {
             if (!visited.add(parentRef)) {
                 break;
             }
-            ResourceMetadata parentMeta = resolveMetadata(parentRef).orElse(null);
+            ResourceMetadata parentMeta = resolveMetadataCached(parentRef, metadataCache).orElse(null);
             if (parentRef.type() == ResourceType.PROJECT
                     && parentMeta != null
                     && parentMeta.permissionMode() == PermissionMode.LOCKED) {
@@ -213,10 +280,12 @@ public class PermissionServiceImpl implements PermissionService {
             effectiveScope.addAll(inheritChain);
         }
 
-        Set<UUID> groupIds = groupMembershipProvider.findGroupIdsForUser(user.getId());
+        Set<UUID> groupIds = cachedGroupIds != null
+                ? cachedGroupIds
+                : groupMembershipProvider.findGroupIdsForUser(user.getId());
         Map<Capability, List<PermissionRule>> rulesByCapability = new EnumMap<>(Capability.class);
         for (ResourceRef scopeResource : effectiveScope) {
-            List<PermissionRule> rules = ruleStore.findMatchingRules(scopeResource, user.getId(), groupIds);
+            List<PermissionRule> rules = findMatchingRulesCached(scopeResource, user.getId(), groupIds, rulesCache);
             for (PermissionRule rule : rules) {
                 rulesByCapability
                         .computeIfAbsent(rule.capability(), ignored -> new ArrayList<>())
@@ -225,6 +294,33 @@ public class PermissionServiceImpl implements PermissionService {
         }
 
         return new EvaluationContext(isOwner, lockedByParentProject, rulesByCapability);
+    }
+
+
+    private Optional<ResourceMetadata> resolveMetadataCached(
+            ResourceRef resource,
+            Map<ResourceRef, Optional<ResourceMetadata>> metadataCache
+    ) {
+        if (metadataCache != null) {
+            return metadataCache.computeIfAbsent(resource, this::resolveMetadata);
+        }
+        return resolveMetadata(resource);
+    }
+
+
+    private List<PermissionRule> findMatchingRulesCached(
+            ResourceRef scopeResource,
+            UUID userId,
+            Set<UUID> groupIds,
+            Map<ResourceRef, List<PermissionRule>> rulesCache
+    ) {
+        if (rulesCache != null) {
+            return rulesCache.computeIfAbsent(
+                    scopeResource,
+                    key -> ruleStore.findMatchingRules(key, userId, groupIds)
+            );
+        }
+        return ruleStore.findMatchingRules(scopeResource, userId, groupIds);
     }
 
 

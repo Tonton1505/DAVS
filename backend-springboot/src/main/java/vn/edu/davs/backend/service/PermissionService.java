@@ -7,6 +7,9 @@ import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.model.DavsUser;
 import vn.edu.davs.backend.enu.SiteRole;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -49,6 +52,42 @@ public interface PermissionService {
      * Evaluates whether {@code user} has {@code capability} on {@code resource}.
      */
     boolean can(DavsUser user, Capability capability, ResourceRef resource);
+
+
+    /**
+     * Returns {@code true} if an explicit {@code DENY} rule exists for {@code user} (or any of their groups)
+     * on {@code resource} or its effective inherited/locked parent scope.
+     */
+    default boolean hasExplicitDeny(DavsUser user, Capability capability, ResourceRef resource) {
+        return false;
+    }
+
+
+    /**
+     * Evaluates {@link Capability#VIEW} in batch for multiple resources, allowing items in
+     * {@code defaultProjectResources} unless an explicit {@code DENY} rule applies.
+     */
+    default Map<ResourceRef, Boolean> evaluateViewBatch(
+            DavsUser user,
+            List<ResourceRef> resources,
+            Set<ResourceRef> defaultProjectResources
+    ) {
+        if (user == null || resources == null || resources.isEmpty()) {
+            return Map.of();
+        }
+        Map<ResourceRef, Boolean> result = new LinkedHashMap<>();
+        for (ResourceRef ref : resources) {
+            if (ref == null || result.containsKey(ref)) {
+                continue;
+            }
+            boolean allowed = can(user, Capability.VIEW, ref);
+            if (!allowed && defaultProjectResources != null && defaultProjectResources.contains(ref)) {
+                allowed = !hasExplicitDeny(user, Capability.VIEW, ref);
+            }
+            result.put(ref, allowed);
+        }
+        return result;
+    }
 
 
     /**

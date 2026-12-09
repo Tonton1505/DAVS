@@ -32,18 +32,17 @@ public class RecycleBinServiceImpl implements RecycleBinService {
         if (actor == null || actor.getId() == null) {
             throw new DavsException(ErrorCode.ERR_AUTH_05);
         }
-        if (actor.getSiteRole() == SiteRole.VIEWER) {
-            return List.of();
+        if (actor.getSiteRole() == null || !actor.getSiteRole().isAtLeast(SiteRole.CREATOR)) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
         }
         UUID ownerFilter = actor.getSiteRole() == SiteRole.SITE_ADMIN ? null : actor.getId();
         int retentionDays = settingsService != null
                 ? settingsService.getInt(SettingKey.TRASH_RETENTION_DAYS)
                 : DEFAULT_TRASH_RETENTION_DAYS;
-        Instant now = Instant.now();
+        Instant retentionCutoff = Instant.now().minus(Duration.ofDays(retentionDays));
 
         return recycleBinDao.listDeletedItems(ownerFilter).stream()
-                .filter(row -> row.deletedAt() == null
-                        || Duration.between(row.deletedAt(), now).toDays() <= retentionDays)
+                .filter(row -> row.deletedAt() == null || !row.deletedAt().isBefore(retentionCutoff))
                 .map(IRecycleBinDao.RecycleBinRow::toDto)
                 .toList();
     }
