@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   ArrowUpDown,
@@ -131,6 +131,10 @@ export default function SheetBuilderPage() {
   const [savedSheetId, setSavedSheetId] = useState<string | null>(
     routeSheetId && routeSheetId !== "new" ? routeSheetId : null,
   );
+  const routeSheetIdRef = useRef(routeSheetId);
+  useEffect(() => {
+    routeSheetIdRef.current = routeSheetId;
+  }, [routeSheetId]);
   const [saving, setSaving] = useState(false);
   const [savingTooltip, setSavingTooltip] = useState(false);
   const [calculatedFields, setCalculatedFields] = useState<CalculatedFieldDto[]>([]);
@@ -204,11 +208,18 @@ export default function SheetBuilderPage() {
       sheetsPromise
         .then((list) => {
           if (active && Array.isArray(list)) {
-            setWorkbookSheets(list.map((s) => ({ id: s.id, name: s.name })));
+            setWorkbookSheets((prev) => {
+              const map = new Map<string, { id: string; name: string }>();
+              for (const s of list) map.set(s.id, { id: s.id, name: s.name });
+              for (const p of prev) {
+                if (!map.has(p.id)) map.set(p.id, p);
+              }
+              return Array.from(map.values());
+            });
           }
         })
         .catch(() => {
-          if (active) setWorkbookSheets([]);
+          // Keep any locally saved sheets if initial list request fails
         });
     }
     const dashboardsPromise = vizService.getDashboards?.(selectedWorkbookId);
@@ -245,7 +256,7 @@ export default function SheetBuilderPage() {
           const firstMeas = schemas.find(
             (c) => c.role === "MEASURE" || c.dataType === "NUMBER",
           );
-          if (!routeSheetId || routeSheetId === "new") {
+          if (!routeSheetIdRef.current || routeSheetIdRef.current === "new") {
             const nextCols: Field[] = firstDim ? [{ name: firstDim.name, kind: "dimension" }] : [];
             const nextRows: Field[] = firstMeas ? [{ name: firstMeas.name, kind: "measure" }] : [];
             setShelves(nextCols, nextRows, false);
@@ -264,7 +275,7 @@ export default function SheetBuilderPage() {
     return () => {
       active = false;
     };
-  }, [selectedWorkbookId, routeSheetId, loadCalculatedAndParameters, setShelves]);
+  }, [selectedWorkbookId, loadCalculatedAndParameters, setShelves]);
 
   const resolveFieldKind = useCallback(
     (fieldName: string, fallback: "dimension" | "measure"): "dimension" | "measure" => {
@@ -538,10 +549,23 @@ export default function SheetBuilderPage() {
       const saved = savedSheetId
         ? await vizService.updateSheet(targetWbId, savedSheetId, payload)
         : await vizService.saveSheet(targetWbId, payload);
+      const trimmedName = sheetName.trim();
       if (saved?.id) {
+        const displayName = saved.name || trimmedName;
         setSavedSheetId(saved.id);
+        setWorkbookSheets((prev) => {
+          const exists = prev.some((s) => s.id === saved.id);
+          return exists
+            ? prev.map((s) => (s.id === saved.id ? { id: saved.id, name: displayName } : s))
+            : [...prev, { id: saved.id, name: displayName }];
+        });
+        if (!routeSheetId || routeSheetId === "new" || routeSheetId !== saved.id) {
+          nav(`/sheets/${saved.id}/edit?workbookId=${encodeURIComponent(targetWbId)}`, {
+            replace: true,
+          });
+        }
       }
-      toast(`Đã lưu sheet "${sheetName.trim()}" thành công!`);
+      toast(`Đã lưu sheet "${trimmedName}" thành công!`);
     } catch (err) {
       const apiErr = extractApiError(err);
       const errMsg = apiErr?.code
@@ -582,15 +606,15 @@ export default function SheetBuilderPage() {
   };
 
   return (
-    <div className="-m-6 flex min-h-[calc(100vh-3.5rem)] flex-col">
+    <div className="flex min-h-[calc(100vh-3.5rem)] flex-col">
       {/* Top Action Bar */}
       <div className="border-b bg-white px-6 py-3">
         <PageHeader
           title={`Sheet · ${sheetName || "Chưa đặt tên"}`}
           eyebrow={
             dataset
-              ? `${dataset.name} (${dataset.fileName}) › Visual Analytics Studio (UC15)`
-              : "Visual Analytics Studio (UC15)"
+              ? `${dataset.name} (${dataset.fileName}) › Visual Analytics Studio`
+              : "Visual Analytics Studio"
           }
           actions={
             <>
@@ -636,8 +660,8 @@ export default function SheetBuilderPage() {
               </Button>
               <Button
                 onClick={() => {
-                  const wbId = selectedWorkbookId || "wb-default";
-                  nav(`/dashboards/${wbId}/design?workbookId=${wbId}`);
+                  const wbId = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
+                  nav(`/dashboards/new/design?workbookId=${encodeURIComponent(wbId)}`);
                 }}
               >
                 <LayoutDashboard className="size-4" />
@@ -649,7 +673,7 @@ export default function SheetBuilderPage() {
       </div>
 
       {/* Main 3-Column Studio Workspace */}
-      <div className="grid flex-1 grid-cols-[260px_1fr_270px] border-b max-lg:hidden">
+      <div className="grid flex-1 grid-cols-[220px_minmax(0,1fr)_250px] xl:grid-cols-[260px_minmax(0,1fr)_270px] border-b max-md:hidden">
         {/* Left Sidebar: Data / Analytics Tabs */}
         <aside className="flex flex-col border-r bg-white overflow-y-auto">
           <div className="grid grid-cols-2 border-b text-xs font-semibold">
@@ -693,6 +717,8 @@ export default function SheetBuilderPage() {
                       const nextWbId = e.target.value;
                       setSelectedWorkbookId(nextWbId);
                       setSavedSheetId(null);
+                      setWorkbookSheets([]);
+                      setWorkbookDashboards([]);
                       setSheetName("Sheet 1");
                       setConstantLineInput("");
                       reset();
@@ -771,7 +797,7 @@ export default function SheetBuilderPage() {
 
                 <Button className="mt-4 w-full text-xs" onClick={() => setCalc(true)}>
                   <Calculator className="size-4" />
-                  Tạo trường tính toán (UC16)
+                  Tạo trường tính toán
                 </Button>
 
                 {parameters.length > 0 && (
@@ -922,7 +948,7 @@ export default function SheetBuilderPage() {
         </aside>
 
         {/* Center: Shelves + Live Chart Canvas */}
-        <main className="dot-grid flex flex-col bg-muted/40 p-5 overflow-auto">
+        <main className="dot-grid flex min-w-0 flex-col bg-muted/40 p-5 overflow-auto">
           <Shelf
             label="Cột"
             fields={columns}
@@ -972,7 +998,7 @@ export default function SheetBuilderPage() {
               </div>
               {selectedChartType === "PIE" && (
                 <span className="text-[11px] text-muted-foreground">
-                  Biểu đồ tròn hiển thị tối đa 6 phần (Top 5 + Khác · BUS-VIZ-01)
+                  Biểu đồ tròn hiển thị tối đa 6 phần (Top 5 + Khác)
                 </span>
               )}
             </div>
@@ -1013,7 +1039,7 @@ export default function SheetBuilderPage() {
           <div className="mt-5 border-t pt-4 space-y-3">
             <div className="font-semibold text-sm">Thuộc tính Sheet</div>
             <div>
-              <Label required>Tên sheet (BUS-VIZ-04)</Label>
+              <Label required>Tên sheet</Label>
               <Input
                 value={sheetName}
                 onChange={(e) => setSheetName(e.target.value)}
@@ -1054,7 +1080,7 @@ export default function SheetBuilderPage() {
       </div>
 
       {/* Tableau-style Bottom Status Bar */}
-      <footer className="flex items-center justify-between border-t bg-white px-6 py-2 text-xs text-muted-foreground max-lg:hidden">
+      <footer className="flex items-center justify-between border-t bg-white px-6 py-2 text-xs text-muted-foreground max-md:hidden">
         <div className="flex items-center gap-4">
           <span>
             <strong className="text-ink">{effectiveMarkCount.toLocaleString("vi-VN")}</strong> marks
@@ -1072,7 +1098,7 @@ export default function SheetBuilderPage() {
         <div>{dataset ? `Dataset: ${dataset.fileName}` : "Chưa chọn Workbook"}</div>
       </footer>
 
-      <div className="m-6 rounded-xl border border-primary-border bg-primary-tint p-6 text-center lg:hidden">
+      <div className="m-6 rounded-xl border border-primary-border bg-primary-tint p-6 text-center md:hidden">
         Vui lòng dùng máy tính để sử dụng Sheet Builder
       </div>
 
@@ -1105,7 +1131,7 @@ export default function SheetBuilderPage() {
       <Dialog
         open={tooltipModalOpen}
         onOpenChange={setTooltipModalOpen}
-        title="Tùy biến Tooltip (BUS-VIZ-10)"
+        title="Tùy biến Tooltip"
       >
         <div className="space-y-4">
           <label className="flex items-center gap-2 text-sm">
@@ -1164,7 +1190,7 @@ export default function SheetBuilderPage() {
         }}
         onCreateDashboard={() => {
           const targetWb = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
-          nav(`/dashboards/${targetWb}/design`);
+          nav(`/dashboards/new/design?workbookId=${encodeURIComponent(targetWb)}`);
         }}
       />
     </div>

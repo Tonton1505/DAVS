@@ -33,7 +33,7 @@ export function Button({
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       className={cn(
-        "inline-flex h-10 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+        "inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
         variant === "primary" && "bg-primary text-white hover:bg-primary-hover",
         variant === "secondary" && "border bg-white hover:bg-muted",
         variant === "ghost" && "hover:bg-muted",
@@ -316,7 +316,7 @@ export function PageHeader({
         <div className="mb-2 text-xs text-muted-foreground">{eyebrow}</div>
         <div className="text-[22px] font-semibold text-ink">{title}</div>
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import SheetChartRenderer from "../SheetChartRenderer";
+import { formatPieSliceLabel } from "../../../utils/chart-aggregator";
 
 const ROWS = [
   { Country: "United Kingdom", Category: "Electronics", Quantity: 120, UnitPrice: 10 },
@@ -221,5 +222,46 @@ describe("SheetChartRenderer (Contract C - 7 Chart Types)", () => {
       />,
     );
     expect(screen.getByTestId("chart-container-AREA")).toBeInTheDocument();
+  });
+
+  it("formats PIE slice labels without multiplying 0–100 percent twice (UAT-01)", () => {
+    expect(
+      formatPieSliceLabel(
+        {
+          name: "Office Supplies",
+          percent: 54.7,
+          payload: { name: "Office Supplies", value: 547, percent: 54.7 },
+        },
+        false,
+      ),
+    ).toBe("Office Supplies (54.7%)");
+
+    expect(
+      formatPieSliceLabel(
+        {
+          name: "Office Supplies",
+          percent: 54.7,
+          payload: { name: "Office Supplies", value: 547, percent: 54.7 },
+        },
+        true,
+      ),
+    ).toBe("54.7%");
+
+    // Tiny slice under 1% stored in 0–100 scale stays 0.5% (not 50.0%)
+    expect(
+      formatPieSliceLabel(
+        {
+          name: "Tiny",
+          percent: 0.5,
+          payload: { name: "Tiny", value: 5, percent: 0.5 },
+        },
+        false,
+      ),
+    ).toBe("Tiny (0.5%)");
+
+    // Legacy 0–1 Recharts fraction without payload.percent scales properly to %
+    expect(formatPieSliceLabel({ name: "Electronics", percent: 0.35 }, false)).toBe(
+      "Electronics (35.0%)",
+    );
   });
 });

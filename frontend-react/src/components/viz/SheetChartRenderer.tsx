@@ -29,6 +29,7 @@ import {
   filterDatasetRows,
   formatCompactNumber,
   formatFullNumber,
+  formatPieSliceLabel,
   type AggregationType,
   type ChartType,
   type CrossFilterState,
@@ -150,7 +151,7 @@ export default function SheetChartRenderer({
       .slice(0, 6);
     if (clickableItems.length === 0) return null;
     return (
-      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+      <div data-testid="chart-quick-filter-marks" className="mt-2 flex flex-wrap items-center gap-1.5">
         <span className="text-[10px] font-medium text-muted-foreground">
           Lọc theo {categorySeries.xField}:
         </span>
@@ -307,23 +308,31 @@ export default function SheetChartRenderer({
     }
 
     return (
-      <div data-testid="chart-container-PIE">
-        <div style={{ height: chartHeight }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <PieChart>
+      <div data-testid="chart-container-PIE" className="w-full min-w-0">
+        <div className="w-full min-w-0" style={{ height: chartHeight }}>
+          <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
+            <PieChart margin={{ top: 8, right: 12, bottom: 4, left: 12 }}>
               <Pie
                 data={pieSeries}
                 dataKey="value"
                 nameKey="name"
                 cx="50%"
-                cy="48%"
-                innerRadius={compact ? 34 : 55}
-                outerRadius={compact ? 68 : 105}
+                cy={compact ? "43%" : "44%"}
+                innerRadius={compact ? 28 : 48}
+                outerRadius={compact ? 56 : 92}
                 paddingAngle={2}
+                isAnimationActive={!compact}
                 label={
                   config.showMarkLabels
-                    ? ({ name, percent }) =>
-                        `${String(name).slice(0, 12)} (${((percent ?? 0) * 100).toFixed(1)}%)`
+                    ? (entry) =>
+                        formatPieSliceLabel(
+                          entry as {
+                            name?: unknown;
+                            percent?: number;
+                            payload?: Partial<PieSliceItem>;
+                          },
+                          compact,
+                        )
                     : undefined
                 }
                 onClick={(entry) => {
@@ -354,7 +363,7 @@ export default function SheetChartRenderer({
                   return [`${formatFullNumber(Number(value))} (${pct}%)`, categorySeries.yField || "Giá trị"];
                 }}
               />
-              <Legend wrapperStyle={{ fontSize: 11 }} />
+              <Legend verticalAlign="bottom" height={28} wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
             </PieChart>
           </ResponsiveContainer>
         </div>
@@ -385,8 +394,8 @@ export default function SheetChartRenderer({
     const colorGroups = Array.from(new Set(scatterResult.points.map((p) => p.color)));
 
     return (
-      <div data-testid="chart-container-SCATTER" style={{ height: chartHeight }}>
-        <ResponsiveContainer width="100%" height="100%">
+      <div data-testid="chart-container-SCATTER" className="w-full min-w-0" style={{ height: chartHeight }}>
+        <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
           <ScatterChart margin={{ top: 12, right: 20, bottom: 8, left: 4 }}>
             <CartesianGrid stroke="#E5E7EB" />
             <XAxis
@@ -416,6 +425,7 @@ export default function SheetChartRenderer({
                 name={group}
                 data={scatterResult.points.filter((p) => p.color === group)}
                 fill={PALETTE[idx % PALETTE.length]}
+                isAnimationActive={!compact}
               />
             ))}
           </ScatterChart>
@@ -448,9 +458,10 @@ export default function SheetChartRenderer({
       <div
         data-testid="chart-container-STACKED_BAR"
         data-layout={isHoriz ? "vertical" : "horizontal"}
+        className="w-full min-w-0"
       >
-        <div style={{ height: chartHeight }}>
-          <ResponsiveContainer width="100%" height="100%">
+        <div className="w-full min-w-0" style={{ height: chartHeight }}>
+          <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
           <BarChart
             layout={isHoriz ? "vertical" : "horizontal"}
             data={categorySeries.data}
@@ -543,6 +554,7 @@ export default function SheetChartRenderer({
                 stackId="stack"
                 fill={PALETTE[idx % PALETTE.length]}
                 cursor="pointer"
+                isAnimationActive={!compact}
                 onClick={(entry) => {
                   const clickedName =
                     (entry as unknown as { payload?: { name?: unknown }; name?: unknown })?.payload
@@ -576,9 +588,9 @@ export default function SheetChartRenderer({
         : ["value"];
 
     return (
-      <div data-testid="chart-container-LINE">
-        <div style={{ height: chartHeight }}>
-          <ResponsiveContainer width="100%" height="100%">
+      <div data-testid="chart-container-LINE" className="w-full min-w-0">
+        <div className="w-full min-w-0" style={{ height: chartHeight }}>
+          <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
           <LineChart data={categorySeries.data} margin={{ top: 16, right: 16, left: 4, bottom: 8 }}>
             <CartesianGrid stroke="#E5E7EB" vertical={false} />
             <XAxis
@@ -631,6 +643,7 @@ export default function SheetChartRenderer({
                 dataKey={k}
                 stroke={PALETTE[idx % PALETTE.length]}
                 strokeWidth={2.5}
+                isAnimationActive={!compact}
                 dot={{ r: 4 }}
                 activeDot={{
                   r: 6,
@@ -666,9 +679,9 @@ export default function SheetChartRenderer({
         : ["value"];
 
     return (
-      <div data-testid="chart-container-AREA">
-        <div style={{ height: chartHeight }}>
-          <ResponsiveContainer width="100%" height="100%">
+      <div data-testid="chart-container-AREA" className="w-full min-w-0">
+        <div className="w-full min-w-0" style={{ height: chartHeight }}>
+          <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
           <AreaChart data={categorySeries.data} margin={{ top: 16, right: 16, left: 4, bottom: 8 }}>
             <CartesianGrid stroke="#E5E7EB" vertical={false} />
             <XAxis
@@ -723,6 +736,7 @@ export default function SheetChartRenderer({
                 stroke={PALETTE[idx % PALETTE.length]}
                 fill={PALETTE[idx % PALETTE.length]}
                 fillOpacity={0.25}
+                isAnimationActive={!compact}
                 dot={{ r: 3 }}
                 activeDot={{
                   r: 6,
@@ -756,9 +770,10 @@ export default function SheetChartRenderer({
     <div
       data-testid="chart-container-BAR"
       data-layout={isHoriz ? "vertical" : "horizontal"}
+      className="w-full min-w-0"
     >
-      <div style={{ height: chartHeight }}>
-        <ResponsiveContainer width="100%" height="100%">
+      <div className="w-full min-w-0" style={{ height: chartHeight }}>
+        <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
         <BarChart
           layout={isHoriz ? "vertical" : "horizontal"}
           data={categorySeries.data}
@@ -832,6 +847,7 @@ export default function SheetChartRenderer({
             dataKey="value"
             radius={isHoriz ? [0, 4, 4, 0] : [4, 4, 0, 0]}
             cursor="pointer"
+            isAnimationActive={!compact}
             onClick={(entry) => {
               const clickedName =
                 (entry as unknown as { payload?: { name?: unknown }; name?: unknown })?.payload

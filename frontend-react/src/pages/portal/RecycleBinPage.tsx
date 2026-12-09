@@ -147,16 +147,30 @@ export default function RecycleBinPage() {
         >
           {filteredItems.map((item) => (
             <tr key={`${item.resourceType}:${item.id}`} className="hover:bg-muted/40">
-              <Td className="font-medium text-ink">{item.name}</Td>
-              <Td>
+              <Td className="max-w-[220px] font-medium text-ink">
+                <div className="truncate" title={item.name}>
+                  {item.name}
+                </div>
+              </Td>
+              <Td className="whitespace-nowrap">
                 <Badge variant={item.resourceType === "PROJECT" ? "muted" : "info"}>
                   {formatPortalResourceLabel(item.resourceType)}
                 </Badge>
               </Td>
-              <Td className="text-muted-foreground">{item.parentProjectName || "—"}</Td>
-              <Td className="text-muted-foreground">{item.ownerName || "—"}</Td>
-              <Td className="text-muted-foreground">{formatPortalTimestamp(item.deletedAt)}</Td>
-              <Td>
+              <Td className="max-w-[140px] text-muted-foreground">
+                <div className="truncate" title={item.parentProjectName || undefined}>
+                  {item.parentProjectName || "—"}
+                </div>
+              </Td>
+              <Td className="max-w-[140px] text-muted-foreground">
+                <div className="truncate" title={item.ownerName || undefined}>
+                  {item.ownerName || "—"}
+                </div>
+              </Td>
+              <Td className="whitespace-nowrap text-xs text-muted-foreground">
+                {formatPortalTimestamp(item.deletedAt)}
+              </Td>
+              <Td className="whitespace-nowrap">
                 <Button
                   type="button"
                   variant="primary"

@@ -448,31 +448,32 @@ export default function ProjectsPage() {
         >
           {content.items.map((item) => {
             const isFolder = item.resourceType === "PROJECT";
+            const openItem = () => {
+              if (isFolder) {
+                nav(`/projects/${item.id}`);
+              } else if (role === "viewer") {
+                nav(`/dashboards/${item.id}`);
+              } else {
+                nav(`/workbooks/${item.id}/versions`);
+              }
+            };
             return (
               <div
                 key={`${item.resourceType}-${item.id}`}
-                className={`group text-left transition-colors border bg-white ${
+                className={`group text-left transition-all border bg-white ${
                   grid
-                    ? "rounded-xl p-5 hover:border-primary/50"
-                    : "flex w-full items-center justify-between rounded-lg px-4 py-3 hover:bg-muted/40"
+                    ? "flex flex-col justify-between gap-3 rounded-xl p-4 hover:border-primary/50 hover:shadow-sm"
+                    : "flex w-full flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-3 hover:bg-muted/40"
                 }`}
               >
-                <div className="flex w-full items-start gap-3 min-w-0">
+                <div className="flex min-w-0 flex-1 items-start gap-3">
                   <span
-                    className={`rounded-lg p-3 shrink-0 cursor-pointer ${
+                    className={`rounded-lg p-2.5 shrink-0 cursor-pointer ${
                       isFolder
                         ? "bg-amber-50 text-amber-700"
                         : "bg-blue-50 text-blue-700"
                     }`}
-                    onClick={() => {
-                      if (isFolder) {
-                        nav(`/projects/${item.id}`);
-                      } else if (role === "viewer") {
-                        nav(`/dashboards/${item.id}`);
-                      } else {
-                        nav(`/workbooks/${item.id}/versions`);
-                      }
-                    }}
+                    onClick={openItem}
                   >
                     {isFolder ? (
                       <Folder className="size-5" />
@@ -482,21 +483,20 @@ export default function ProjectsPage() {
                   </span>
                   <div className="min-w-0 flex-1">
                     <div
-                      className="font-semibold text-ink truncate cursor-pointer hover:underline"
-                      onClick={() => {
-                        if (isFolder) {
-                          nav(`/projects/${item.id}`);
-                        } else if (role === "viewer") {
-                          nav(`/dashboards/${item.id}`);
-                        } else {
-                          nav(`/workbooks/${item.id}/versions`);
-                        }
-                      }}
+                      className={`font-semibold text-ink cursor-pointer hover:text-primary hover:underline ${
+                        grid ? "line-clamp-2 break-words leading-snug" : "truncate"
+                      }`}
+                      title={item.name}
+                      onClick={openItem}
                     >
                       {item.name}
                     </div>
                     {item.description && (
-                      <div className="mt-0.5 truncate text-xs text-muted-foreground">
+                      <div
+                        className={`mt-0.5 text-xs text-muted-foreground ${
+                          grid ? "line-clamp-2" : "truncate"
+                        }`}
+                      >
                         {item.description}
                       </div>
                     )}
@@ -516,17 +516,24 @@ export default function ProjectsPage() {
                       ) : (
                         <>
                           <Badge variant="info">v{item.currentVersion}</Badge>
-                          <span>Tác giả: {item.ownerName}</span>
+                          <span className="truncate">Tác giả: {item.ownerName}</span>
                         </>
                       )}
                     </div>
                   </div>
+                </div>
 
-                  {/* Actions Dropdown / Quick Buttons */}
-                  <div className="flex items-center gap-1 shrink-0">
+                {/* Actions Row (dedicated footer bar in Grid mode so titles stay 100% readable) */}
+                <div
+                  className={`flex flex-wrap items-center gap-1 shrink-0 ${
+                    grid ? "justify-between border-t border-border/60 pt-3" : ""
+                  }`}
+                >
+                  <div>
                     {item.allowedActions.includes("CHANGE_PERMISSIONS") && (
                       <Button
                         type="button"
+                        className="h-8 px-2.5 text-xs"
                         aria-label={`Phân quyền cho ${item.name}`}
                         onClick={() =>
                           setPermTarget({
@@ -536,103 +543,103 @@ export default function ProjectsPage() {
                         }
                       >
                         <Shield className="size-3.5" />
-                        <span className="hidden sm:inline">Quyền</span>
+                        <span>Quyền</span>
                       </Button>
                     )}
+                  </div>
 
-                    {/* Additional action triggers */}
-                    <div className="flex items-center gap-1">
-                      {item.allowedActions.includes("DOWNLOAD") && !isFolder && (
-                        <button
-                          type="button"
-                          className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                          title="Tải về"
-                          onClick={() => handleDownloadWorkbook(item)}
-                        >
-                          <Download className="size-4" />
-                        </button>
-                      )}
-                      {!isFolder && (
-                        <button
-                          type="button"
-                          className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                          title="Xem Dashboard"
-                          onClick={() => nav(`/dashboards/${item.id}`)}
-                        >
-                          <LayoutDashboard className="size-4" />
-                        </button>
-                      )}
-                      {item.allowedActions.includes("VERSION_HISTORY") && !isFolder && (
-                        <button
-                          type="button"
-                          className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                          title="Lịch sử phiên bản"
-                          onClick={() => nav(`/workbooks/${item.id}/versions`)}
-                        >
-                          <History className="size-4" />
-                        </button>
-                      )}
-                      {item.allowedActions.includes("RENAME") && isFolder && (
-                        <button
-                          type="button"
-                          className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                          title="Đổi tên"
-                          onClick={() => {
-                            setRenameTarget(item);
-                            setRenameName(item.name);
-                            setRenameDesc(item.description || "");
-                          }}
-                        >
-                          <Pencil className="size-4" />
-                        </button>
-                      )}
-                      {item.allowedActions.includes("MOVE") && isFolder && (
-                        <button
-                          type="button"
-                          className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                          title="Di chuyển"
-                          onClick={() => handleOpenMove(item)}
-                        >
-                          <Move className="size-4" />
-                        </button>
-                      )}
-                      {item.allowedActions.includes("CHANGE_OWNER") && isFolder && (
-                        <button
-                          type="button"
-                          className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                          title="Chuyển quyền sở hữu"
-                          onClick={() => {
-                            setOwnerTarget(item);
-                            setNewOwnerId("");
-                          }}
-                        >
-                          <UserCheck className="size-4" />
-                        </button>
-                      )}
-                      {item.allowedActions.includes("ADD_TO_COLLECTION") && (
-                        <button
-                          type="button"
-                          className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                          title="Thêm vào bộ sưu tập"
-                          onClick={() => handleOpenCollection(item)}
-                        >
-                          <Archive className="size-4" />
-                        </button>
-                      )}
-                      {item.allowedActions.includes("DELETE") && (
-                        <button
-                          type="button"
-                          className="p-1.5 rounded hover:bg-red-50 text-red-600"
-                          title={isFolder ? "Xóa dự án" : "Xóa workbook"}
-                          onClick={() => {
-                            setDeleteTarget(item);
-                            setConfirmDeleteName("");
-                          }}
-                        >
-                          <Trash2 className="size-4" />
-                        </button>
-                      )}
-                    </div>
+                  {/* Additional action triggers */}
+                  <div className="flex items-center gap-1">
+                    {item.allowedActions.includes("DOWNLOAD") && !isFolder && (
+                      <button
+                        type="button"
+                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
+                        title="Tải về"
+                        onClick={() => handleDownloadWorkbook(item)}
+                      >
+                        <Download className="size-4" />
+                      </button>
+                    )}
+                    {!isFolder && (
+                      <button
+                        type="button"
+                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
+                        title="Xem Dashboard"
+                        onClick={() => nav(`/dashboards/${item.id}`)}
+                      >
+                        <LayoutDashboard className="size-4" />
+                      </button>
+                    )}
+                    {item.allowedActions.includes("VERSION_HISTORY") && !isFolder && (
+                      <button
+                        type="button"
+                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
+                        title="Lịch sử phiên bản"
+                        onClick={() => nav(`/workbooks/${item.id}/versions`)}
+                      >
+                        <History className="size-4" />
+                      </button>
+                    )}
+                    {item.allowedActions.includes("RENAME") && isFolder && (
+                      <button
+                        type="button"
+                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
+                        title="Đổi tên"
+                        onClick={() => {
+                          setRenameTarget(item);
+                          setRenameName(item.name);
+                          setRenameDesc(item.description || "");
+                        }}
+                      >
+                        <Pencil className="size-4" />
+                      </button>
+                    )}
+                    {item.allowedActions.includes("MOVE") && isFolder && (
+                      <button
+                        type="button"
+                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
+                        title="Di chuyển"
+                        onClick={() => handleOpenMove(item)}
+                      >
+                        <Move className="size-4" />
+                      </button>
+                    )}
+                    {item.allowedActions.includes("CHANGE_OWNER") && isFolder && (
+                      <button
+                        type="button"
+                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
+                        title="Chuyển quyền sở hữu"
+                        onClick={() => {
+                          setOwnerTarget(item);
+                          setNewOwnerId("");
+                        }}
+                      >
+                        <UserCheck className="size-4" />
+                      </button>
+                    )}
+                    {item.allowedActions.includes("ADD_TO_COLLECTION") && (
+                      <button
+                        type="button"
+                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
+                        title="Thêm vào bộ sưu tập"
+                        onClick={() => handleOpenCollection(item)}
+                      >
+                        <Archive className="size-4" />
+                      </button>
+                    )}
+                    {item.allowedActions.includes("DELETE") && (
+                      <button
+                        type="button"
+                        className="p-1.5 rounded hover:bg-red-50 text-red-600"
+                        title={isFolder ? "Xóa dự án" : "Xóa workbook"}
+                        onClick={() => {
+                          setDeleteTarget(item);
+                          setConfirmDeleteName("");
+                        }}
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -767,22 +774,35 @@ export default function ProjectsPage() {
         </div>
       </Dialog>
 
-      {/* Delete Project Dialog */}
+      {/* Delete Project / Workbook Dialog */}
       <Dialog
         open={deleteTarget !== null}
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null);
         }}
-        title={`Xóa dự án "${deleteTarget?.name}"`}
+        title={
+          deleteTarget?.resourceType === "WORKBOOK"
+            ? `Xóa workbook "${deleteTarget?.name}"`
+            : `Xóa dự án "${deleteTarget?.name}"`
+        }
       >
         <div className="space-y-4">
-          <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-            Dự án này đang chứa <b>{deleteTarget?.childCount}</b> nội dung con
-            (dự án và workbook). Việc xóa sẽ chuyển toàn bộ vào thùng rác.
-          </div>
+          {deleteTarget?.resourceType === "WORKBOOK" ? (
+            <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+              Workbook <b>"{deleteTarget?.name}"</b> sẽ được chuyển vào Thùng rác. Bạn có thể khôi
+              phục lại bất kỳ lúc nào trong mục Thùng rác.
+            </div>
+          ) : (
+            <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+              Dự án này đang chứa <b>{deleteTarget?.childCount}</b> nội dung con
+              (dự án và workbook). Việc xóa sẽ chuyển toàn bộ vào thùng rác.
+            </div>
+          )}
           <div>
             <Label required>
-              Nhập chính xác tên dự án <b>"{deleteTarget?.name}"</b> để xác nhận
+              Nhập chính xác tên{" "}
+              {deleteTarget?.resourceType === "WORKBOOK" ? "workbook" : "dự án"}{" "}
+              <b>"{deleteTarget?.name}"</b> để xác nhận
             </Label>
             <Input
               value={confirmDeleteName}

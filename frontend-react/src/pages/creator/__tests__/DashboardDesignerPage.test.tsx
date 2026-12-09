@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import DashboardDesignerPage from "../DashboardDesignerPage";
 import { DEFAULT_WORKBOOK_ID, vizService } from "../../../services/viz.service";
 import { workbookService } from "../../../services/workbook.service";
@@ -319,5 +319,90 @@ describe("DashboardDesignerPage (UC17 & Stage 2)", () => {
 
     fireEvent.click(screen.getByText("Xuất bản"));
     expect(screen.getByText("Publish Page")).toBeInTheDocument();
+  });
+
+  it("uses ?workbookId without calling getDashboard on /dashboards/new/design and redirects to saved dashboard URL after save (UAT-02)", async () => {
+    const customWbId = "11111111-1111-1111-1111-111111111111";
+    const savedDashId = "22222222-2222-2222-2222-222222222222";
+    vi.mocked(vizService.saveDashboard).mockResolvedValueOnce({
+      id: savedDashId,
+      workbookId: customWbId,
+      name: "Tổng quan kinh doanh",
+      description: "",
+      sizeMode: "AUTOMATIC",
+      tiles: [],
+      actions: [],
+      createdAt: "2026-12-09T00:00:00Z",
+      updatedAt: "2026-12-09T00:00:00Z",
+    });
+
+    function LocationProbe() {
+      const loc = useLocation();
+      return <div data-testid="loc-probe">{`${loc.pathname}${loc.search}`}</div>;
+    }
+
+    render(
+      <MemoryRouter initialEntries={[`/dashboards/new/design?workbookId=${customWbId}`]}>
+        <LocationProbe />
+        <Routes>
+          <Route path="/dashboards/:id/design" element={<DashboardDesignerPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(workbookService.getDataset).toHaveBeenCalledWith(customWbId);
+    });
+    expect(vizService.getDashboard).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("Lưu dashboard"));
+
+    await waitFor(() => {
+      expect(vizService.saveDashboard).toHaveBeenCalledWith(customWbId, expect.any(Object));
+      expect(screen.getByTestId("loc-probe")).toHaveTextContent(
+        `/dashboards/${savedDashId}/design?workbookId=${customWbId}`,
+      );
+    });
+  });
+
+  it("clears previous field value from globalFilters when switching Global Filter dimension (HD-GD2-02)", async () => {
+    vi.mocked(workbookService.getDataset).mockResolvedValueOnce({
+      ...SAMPLE_DATASET,
+      columnSchemas: [
+        { name: "Region", dataType: "STRING", role: "DIMENSION" as const },
+        { name: "Category", dataType: "STRING", role: "DIMENSION" as const },
+        { name: "Sales", dataType: "NUMBER", role: "MEASURE" as const },
+      ],
+      rows: [
+        { Region: "Miền Bắc", Category: "Tech", Sales: 100 },
+        { Region: "Miền Nam", Category: "Office", Sales: 250 },
+        { Region: "Miền Trung", Category: "Tech", Sales: 150 },
+      ],
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardDesignerPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(workbookService.getDataset).toHaveBeenCalled();
+    });
+
+    fireEvent.click(screen.getByText("Thẻ KPI"));
+    expect(screen.getByText("500")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Bộ lọc chung"));
+    fireEvent.change(screen.getByLabelText("Giá trị bộ lọc chung"), {
+      target: { value: "Miền Nam" },
+    });
+    expect(screen.getByText("250")).toBeInTheDocument();
+
+    // Switching Dimension from Region -> Category must clear stale Region="Miền Nam" filter
+    fireEvent.change(screen.getByLabelText("Trường bộ lọc chung"), {
+      target: { value: "Category" },
+    });
+    expect(screen.getByText("500")).toBeInTheDocument();
   });
 });

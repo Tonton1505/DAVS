@@ -68,7 +68,7 @@ describe("ProjectsPage (UC06)", () => {
           isDefault: false,
           currentVersion: 2,
           childCount: 0,
-          allowedActions: ["VIEW", "DOWNLOAD", "VERSION_HISTORY", "ADD_TO_COLLECTION"],
+          allowedActions: ["VIEW", "DOWNLOAD", "VERSION_HISTORY", "ADD_TO_COLLECTION", "DELETE"],
           updatedAt: "2026-01-02T00:00:00Z",
         },
       ],
@@ -156,5 +156,19 @@ describe("ProjectsPage (UC06)", () => {
     await waitFor(() => {
       expect(projectService.deleteProject).toHaveBeenCalledWith("p1", "Dự án Sales");
     });
+  });
+
+  it("displays workbook-specific copy in delete confirmation modal for workbooks (UAT-04)", async () => {
+    render(
+      <MemoryRouter>
+        <ProjectsPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText("Báo cáo doanh số")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTitle("Xóa workbook"));
+    expect(screen.getByText('Xóa workbook "Báo cáo doanh số"')).toBeInTheDocument();
+    expect(screen.getByText(/Nhập chính xác tên workbook/i)).toBeInTheDocument();
   });
 });

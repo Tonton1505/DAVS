@@ -40,6 +40,8 @@ vi.mock("../../../services/viz.service", async (importOriginal) => {
       ...actual.vizService,
       saveSheet: vi.fn(),
       updateSheet: vi.fn(),
+      getSheets: vi.fn().mockResolvedValue([]),
+      getDashboards: vi.fn().mockResolvedValue([]),
       executeQuery: vi.fn(),
       updateTooltip: vi.fn(),
       getCalculatedFields: vi.fn().mockResolvedValue([]),
@@ -235,6 +237,9 @@ describe("SheetBuilderPage (UC15 & Contract A/C)", () => {
         }),
       );
     });
+
+    // UAT-05: Newly saved sheet immediately appears in WorkbookBottomTabs
+    expect(await screen.findByRole("tab", { name: /Sheet 1/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Tùy biến Tooltip"));
     fireEvent.click(screen.getByRole("button", { name: "Áp dụng" }));

@@ -343,6 +343,33 @@ export function buildPieSeries(
   ];
 }
 
+/**
+ * Formats a Recharts Pie slice label safely without double-multiplying 0–100 percentages.
+ * `buildPieSeries` stores `percent` on a 0–100 scale, which Recharts v3 forwards into the
+ * label callback alongside `payload.percent`.
+ */
+export function formatPieSliceLabel(
+  entry: { name?: unknown; percent?: number; payload?: Partial<PieSliceItem> },
+  compact = false,
+): string {
+  const payloadPct = entry.payload?.percent;
+  let pct: number;
+  if (typeof payloadPct === "number" && Number.isFinite(payloadPct)) {
+    pct = payloadPct;
+  } else if (typeof entry.percent === "number" && Number.isFinite(entry.percent)) {
+    pct = entry.percent <= 1 ? entry.percent * 100 : entry.percent;
+  } else {
+    pct = 0;
+  }
+  const pctText = `${pct.toFixed(1)}%`;
+  if (compact) {
+    return pctText;
+  }
+  const rawName = String(entry.name ?? "").trim();
+  const displayName = rawName.length > 18 ? `${rawName.slice(0, 16)}…` : rawName;
+  return displayName ? `${displayName} (${pctText})` : pctText;
+}
+
 export function buildScatterPoints(
   rows: Array<Record<string, unknown>>,
   config: SheetChartConfig,

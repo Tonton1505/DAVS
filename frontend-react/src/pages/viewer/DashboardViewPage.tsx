@@ -986,6 +986,9 @@ export default function DashboardViewPage() {
       return parts.join(" · ");
     }
     if (!parsedDef) {
+      if (!isDefaultSampleDashboard && isViewLoading) {
+        return "Đang tải dữ liệu báo cáo...";
+      }
       return isDefaultSampleDashboard
         ? "Công ty ABC · Đơn vị: triệu đồng"
         : `${wbDisplayName || "Tài liệu tải lên"} · Dữ liệu riêng của tài liệu`;
@@ -1009,6 +1012,7 @@ export default function DashboardViewPage() {
     effectiveRows.length,
     parsedDef,
     isDefaultSampleDashboard,
+    isViewLoading,
   ]);
 
   const studioRoute = `/sheets/new/edit?workbookId=${encodeURIComponent(
@@ -1368,8 +1372,17 @@ export default function DashboardViewPage() {
       className={isFullScreen ? "fixed inset-0 z-50 overflow-y-auto bg-background p-5" : undefined}
     >
       <PageHeader
-        title={dashboardView?.name || "Tổng quan kinh doanh"}
-        eyebrow={`Trang chủ › ${dashboardView?.workbookName || "Báo cáo bán hàng Q4"}`}
+        title={
+          dashboardView?.name ||
+          (!isDefaultSampleDashboard && isViewLoading ? "Đang tải báo cáo..." : "Tổng quan kinh doanh")
+        }
+        eyebrow={
+          dashboardView?.workbookName
+            ? `Trang chủ › ${dashboardView.workbookName}`
+            : !isDefaultSampleDashboard && isViewLoading
+              ? "Trang chủ › Đang tải..."
+              : "Trang chủ › Báo cáo bán hàng Q4"
+        }
         actions={
           <>
             <Button onClick={() => setCustomViewsOpen(true)} title="Góc nhìn tùy chỉnh">
@@ -1449,7 +1462,12 @@ export default function DashboardViewPage() {
       <div className="mb-4 flex items-center justify-between rounded-lg bg-ink px-5 py-3 text-white">
         <div>
           <div className="flex items-center gap-2 font-semibold">
-            <span>{dashboardView?.name || "Tổng quan kinh doanh 2026"}</span>
+            <span>
+              {dashboardView?.name ||
+                (!isDefaultSampleDashboard && isViewLoading
+                  ? "Đang tải báo cáo..."
+                  : "Tổng quan kinh doanh 2026")}
+            </span>
             {activeCustomView && (
               <span className="rounded bg-white/20 px-2 py-0.5 text-xs text-white">
                 View: {activeCustomView.name}

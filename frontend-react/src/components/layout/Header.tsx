@@ -145,25 +145,25 @@ export default function Header() {
 
   return (
     <>
-      <header className="fixed inset-x-0 top-0 z-40 flex h-14 items-center border-b bg-white px-4">
-        <div className="flex w-56 items-center gap-3">
-          <IconButton label="Mở menu" onClick={toggleMobileMenu}>
-            <Menu className="size-5 lg:hidden" />
+      <header className="fixed inset-x-0 top-0 z-40 flex h-14 items-center gap-3 border-b bg-white px-4">
+        <div className="flex shrink-0 items-center gap-2.5">
+          <IconButton label="Mở menu" className="lg:hidden" onClick={toggleMobileMenu}>
+            <Menu className="size-5" />
           </IconButton>
-          <div className="size-3 bg-primary" />
+          <div className="size-3 shrink-0 bg-primary" />
           <button
             type="button"
             onClick={() => nav("/")}
-            className="text-lg font-bold tracking-wide text-ink"
+            className="whitespace-nowrap text-lg font-bold tracking-wide text-ink"
           >
             DAVS
           </button>
-          <span className="hidden text-xs text-muted-foreground xl:block">
-            Phân tích & Trực quan hóa dữ liệu
+          <span className="hidden whitespace-nowrap text-xs text-muted-foreground xl:block">
+            Phân tích &amp; Trực quan hóa dữ liệu
           </span>
         </div>
 
-        <form onSubmit={handleSearchSubmit} className="mx-auto hidden w-full max-w-xl md:block">
+        <form onSubmit={handleSearchSubmit} className="mx-auto hidden min-w-0 flex-1 max-w-md md:block">
           <div ref={searchContainerRef} className="relative">
             <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
             <Input
@@ -178,7 +178,7 @@ export default function Header() {
           </div>
         </form>
 
-        <div ref={headerActionsRef} className="ml-auto flex items-center gap-1.5">
+        <div ref={headerActionsRef} className="ml-auto flex shrink-0 items-center gap-1.5">
           {canAuthor && (
             <div className="relative">
               <Button
@@ -186,12 +186,12 @@ export default function Header() {
                 variant="primary"
                 aria-haspopup="menu"
                 aria-expanded={openPopover === "new"}
-                className="flex px-3 sm:px-4"
+                className="flex h-9 shrink-0 whitespace-nowrap px-3 sm:px-3.5"
                 onClick={() => setOpenPopover((prev) => (prev === "new" ? null : "new"))}
               >
-                <Plus className="size-4" />
+                <Plus className="size-4 shrink-0" />
                 <span>Tạo mới</span>
-                <ChevronDown className="size-3.5" />
+                <ChevronDown className="size-3.5 shrink-0" />
               </Button>
               {openPopover === "new" && (
                 <div
@@ -232,13 +232,13 @@ export default function Header() {
             variant="secondary"
             aria-label="? Hướng dẫn"
             title="Mở hướng dẫn sử dụng theo vai trò"
-            className="h-9 px-2.5 sm:px-3"
+            className="h-9 shrink-0 whitespace-nowrap px-2.5 sm:px-3"
             onClick={() => {
               setOpenPopover(null);
               setGuideOpen(true);
             }}
           >
-            <HelpCircle className="size-4 text-primary" aria-hidden="true" />
+            <HelpCircle className="size-4 shrink-0 text-primary" aria-hidden="true" />
             <span className="hidden sm:inline">Hướng dẫn</span>
           </Button>
 
