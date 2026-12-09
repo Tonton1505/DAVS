@@ -1,0 +1,32 @@
+# Git & IDE metadata
+.git
+.github
+.gemini
+.vscode
+.idea
+.neon
+
+# Local secrets (never copy into Docker image layers)
+.env
+.env.*
+infra/.env
+infra/.env.*
+
+# Build artifacts & local dependencies
+**/node_modules
+backend-springboot/target
+frontend-react/dist
+frontend-react/coverage
+frontend-react/test-results
+frontend-react/playwright-report
+
+# Documentation, local exports & sample workbook binaries
+docs
+backups
+PROJECT_HANDOVER
+*.pdf
+*.pptx
+*.docx
+*.twb
+*.twbx
+*.log
