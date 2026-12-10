@@ -62,6 +62,12 @@ export interface UploadWorkbookInput {
   onProgress?: (percent: number) => void;
 }
 
+export interface UpdateWorkbookPayload {
+  name?: string;
+  description?: string;
+  projectId?: string;
+}
+
 export const workbookService = {
   list: async (): Promise<DashboardItem[]> => {
     const response = await client.get<{
@@ -157,6 +163,11 @@ export const workbookService = {
 
   async deleteVersion(workbookId: string, versionNumber: number): Promise<void> {
     await client.delete(`/v1/workbooks/${workbookId}/versions/${versionNumber}`);
+  },
+
+  async update(id: string, payload: UpdateWorkbookPayload): Promise<WorkbookDto> {
+    const response = await client.patch<WorkbookDto>(`/v1/workbooks/${id}`, payload);
+    return response.data;
   },
 
   async deleteWorkbook(workbookId: string): Promise<void> {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import ProjectsPage from "../ProjectsPage";
 import { projectService } from "../../../services/project.service";
@@ -29,8 +29,7 @@ vi.mock("../../../services/project.service", () => ({
 }));
 
 vi.mock("../../../stores/auth.store", () => ({
-  useAuthStore: (selector: (s: { role: string }) => unknown) =>
-    selector({ role: "creator" }),
+  useAuthStore: (selector: (s: { role: string }) => unknown) => selector({ role: "creator" }),
 }));
 
 describe("ProjectsPage (UC06)", () => {
@@ -84,10 +83,11 @@ describe("ProjectsPage (UC06)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Dự án Sales")).toBeInTheDocument();
-      expect(screen.getByText("Báo cáo doanh số")).toBeInTheDocument();
-      expect(screen.getByText("3 mục con")).toBeInTheDocument();
-      expect(screen.getByText("v2")).toBeInTheDocument();
+      const grid = screen.getByTestId("explore-grid-view");
+      expect(within(grid).getByText("Dự án Sales")).toBeInTheDocument();
+      expect(within(grid).getByText("Báo cáo doanh số")).toBeInTheDocument();
+      expect(within(grid).getByText("3 mục con")).toBeInTheDocument();
+      expect(within(grid).getByText("v2")).toBeInTheDocument();
     });
   });
 
@@ -111,10 +111,12 @@ describe("ProjectsPage (UC06)", () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(screen.getByText("Dự án Sales")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByLabelText("Thao tác cho Dự án Sales")).toBeInTheDocument(),
+    );
 
-    const renameBtn = screen.getByTitle("Đổi tên");
-    fireEvent.click(renameBtn);
+    fireEvent.click(screen.getByLabelText("Thao tác cho Dự án Sales"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Đổi tên/i }));
 
     expect(screen.getByText("Đổi tên dự án")).toBeInTheDocument();
     const input = screen.getByPlaceholderText(/1–128 ký tự/i);
@@ -139,10 +141,12 @@ describe("ProjectsPage (UC06)", () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(screen.getByText("Dự án Sales")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByLabelText("Thao tác cho Dự án Sales")).toBeInTheDocument(),
+    );
 
-    const deleteBtn = screen.getByTitle("Xóa dự án");
-    fireEvent.click(deleteBtn);
+    fireEvent.click(screen.getByLabelText("Thao tác cho Dự án Sales"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Xóa/i }));
 
     const confirmBtn = screen.getByRole("button", { name: "Xác nhận xóa" });
     expect(confirmBtn).toBeDisabled();
@@ -167,7 +171,8 @@ describe("ProjectsPage (UC06)", () => {
 
     await waitFor(() => expect(screen.getByText("Báo cáo doanh số")).toBeInTheDocument());
 
-    fireEvent.click(screen.getByTitle("Xóa workbook"));
+    fireEvent.click(screen.getByLabelText("Thao tác cho Báo cáo doanh số"));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Xóa/i }));
     expect(screen.getByText('Xóa workbook "Báo cáo doanh số"')).toBeInTheDocument();
     expect(screen.getByText(/Nhập chính xác tên workbook/i)).toBeInTheDocument();
   });

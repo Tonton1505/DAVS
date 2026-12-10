@@ -1,22 +1,28 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
+  BadgeCheck,
   ChevronRight,
+  Database,
   Download,
   FileSpreadsheet,
   Folder,
+  FolderOpen,
   Grid2X2,
   History,
   LayoutDashboard,
   List,
+  MoreHorizontal,
   Move,
   Pencil,
   Plus,
   Search,
   Shield,
+  Sparkles,
   Trash2,
   Upload,
   UserCheck,
+  Wrench,
 } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
 import {
@@ -32,20 +38,38 @@ import {
 } from "../../components/ui";
 import { useAuthStore } from "../../stores/auth.store";
 import { useUIStore } from "../../stores/ui.store";
+import { roleCan } from "../../common/permission-config/role-permissions";
 import {
   projectService,
-  type ContentItemDto,
+  type CollectionDto,
   type ContentListResponse,
   type ProjectTreeNodeDto,
-  type CollectionDto,
 } from "../../services/project.service";
 import { workbookService } from "../../services/workbook.service";
+import { datasourceService, type DatasourceDto } from "../../services/datasource.service";
 import { PermissionsDialog } from "../../components/permissions/PermissionsDialog";
-import {
-  formatPermissionMode,
-  type ResourceType,
-} from "../../services/permission.service";
+import { ProjectTreeSidebar } from "../../components/explore/ProjectTreeSidebar";
+import { WorkbookThumbnail } from "../../components/explore/WorkbookThumbnail";
+import { formatPermissionMode, type ResourceType } from "../../services/permission.service";
 import { extractApiError } from "../../lib/api/error";
+import {
+  collectDescendantIds,
+  filterAndSortExploreItems,
+  flattenProjectTree,
+  formatExploreDate,
+  mapContentItemToExplore,
+  mapDatasourceToExplore,
+  type ExploreContentTypeFilter,
+  type ExploreItem,
+  type ExploreSortOption,
+} from "./explore-utils";
+
+const TYPE_FILTER_OPTIONS: Array<{ value: ExploreContentTypeFilter; label: string }> = [
+  { value: "ALL", label: "Tất cả" },
+  { value: "PROJECT", label: "Dự án" },
+  { value: "WORKBOOK", label: "Workbook" },
+  { value: "DATASOURCE", label: "Nguồn dữ liệu" },
+];
 
 export default function ProjectsPage() {
   const { id: routeProjectId } = useParams<{ id?: string }>();
@@ -61,58 +85,90 @@ export default function ProjectsPage() {
     items: [],
     totalCount: 0,
   });
+  const [datasources, setDatasources] = useState<DatasourceDto[]>([]);
+  const [treeNodes, setTreeNodes] = useState<ProjectTreeNodeDto[]>([]);
+  const [treeCollapsed, setTreeCollapsed] = useState(false);
+
   const [q, setQ] = useState("");
-  const [sort, setSort] = useState<"updatedAt" | "name" | "owner">("updatedAt");
-  const [grid, setGrid] = useState(true);
+  const [typeFilter, setTypeFilter] = useState<ExploreContentTypeFilter>("ALL");
+  const [sort, setSort] = useState<ExploreSortOption>("updatedAt");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+
+  // Synchronized `...` menu state
+  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
 
   // Dialog states
   const [permTarget, setPermTarget] = useState<{
     resourceType: ResourceType;
     resourceId: string;
   } | null>(null);
-  const [renameTarget, setRenameTarget] = useState<ContentItemDto | null>(null);
+
+  const [renameTarget, setRenameTarget] = useState<ExploreItem | null>(null);
   const [renameName, setRenameName] = useState("");
   const [renameDesc, setRenameDesc] = useState("");
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [renameSubmitting, setRenameSubmitting] = useState(false);
 
-  const [moveTarget, setMoveTarget] = useState<ContentItemDto | null>(null);
-  const [treeNodes, setTreeNodes] = useState<ProjectTreeNodeDto[]>([]);
+  const [moveTarget, setMoveTarget] = useState<ExploreItem | null>(null);
   const [selectedTargetId, setSelectedTargetId] = useState<string>("");
+  const [moveError, setMoveError] = useState<string | null>(null);
   const [moveSubmitting, setMoveSubmitting] = useState(false);
 
-  const [ownerTarget, setOwnerTarget] = useState<ContentItemDto | null>(null);
+  const [ownerTarget, setOwnerTarget] = useState<ExploreItem | null>(null);
   const [newOwnerId, setNewOwnerId] = useState("");
   const [ownerSubmitting, setOwnerSubmitting] = useState(false);
 
-  const [deleteTarget, setDeleteTarget] = useState<ContentItemDto | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ExploreItem | null>(null);
   const [confirmDeleteName, setConfirmDeleteName] = useState("");
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
 
-  const [collectionTarget, setCollectionTarget] = useState<ContentItemDto | null>(null);
+  const [collectionTarget, setCollectionTarget] = useState<ExploreItem | null>(null);
   const [collections, setCollections] = useState<CollectionDto[]>([]);
   const [selectedCollectionId, setSelectedCollectionId] = useState("");
   const [newColName, setNewColName] = useState("");
   const [creatingCol, setCreatingCol] = useState(false);
 
-  const fetchContent = useCallback(() => {
-    setLoading(true);
-    projectService
-      .getContent({
-        projectId: routeProjectId || null,
-        q,
-        sort,
+  const isCreatorOrAdmin = role === "creator" || role === "admin";
+  const canDesignInStudio = Boolean(role && roleCan(role, "UC15"));
+  const canAccessDatasources = Boolean(role && roleCan(role, "UC14"));
+  const canManageWorkbook = isCreatorOrAdmin;
+
+  const backendSort: "updatedAt" | "name" = sort === "updatedAt" ? "updatedAt" : "name";
+
+  const refreshTree = useCallback(() => {
+    if (typeof projectService.getTree !== "function") return;
+    Promise.resolve(projectService.getTree())
+      .then((nodes) => {
+        if (Array.isArray(nodes)) setTreeNodes(nodes);
       })
-      .then((data) => {
-        setContent(data);
-      })
-      .catch((err) => {
-        const parsed = extractApiError(err);
-        toast(parsed?.message || "Không thể tải danh sách nội dung", "error");
-      })
-      .finally(() => {
-        setLoading(false);
+      .catch(() => {
+        // non-fatal if offline or unmocked
       });
-  }, [routeProjectId, q, sort, toast]);
+  }, []);
+
+  const fetchContent = useCallback(
+    (options?: { silent?: boolean }) => {
+      if (!options?.silent) setLoading(true);
+      projectService
+        .getContent({
+          projectId: routeProjectId || null,
+          q,
+          sort: backendSort,
+        })
+        .then((data) => {
+          setContent(data);
+        })
+        .catch((err) => {
+          const parsed = extractApiError(err);
+          toast(parsed?.message || "Không thể tải danh sách nội dung", "error");
+        })
+        .finally(() => {
+          if (!options?.silent) setLoading(false);
+        });
+    },
+    [routeProjectId, q, backendSort, toast],
+  );
 
   useEffect(() => {
     let ignore = false;
@@ -120,7 +176,7 @@ export default function ProjectsPage() {
       .getContent({
         projectId: routeProjectId || null,
         q,
-        sort,
+        sort: backendSort,
       })
       .then((data) => {
         if (!ignore) setContent(data);
@@ -137,65 +193,277 @@ export default function ProjectsPage() {
     return () => {
       ignore = true;
     };
-  }, [routeProjectId, q, sort, toast]);
+  }, [routeProjectId, q, backendSort, toast]);
 
-  // Handle Rename
+  useEffect(() => {
+    let ignore = false;
+    if (typeof projectService.getTree === "function") {
+      Promise.resolve(projectService.getTree())
+        .then((nodes) => {
+          if (!ignore && Array.isArray(nodes)) {
+            setTreeNodes(nodes);
+          }
+        })
+        .catch(() => {
+          // non-fatal when offline or unmocked
+        });
+    }
+    return () => {
+      ignore = true;
+    };
+  }, [routeProjectId]);
+
+  useEffect(() => {
+    let ignore = false;
+    if (typeof datasourceService.list === "function") {
+      Promise.resolve(datasourceService.list(true))
+        .then((list) => {
+          if (!ignore && Array.isArray(list)) {
+            setDatasources(list);
+          }
+        })
+        .catch(() => {
+          // non-fatal when offline or unmocked
+        });
+    }
+    return () => {
+      ignore = true;
+    };
+  }, [routeProjectId]);
+
+  // Close `...` dropdown on outside click or Escape
+  useEffect(() => {
+    if (!openMenuKey) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest("[data-explore-menu]")) return;
+      setOpenMenuKey(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenMenuKey(null);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openMenuKey]);
+
+  const effectiveTreeNodes = useMemo<ProjectTreeNodeDto[]>(() => {
+    if (treeNodes.length > 0) return treeNodes;
+    return content.items
+      .filter((item) => item.resourceType === "PROJECT")
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        description: item.description,
+        parentId: item.projectId,
+        ownerId: item.ownerId,
+        permissionMode: item.permissionMode,
+        isDefault: item.isDefault,
+        depth: 0,
+        children: [],
+      }));
+  }, [treeNodes, content.items]);
+
+  const allExploreItems = useMemo<ExploreItem[]>(() => {
+    const baseItems = content.items.map(mapContentItemToExplore);
+    const scopedDatasources = datasources
+      .filter((ds) => (!routeProjectId ? true : ds.projectId === routeProjectId))
+      .map(mapDatasourceToExplore);
+    return [...baseItems, ...scopedDatasources];
+  }, [content.items, datasources, routeProjectId]);
+
+  const typeCounts = useMemo(() => {
+    const counts: Record<ExploreContentTypeFilter, number> = {
+      ALL: allExploreItems.length,
+      PROJECT: 0,
+      WORKBOOK: 0,
+      DATASOURCE: 0,
+    };
+    for (const item of allExploreItems) {
+      counts[item.resourceType] += 1;
+    }
+    return counts;
+  }, [allExploreItems]);
+
+  const visibleItems = useMemo(
+    () => filterAndSortExploreItems(allExploreItems, { typeFilter, query: q, sort }),
+    [allExploreItems, typeFilter, q, sort],
+  );
+
+  // Open Rename / Edit Description Dialog (supports both PROJECT & WORKBOOK)
+  const handleOpenRename = (item: ExploreItem) => {
+    setOpenMenuKey(null);
+    setRenameTarget(item);
+    setRenameName(item.name);
+    setRenameDesc(item.description || "");
+    setRenameError(null);
+  };
+
   const handleRenameSubmit = async () => {
     if (!renameTarget) return;
+    const isWorkbook = renameTarget.resourceType === "WORKBOOK";
     const trimmed = renameName.trim();
     if (!trimmed) {
-      toast("Tên dự án không được để trống", "error");
+      const msg = isWorkbook ? "Tên workbook không được để trống" : "Tên dự án không được để trống";
+      setRenameError(msg);
+      toast(msg, "error");
       return;
     }
     setRenameSubmitting(true);
+    setRenameError(null);
     try {
-      await projectService.rename(renameTarget.id, {
-        name: trimmed,
-        description: renameDesc.trim() || undefined,
-      });
-      toast("Đổi tên dự án thành công");
+      if (isWorkbook) {
+        const updated = await workbookService.update(renameTarget.id, {
+          name: trimmed,
+          description: renameDesc.trim(),
+        });
+        setContent((prev) => ({
+          ...prev,
+          items: prev.items.map((it) =>
+            it.id === renameTarget.id && it.resourceType === "WORKBOOK"
+              ? {
+                  ...it,
+                  name: updated?.name ?? trimmed,
+                  description: updated?.description ?? (renameDesc.trim() || null),
+                  updatedAt: updated?.updatedAt ?? new Date().toISOString(),
+                }
+              : it,
+          ),
+        }));
+        toast("Đã cập nhật tên và mô tả workbook");
+      } else {
+        const updated = await projectService.rename(renameTarget.id, {
+          name: trimmed,
+          description: renameDesc.trim() || undefined,
+        });
+        setContent((prev) => ({
+          ...prev,
+          items: prev.items.map((it) =>
+            it.id === renameTarget.id && it.resourceType === "PROJECT"
+              ? {
+                  ...it,
+                  name: updated?.name ?? trimmed,
+                  description: updated?.description ?? (renameDesc.trim() || null),
+                  updatedAt: updated?.updatedAt ?? new Date().toISOString(),
+                }
+              : it,
+          ),
+        }));
+        toast("Đổi tên dự án thành công");
+        refreshTree();
+        fetchContent({ silent: true });
+      }
       setRenameTarget(null);
-      fetchContent();
     } catch (err) {
       const parsed = extractApiError(err);
-      toast(parsed?.message || "Đổi tên dự án thất bại", "error");
+      const msg =
+        parsed?.message || (isWorkbook ? "Đổi tên workbook thất bại" : "Đổi tên dự án thất bại");
+      setRenameError(msg);
+      toast(msg, "error");
     } finally {
       setRenameSubmitting(false);
     }
   };
 
-  // Open Move Dialog
-  const handleOpenMove = async (item: ContentItemDto) => {
+  // Open Move Dialog (supports both PROJECT & WORKBOOK)
+  const handleOpenMove = async (item: ExploreItem) => {
+    setOpenMenuKey(null);
     setMoveTarget(item);
-    setSelectedTargetId("");
-    try {
-      const tree = await projectService.getTree();
-      setTreeNodes(tree);
-    } catch {
-      setTreeNodes([]);
+    setMoveError(null);
+
+    let latestNodes = effectiveTreeNodes;
+    if (typeof projectService.getTree === "function") {
+      try {
+        const fetched = await projectService.getTree();
+        if (Array.isArray(fetched) && fetched.length > 0) {
+          setTreeNodes(fetched);
+          latestNodes = fetched;
+        }
+      } catch {
+        // keep current treeNodes
+      }
+    }
+
+    if (item.resourceType === "WORKBOOK") {
+      const flat = flattenProjectTree(latestNodes);
+      const firstOther = flat.find((n) => n.id !== item.projectId);
+      setSelectedTargetId(firstOther?.id ?? item.projectId ?? "");
+    } else {
+      setSelectedTargetId("");
     }
   };
 
   const handleMoveSubmit = async () => {
     if (!moveTarget) return;
+    const isWorkbook = moveTarget.resourceType === "WORKBOOK";
+
+    if (isWorkbook) {
+      if (!selectedTargetId) {
+        setMoveError("Vui lòng chọn dự án đích cho workbook.");
+        return;
+      }
+      if (selectedTargetId === moveTarget.projectId) {
+        setMoveError("Workbook đang nằm trong dự án này. Hãy chọn dự án đích khác.");
+        return;
+      }
+    }
+
     setMoveSubmitting(true);
+    setMoveError(null);
     try {
-      await projectService.move(
-        moveTarget.id,
-        selectedTargetId ? selectedTargetId : null,
-      );
-      toast("Di chuyển dự án thành công");
+      if (isWorkbook) {
+        const updated = await workbookService.update(moveTarget.id, {
+          projectId: selectedTargetId,
+        });
+        // Update immediately without F5
+        setContent((prev) => {
+          const movedOutOfCurrentFolder = Boolean(
+            routeProjectId && selectedTargetId !== routeProjectId,
+          );
+          const nextItems = movedOutOfCurrentFolder
+            ? prev.items.filter(
+                (it) => !(it.id === moveTarget.id && it.resourceType === "WORKBOOK"),
+              )
+            : prev.items.map((it) =>
+                it.id === moveTarget.id && it.resourceType === "WORKBOOK"
+                  ? {
+                      ...it,
+                      projectId: updated?.projectId ?? selectedTargetId,
+                      updatedAt: updated?.updatedAt ?? new Date().toISOString(),
+                    }
+                  : it,
+              );
+          return {
+            ...prev,
+            items: nextItems,
+            totalCount: nextItems.length,
+          };
+        });
+        toast(`Đã di chuyển workbook "${moveTarget.name}" thành công`);
+        refreshTree();
+      } else {
+        await projectService.move(moveTarget.id, selectedTargetId ? selectedTargetId : null);
+        toast("Di chuyển dự án thành công");
+        refreshTree();
+        fetchContent({ silent: true });
+      }
       setMoveTarget(null);
-      fetchContent();
     } catch (err) {
       const parsed = extractApiError(err);
-      toast(parsed?.message || "Di chuyển dự án thất bại", "error");
+      const msg =
+        parsed?.message ||
+        (isWorkbook ? "Di chuyển workbook thất bại" : "Di chuyển dự án thất bại");
+      setMoveError(msg);
+      toast(msg, "error");
     } finally {
       setMoveSubmitting(false);
     }
   };
 
-  // Open Owner Dialog
+  // Change Owner Dialog (Project)
   const handleOwnerSubmit = async () => {
     if (!ownerTarget) return;
     const trimmedId = newOwnerId.trim();
@@ -217,7 +485,7 @@ export default function ProjectsPage() {
     }
   };
 
-  // Delete Project / Workbook Submit
+  // Delete Project / Workbook Submit (soft delete -> Recycle Bin)
   const handleDeleteSubmit = async () => {
     if (!deleteTarget) return;
     const isWorkbook = deleteTarget.resourceType === "WORKBOOK";
@@ -234,13 +502,22 @@ export default function ProjectsPage() {
     try {
       if (isWorkbook) {
         await workbookService.deleteWorkbook(deleteTarget.id);
-        toast(`Đã xóa workbook "${deleteTarget.name}"`);
+        toast(`Đã chuyển workbook "${deleteTarget.name}" vào Thùng rác`);
       } else {
         await projectService.deleteProject(deleteTarget.id, confirmDeleteName.trim());
         toast("Đã chuyển dự án vào thùng rác");
       }
+      setContent((prev) => {
+        const nextItems = prev.items.filter(
+          (it) => !(it.id === deleteTarget.id && it.resourceType === deleteTarget.resourceType),
+        );
+        return { ...prev, items: nextItems, totalCount: nextItems.length };
+      });
       setDeleteTarget(null);
-      fetchContent();
+      refreshTree();
+      if (!isWorkbook) {
+        fetchContent({ silent: true });
+      }
     } catch (err) {
       const parsed = extractApiError(err);
       toast(
@@ -253,16 +530,21 @@ export default function ProjectsPage() {
   };
 
   // Collections dialog
-  const handleOpenCollection = async (item: ContentItemDto) => {
+  const handleOpenCollection = async (item: ExploreItem) => {
+    setOpenMenuKey(null);
     setCollectionTarget(item);
+    setCreatingCol(false);
     try {
       const cols = await projectService.listCollections();
       setCollections(cols);
       if (cols.length > 0) {
         setSelectedCollectionId(cols[0].id);
+      } else {
+        setSelectedCollectionId("");
       }
     } catch {
       setCollections([]);
+      setSelectedCollectionId("");
     }
   };
 
@@ -298,13 +580,14 @@ export default function ProjectsPage() {
   };
 
   // Workbook download
-  const handleDownloadWorkbook = async (wb: ContentItemDto) => {
+  const handleDownloadWorkbook = async (wb: ExploreItem) => {
+    setOpenMenuKey(null);
     try {
       const blob = await workbookService.downloadVersion(wb.id, wb.currentVersion);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${wb.name}.twb`;
+      a.download = /\.(xlsx|xls|csv|tsv|json)$/i.test(wb.name) ? wb.name : `${wb.name}.xlsx`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -316,37 +599,419 @@ export default function ProjectsPage() {
     }
   };
 
-  const flattenTree = (
-    nodes: ProjectTreeNodeDto[],
-    depth = 0,
-  ): Array<{ id: string; name: string; depth: number }> => {
-    let result: Array<{ id: string; name: string; depth: number }> = [];
-    for (const node of nodes) {
-      result.push({ id: node.id, name: node.name, depth });
-      if (node.children && node.children.length > 0) {
-        result = result.concat(flattenTree(node.children, depth + 1));
-      }
+  const openExploreItem = (item: ExploreItem) => {
+    if (item.resourceType === "PROJECT") {
+      nav(`/projects/${item.id}`);
+    } else if (item.resourceType === "DATASOURCE") {
+      nav(isCreatorOrAdmin ? `/datasources/${item.id}/model` : "/data-sources");
+    } else {
+      nav(`/dashboards/${item.id}`);
     }
-    return result;
   };
 
-  const isCreatorOrAdmin = role === "creator" || role === "admin";
+  // Move dialog destination list (filters self & descendants for Project; lists real projects for Workbook)
+  const moveDestinationOptions = useMemo(() => {
+    const flat = flattenProjectTree(effectiveTreeNodes);
+    if (!moveTarget) return flat;
+    if (moveTarget.resourceType === "PROJECT") {
+      const blocked = collectDescendantIds(effectiveTreeNodes, moveTarget.id);
+      return flat.filter((n) => !blocked.has(n.id));
+    }
+    return flat;
+  }, [effectiveTreeNodes, moveTarget]);
+
+  const renderMoreMenu = (item: ExploreItem, openUpward = false) => {
+    const menuKey = `${item.resourceType}-${item.id}`;
+    const isOpen = openMenuKey === menuKey;
+    const isProject = item.resourceType === "PROJECT";
+    const isWorkbook = item.resourceType === "WORKBOOK";
+    const isDatasource = item.resourceType === "DATASOURCE";
+
+    const menuItemClass =
+      "flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-ink transition-colors hover:bg-muted";
+
+    return (
+      <div
+        className="relative"
+        data-explore-menu="true"
+        ref={isOpen ? menuContainerRef : undefined}
+      >
+        <button
+          type="button"
+          aria-label={`Thao tác cho ${item.name}`}
+          aria-haspopup="menu"
+          aria-expanded={isOpen}
+          title={`Thao tác cho ${item.name}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenMenuKey((prev) => (prev === menuKey ? null : menuKey));
+          }}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-ink"
+        >
+          <MoreHorizontal className="size-4" />
+        </button>
+
+        {isOpen && (
+          <div
+            role="menu"
+            aria-label={`Menu thao tác ${item.name}`}
+            className={`absolute right-0 z-40 w-56 rounded-xl border bg-white p-1.5 shadow-lg ${
+              openUpward ? "bottom-9" : "top-9"
+            }`}
+          >
+            {isWorkbook && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuItemClass}
+                  onClick={() => {
+                    setOpenMenuKey(null);
+                    nav(`/dashboards/${item.id}`);
+                  }}
+                >
+                  <LayoutDashboard className="size-3.5 text-primary" />
+                  <span>Xem Dashboard</span>
+                </button>
+
+                {canDesignInStudio && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => {
+                      setOpenMenuKey(null);
+                      nav(`/sheets/new/edit?workbookId=${encodeURIComponent(item.id)}`);
+                    }}
+                  >
+                    <Sparkles className="size-3.5 text-primary" />
+                    <span>Thiết kế trong Studio</span>
+                  </button>
+                )}
+
+                {canManageWorkbook && (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={menuItemClass}
+                      onClick={() => handleOpenRename(item)}
+                    >
+                      <Pencil className="size-3.5 text-muted-foreground" />
+                      <span>Đổi tên / Sửa mô tả</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={menuItemClass}
+                      onClick={() => handleOpenMove(item)}
+                    >
+                      <Move className="size-3.5 text-muted-foreground" />
+                      <span>Di chuyển dự án</span>
+                    </button>
+                  </>
+                )}
+
+                {item.allowedActions.includes("CHANGE_PERMISSIONS") && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => {
+                      setOpenMenuKey(null);
+                      setPermTarget({ resourceType: "workbook", resourceId: item.id });
+                    }}
+                  >
+                    <Shield className="size-3.5 text-muted-foreground" />
+                    <span>Phân quyền</span>
+                  </button>
+                )}
+
+                {item.allowedActions.includes("VERSION_HISTORY") && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => {
+                      setOpenMenuKey(null);
+                      nav(`/workbooks/${item.id}/versions`);
+                    }}
+                  >
+                    <History className="size-3.5 text-muted-foreground" />
+                    <span>Lịch sử phiên bản</span>
+                  </button>
+                )}
+
+                {item.allowedActions.includes("ADD_TO_COLLECTION") && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => handleOpenCollection(item)}
+                  >
+                    <Archive className="size-3.5 text-muted-foreground" />
+                    <span>Thêm vào Bộ sưu tập</span>
+                  </button>
+                )}
+
+                {item.allowedActions.includes("DOWNLOAD") && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => handleDownloadWorkbook(item)}
+                  >
+                    <Download className="size-3.5 text-muted-foreground" />
+                    <span>Tải về</span>
+                  </button>
+                )}
+
+                {item.allowedActions.includes("DELETE") && (
+                  <>
+                    <div className="my-1 border-t border-border/60" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-red-600 transition-colors hover:bg-red-50"
+                      onClick={() => {
+                        setOpenMenuKey(null);
+                        setDeleteTarget(item);
+                        setConfirmDeleteName("");
+                      }}
+                    >
+                      <Trash2 className="size-3.5" />
+                      <span>Xóa (vào Thùng rác)</span>
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+
+            {isProject && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuItemClass}
+                  onClick={() => {
+                    setOpenMenuKey(null);
+                    nav(`/projects/${item.id}`);
+                  }}
+                >
+                  <FolderOpen className="size-3.5 text-amber-600" />
+                  <span>Mở dự án</span>
+                </button>
+                {item.allowedActions.includes("RENAME") && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => handleOpenRename(item)}
+                  >
+                    <Pencil className="size-3.5 text-muted-foreground" />
+                    <span>Đổi tên / Sửa mô tả</span>
+                  </button>
+                )}
+                {item.allowedActions.includes("MOVE") && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => handleOpenMove(item)}
+                  >
+                    <Move className="size-3.5 text-muted-foreground" />
+                    <span>Di chuyển dự án</span>
+                  </button>
+                )}
+                {item.allowedActions.includes("CHANGE_OWNER") && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => {
+                      setOpenMenuKey(null);
+                      setOwnerTarget(item);
+                      setNewOwnerId("");
+                    }}
+                  >
+                    <UserCheck className="size-3.5 text-muted-foreground" />
+                    <span>Chuyển quyền sở hữu</span>
+                  </button>
+                )}
+                {item.allowedActions.includes("CHANGE_PERMISSIONS") && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => {
+                      setOpenMenuKey(null);
+                      setPermTarget({ resourceType: "project", resourceId: item.id });
+                    }}
+                  >
+                    <Shield className="size-3.5 text-muted-foreground" />
+                    <span>Phân quyền</span>
+                  </button>
+                )}
+                {item.allowedActions.includes("ADD_TO_COLLECTION") && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    onClick={() => handleOpenCollection(item)}
+                  >
+                    <Archive className="size-3.5 text-muted-foreground" />
+                    <span>Thêm vào Bộ sưu tập</span>
+                  </button>
+                )}
+                {item.allowedActions.includes("DELETE") && (
+                  <>
+                    <div className="my-1 border-t border-border/60" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-red-600 transition-colors hover:bg-red-50"
+                      onClick={() => {
+                        setOpenMenuKey(null);
+                        setDeleteTarget(item);
+                        setConfirmDeleteName("");
+                      }}
+                    >
+                      <Trash2 className="size-3.5" />
+                      <span>Xóa (vào Thùng rác)</span>
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+
+            {isDatasource && (
+              <>
+                {canAccessDatasources ? (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={menuItemClass}
+                      onClick={() => {
+                        setOpenMenuKey(null);
+                        nav(`/datasources/${item.id}/model`);
+                      }}
+                    >
+                      <Database className="size-3.5 text-emerald-600" />
+                      <span>Mô hình hóa dữ liệu</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={menuItemClass}
+                      onClick={() => {
+                        setOpenMenuKey(null);
+                        nav(`/datasources/${item.id}/prep`);
+                      }}
+                    >
+                      <Wrench className="size-3.5 text-muted-foreground" />
+                      <span>Chuẩn bị dữ liệu</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={menuItemClass}
+                      onClick={() => {
+                        setOpenMenuKey(null);
+                        nav("/data-sources");
+                      }}
+                    >
+                      <Database className="size-3.5 text-muted-foreground" />
+                      <span>Mở danh sách Nguồn dữ liệu</span>
+                    </button>
+                  </>
+                ) : (
+                  <div className="px-2.5 py-1.5 text-xs text-muted-foreground">
+                    Chỉ Creator / Admin có quyền chỉnh sửa nguồn dữ liệu.
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderPrimaryRowActions = (item: ExploreItem, openUpward = false) => {
+    const isProject = item.resourceType === "PROJECT";
+    const isWorkbook = item.resourceType === "WORKBOOK";
+    const isDatasource = item.resourceType === "DATASOURCE";
+
+    return (
+      <div className="flex items-center gap-1.5">
+        {isWorkbook && (
+          <Button
+            type="button"
+            className="h-8 px-2.5 text-xs"
+            onClick={() => nav(`/dashboards/${item.id}`)}
+          >
+            <LayoutDashboard className="size-3.5" />
+            <span>Xem Dashboard</span>
+          </Button>
+        )}
+
+        {isProject && (
+          <Button
+            type="button"
+            className="h-8 px-2.5 text-xs"
+            onClick={() => nav(`/projects/${item.id}`)}
+          >
+            <FolderOpen className="size-3.5" />
+            <span>Mở</span>
+          </Button>
+        )}
+
+        {isDatasource && canAccessDatasources && (
+          <Button
+            type="button"
+            className="h-8 px-2.5 text-xs"
+            onClick={() => nav(`/datasources/${item.id}/model`)}
+          >
+            <Database className="size-3.5" />
+            <span>Mô hình hóa</span>
+          </Button>
+        )}
+
+        {!isDatasource && item.allowedActions.includes("CHANGE_PERMISSIONS") && (
+          <Button
+            type="button"
+            className="h-8 px-2.5 text-xs"
+            aria-label={`Phân quyền cho ${item.name}`}
+            onClick={() =>
+              setPermTarget({
+                resourceType: isProject ? "project" : "workbook",
+                resourceId: item.id,
+              })
+            }
+          >
+            <Shield className="size-3.5" />
+            <span>Quyền</span>
+          </Button>
+        )}
+
+        {renderMoreMenu(item, openUpward)}
+      </div>
+    );
+  };
 
   return (
     <>
       <PageHeader
-        title="Dự án & Nội dung"
+        title="Khám phá & Dự án"
+        eyebrow="Khám phá nội dung chuẩn Tableau"
         actions={
           isCreatorOrAdmin ? (
             <div className="flex items-center gap-2">
               <Button
                 variant="primary"
                 onClick={() =>
-                  nav(
-                    routeProjectId
-                      ? `/projects/${routeProjectId}/upload`
-                      : "/workbooks/upload",
-                  )
+                  nav(routeProjectId ? `/projects/${routeProjectId}/upload` : "/workbooks/upload")
                 }
               >
                 <Upload className="size-4" />
@@ -364,7 +1029,8 @@ export default function ProjectsPage() {
       {/* Breadcrumbs Navigation */}
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
         <button
-          className="hover:text-ink hover:underline font-medium"
+          type="button"
+          className="font-medium hover:text-ink hover:underline"
           onClick={() => nav("/projects")}
         >
           Tất cả dự án
@@ -373,6 +1039,7 @@ export default function ProjectsPage() {
           <span key={bc.id} className="flex items-center gap-2">
             <ChevronRight className="size-3.5 text-muted-foreground" />
             <button
+              type="button"
               className={`hover:text-ink hover:underline ${
                 bc.id === routeProjectId ? "font-semibold text-ink" : ""
               }`}
@@ -384,269 +1051,387 @@ export default function ProjectsPage() {
         ))}
       </div>
 
-      {/* Search, Filter & View Mode Controls */}
-      <div className="mb-4 flex flex-wrap gap-2">
-        <div className="relative min-w-64 flex-1">
-          <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
-          <Input
-            className="pl-9"
-            maxLength={100}
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Tìm kiếm theo tên hoặc mô tả (tối đa 100 ký tự)…"
-          />
-        </div>
-        <Select
-          value={sort}
-          onChange={(e) =>
-            setSort(e.target.value as "updatedAt" | "name" | "owner")
-          }
-        >
-          <option value="updatedAt">Sắp xếp: Ngày sửa</option>
-          <option value="name">Tên A-Z</option>
-          <option value="owner">Chủ sở hữu</option>
-        </Select>
-        <Button onClick={() => setGrid(!grid)}>
-          {grid ? <List className="size-4" /> : <Grid2X2 className="size-4" />}
-          {grid ? "Danh sách" : "Lưới"}
-        </Button>
-      </div>
+      {/* Main Explore Split Layout: Collapsible Project Tree + Content Area */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+        <ProjectTreeSidebar
+          nodes={effectiveTreeNodes}
+          activeProjectId={routeProjectId}
+          collapsed={treeCollapsed}
+          onToggleCollapsed={() => setTreeCollapsed((prev) => !prev)}
+          onSelectProject={(projectId) => {
+            nav(projectId ? `/projects/${projectId}` : "/projects");
+          }}
+        />
 
-      {loading ? (
-        <Card className="text-center text-sm text-muted-foreground">
-          Đang tải nội dung…
-        </Card>
-      ) : content.items.length === 0 ? (
-        <Card className="text-center text-muted-foreground py-12">
-          <Folder className="mx-auto size-10 text-border mb-2" />
-          <div>Không có nội dung nào trong thư mục này.</div>
-          {isCreatorOrAdmin && (
-            <div className="mt-4 flex justify-center gap-2">
-              <Button
-                variant="primary"
-                onClick={() =>
-                  nav(
-                    routeProjectId
-                      ? `/projects/${routeProjectId}/upload`
-                      : "/workbooks/upload",
-                  )
-                }
+        <div className="min-w-0 flex-1 space-y-4">
+          {/* Explore Toolbar: Search, Type Filter, Sort, Grid/List View */}
+          <div className="space-y-3 rounded-xl border bg-white p-3.5 shadow-2xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-56 flex-1">
+                <Search className="absolute left-3 top-3 size-4 text-muted-foreground" />
+                <Input
+                  className="pl-9"
+                  maxLength={100}
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  placeholder="Tìm kiếm theo tên hoặc mô tả (tối đa 100 ký tự)…"
+                />
+              </div>
+
+              <Select
+                aria-label="Sắp xếp nội dung"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as ExploreSortOption)}
               >
-                <Upload className="size-4" /> Tải lên workbook
-              </Button>
-              <Button onClick={() => nav("/projects/new")}>
-                <Plus className="size-4" /> Tạo dự án mới
-              </Button>
-            </div>
-          )}
-        </Card>
-      ) : (
-        <div
-          className={
-            grid ? "grid gap-4 md:grid-cols-2 xl:grid-cols-3" : "space-y-2"
-          }
-        >
-          {content.items.map((item) => {
-            const isFolder = item.resourceType === "PROJECT";
-            const openItem = () => {
-              if (isFolder) {
-                nav(`/projects/${item.id}`);
-              } else if (role === "viewer") {
-                nav(`/dashboards/${item.id}`);
-              } else {
-                nav(`/workbooks/${item.id}/versions`);
-              }
-            };
-            return (
+                <option value="updatedAt">Mới cập nhật</option>
+                <option value="name_asc">Tên A–Z</option>
+                <option value="name_desc">Tên Z–A</option>
+              </Select>
+
               <div
-                key={`${item.resourceType}-${item.id}`}
-                className={`group text-left transition-all border bg-white ${
-                  grid
-                    ? "flex flex-col justify-between gap-3 rounded-xl p-4 hover:border-primary/50 hover:shadow-sm"
-                    : "flex w-full flex-wrap items-center justify-between gap-3 rounded-lg px-4 py-3 hover:bg-muted/40"
-                }`}
+                className="inline-flex rounded-lg border bg-muted/40 p-0.5"
+                role="group"
+                aria-label="Chế độ hiển thị"
               >
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <span
-                    className={`rounded-lg p-2.5 shrink-0 cursor-pointer ${
-                      isFolder
-                        ? "bg-amber-50 text-amber-700"
-                        : "bg-blue-50 text-blue-700"
-                    }`}
-                    onClick={openItem}
-                  >
-                    {isFolder ? (
-                      <Folder className="size-5" />
-                    ) : (
-                      <FileSpreadsheet className="size-5" />
-                    )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className={`font-semibold text-ink cursor-pointer hover:text-primary hover:underline ${
-                        grid ? "line-clamp-2 break-words leading-snug" : "truncate"
-                      }`}
-                      title={item.name}
-                      onClick={openItem}
-                    >
-                      {item.name}
-                    </div>
-                    {item.description && (
-                      <div
-                        className={`mt-0.5 text-xs text-muted-foreground ${
-                          grid ? "line-clamp-2" : "truncate"
-                        }`}
-                      >
-                        {item.description}
-                      </div>
-                    )}
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                      {isFolder ? (
-                        <>
-                          <Badge variant="muted">
-                            {item.childCount} mục con
-                          </Badge>
-                          <Badge variant="muted">
-                            {formatPermissionMode(item.permissionMode)}
-                          </Badge>
-                          {item.isDefault && (
-                            <Badge variant="success">Mặc định</Badge>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          <Badge variant="info">v{item.currentVersion}</Badge>
-                          <span className="truncate">Tác giả: {item.ownerName}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Actions Row (dedicated footer bar in Grid mode so titles stay 100% readable) */}
-                <div
-                  className={`flex flex-wrap items-center gap-1 shrink-0 ${
-                    grid ? "justify-between border-t border-border/60 pt-3" : ""
+                <button
+                  type="button"
+                  aria-pressed={viewMode === "grid"}
+                  onClick={() => setViewMode("grid")}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    viewMode === "grid"
+                      ? "bg-white text-ink shadow-2xs"
+                      : "text-muted-foreground hover:text-ink"
                   }`}
                 >
-                  <div>
-                    {item.allowedActions.includes("CHANGE_PERMISSIONS") && (
-                      <Button
-                        type="button"
-                        className="h-8 px-2.5 text-xs"
-                        aria-label={`Phân quyền cho ${item.name}`}
-                        onClick={() =>
-                          setPermTarget({
-                            resourceType: isFolder ? "project" : "workbook",
-                            resourceId: item.id,
-                          })
-                        }
-                      >
-                        <Shield className="size-3.5" />
-                        <span>Quyền</span>
-                      </Button>
-                    )}
-                  </div>
-
-                  {/* Additional action triggers */}
-                  <div className="flex items-center gap-1">
-                    {item.allowedActions.includes("DOWNLOAD") && !isFolder && (
-                      <button
-                        type="button"
-                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                        title="Tải về"
-                        onClick={() => handleDownloadWorkbook(item)}
-                      >
-                        <Download className="size-4" />
-                      </button>
-                    )}
-                    {!isFolder && (
-                      <button
-                        type="button"
-                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                        title="Xem Dashboard"
-                        onClick={() => nav(`/dashboards/${item.id}`)}
-                      >
-                        <LayoutDashboard className="size-4" />
-                      </button>
-                    )}
-                    {item.allowedActions.includes("VERSION_HISTORY") && !isFolder && (
-                      <button
-                        type="button"
-                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                        title="Lịch sử phiên bản"
-                        onClick={() => nav(`/workbooks/${item.id}/versions`)}
-                      >
-                        <History className="size-4" />
-                      </button>
-                    )}
-                    {item.allowedActions.includes("RENAME") && isFolder && (
-                      <button
-                        type="button"
-                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                        title="Đổi tên"
-                        onClick={() => {
-                          setRenameTarget(item);
-                          setRenameName(item.name);
-                          setRenameDesc(item.description || "");
-                        }}
-                      >
-                        <Pencil className="size-4" />
-                      </button>
-                    )}
-                    {item.allowedActions.includes("MOVE") && isFolder && (
-                      <button
-                        type="button"
-                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                        title="Di chuyển"
-                        onClick={() => handleOpenMove(item)}
-                      >
-                        <Move className="size-4" />
-                      </button>
-                    )}
-                    {item.allowedActions.includes("CHANGE_OWNER") && isFolder && (
-                      <button
-                        type="button"
-                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                        title="Chuyển quyền sở hữu"
-                        onClick={() => {
-                          setOwnerTarget(item);
-                          setNewOwnerId("");
-                        }}
-                      >
-                        <UserCheck className="size-4" />
-                      </button>
-                    )}
-                    {item.allowedActions.includes("ADD_TO_COLLECTION") && (
-                      <button
-                        type="button"
-                        className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-ink"
-                        title="Thêm vào bộ sưu tập"
-                        onClick={() => handleOpenCollection(item)}
-                      >
-                        <Archive className="size-4" />
-                      </button>
-                    )}
-                    {item.allowedActions.includes("DELETE") && (
-                      <button
-                        type="button"
-                        className="p-1.5 rounded hover:bg-red-50 text-red-600"
-                        title={isFolder ? "Xóa dự án" : "Xóa workbook"}
-                        onClick={() => {
-                          setDeleteTarget(item);
-                          setConfirmDeleteName("");
-                        }}
-                      >
-                        <Trash2 className="size-4" />
-                      </button>
-                    )}
-                  </div>
-                </div>
+                  <Grid2X2 className="size-3.5" />
+                  <span>Lưới</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={viewMode === "list"}
+                  onClick={() => setViewMode("list")}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                    viewMode === "list"
+                      ? "bg-white text-ink shadow-2xs"
+                      : "text-muted-foreground hover:text-ink"
+                  }`}
+                >
+                  <List className="size-3.5" />
+                  <span>Danh sách</span>
+                </button>
               </div>
-            );
-          })}
+            </div>
+
+            {/* Content Type Filter Tabs */}
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="group"
+              aria-label="Lọc loại nội dung"
+            >
+              {TYPE_FILTER_OPTIONS.map((opt) => {
+                const active = typeFilter === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setTypeFilter(opt.value)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                      active
+                        ? "border-primary bg-primary-tint text-primary"
+                        : "border-border bg-white text-muted-foreground hover:border-ink/40 hover:text-ink"
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                        active ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      {typeCounts[opt.value]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Content Grid / Table / Empty State */}
+          {loading ? (
+            <Card className="py-10 text-center text-sm text-muted-foreground">
+              Đang tải nội dung…
+            </Card>
+          ) : visibleItems.length === 0 ? (
+            <Card className="py-12 text-center text-muted-foreground">
+              <Folder className="mx-auto mb-2 size-10 text-border" />
+              <div className="text-sm font-medium text-ink">
+                Không có nội dung phù hợp trong thư mục này.
+              </div>
+              {typeFilter !== "ALL" || q.trim() ? (
+                <div className="mt-3">
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setTypeFilter("ALL");
+                      setQ("");
+                    }}
+                  >
+                    Xóa bộ lọc
+                  </Button>
+                </div>
+              ) : (
+                isCreatorOrAdmin && (
+                  <div className="mt-4 flex justify-center gap-2">
+                    <Button
+                      variant="primary"
+                      onClick={() =>
+                        nav(
+                          routeProjectId
+                            ? `/projects/${routeProjectId}/upload`
+                            : "/workbooks/upload",
+                        )
+                      }
+                    >
+                      <Upload className="size-4" /> Tải lên workbook
+                    </Button>
+                    <Button onClick={() => nav("/projects/new")}>
+                      <Plus className="size-4" /> Tạo dự án mới
+                    </Button>
+                  </div>
+                )
+              )}
+            </Card>
+          ) : viewMode === "grid" ? (
+            <div
+              className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+              data-testid="explore-grid-view"
+            >
+              {visibleItems.map((item) => {
+                const isProject = item.resourceType === "PROJECT";
+                const isWorkbook = item.resourceType === "WORKBOOK";
+                const isDatasource = item.resourceType === "DATASOURCE";
+
+                return (
+                  <div
+                    key={`${item.resourceType}-${item.id}`}
+                    data-testid={`explore-card-${item.resourceType.toLowerCase()}-${item.id}`}
+                    className="group flex flex-col justify-between gap-3 rounded-xl border bg-white p-4 text-left transition-all hover:border-primary/50 hover:shadow-sm"
+                  >
+                    <div className="space-y-3">
+                      {isWorkbook ? (
+                        <WorkbookThumbnail
+                          workbookId={item.id}
+                          name={item.name}
+                          version={item.currentVersion}
+                          onClick={() => openExploreItem(item)}
+                        />
+                      ) : isProject ? (
+                        <button
+                          type="button"
+                          onClick={() => openExploreItem(item)}
+                          className="flex h-24 w-full items-center justify-between rounded-lg border border-amber-200/70 bg-gradient-to-br from-amber-50 to-orange-50/40 px-4 text-left transition-colors hover:border-amber-300"
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="rounded-xl bg-white p-2.5 text-amber-700 shadow-2xs">
+                              <Folder className="size-5" />
+                            </span>
+                            <div>
+                              <div className="text-xs font-semibold text-amber-900">
+                                Thư mục Dự án
+                              </div>
+                              <div className="text-[11px] text-amber-700/80">
+                                {item.childCount} mục con
+                              </div>
+                            </div>
+                          </div>
+                          {item.isDefault && <Badge variant="success">Mặc định</Badge>}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openExploreItem(item)}
+                          className="flex h-24 w-full items-center justify-between rounded-lg border border-emerald-200/70 bg-gradient-to-br from-emerald-50 to-teal-50/40 px-4 text-left transition-colors hover:border-emerald-300"
+                        >
+                          <div className="flex items-center gap-3">
+                            <span className="rounded-xl bg-white p-2.5 text-emerald-700 shadow-2xs">
+                              <Database className="size-5" />
+                            </span>
+                            <div>
+                              <div className="text-xs font-semibold text-emerald-900">
+                                {item.connectorType || "Nguồn dữ liệu"}
+                              </div>
+                              <div className="text-[11px] text-emerald-700/80">
+                                {(item.rowCount ?? 0).toLocaleString("vi-VN")} dòng
+                              </div>
+                            </div>
+                          </div>
+                          {item.mode && (
+                            <Badge variant={item.mode === "LIVE" ? "info" : "muted"}>
+                              {item.mode}
+                            </Badge>
+                          )}
+                        </button>
+                      )}
+
+                      <div className="min-w-0">
+                        <div
+                          className="line-clamp-2 cursor-pointer break-words font-semibold leading-snug text-ink hover:text-primary hover:underline"
+                          title={item.name}
+                          onClick={() => openExploreItem(item)}
+                        >
+                          {item.name}
+                        </div>
+                        {item.description && (
+                          <div className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                            {item.description}
+                          </div>
+                        )}
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          {isProject && (
+                            <Badge variant="muted">
+                              {formatPermissionMode(item.permissionMode)}
+                            </Badge>
+                          )}
+                          {isWorkbook && (
+                            <>
+                              <Badge variant="info">v{item.currentVersion}</Badge>
+                              <span className="truncate">Tác giả: {item.ownerName}</span>
+                            </>
+                          )}
+                          {isDatasource && (
+                            <>
+                              <Badge variant="muted">Nguồn dữ liệu</Badge>
+                              {item.certified && (
+                                <span className="inline-flex items-center gap-1 text-emerald-700">
+                                  <BadgeCheck className="size-3.5" />
+                                  Đã chứng nhận
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+                      <span className="text-[11px] text-muted-foreground">
+                        {formatExploreDate(item.updatedAt)}
+                      </span>
+                      {renderPrimaryRowActions(item)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <Card className={`overflow-visible p-0 ${openMenuKey ? "min-h-[300px]" : ""}`}>
+              <div className="overflow-x-auto lg:overflow-visible" data-testid="explore-list-view">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-border bg-muted/40 text-xs font-medium text-muted-foreground">
+                      <th className="px-4 py-3">Tên</th>
+                      <th className="px-4 py-3">Loại</th>
+                      <th className="px-4 py-3">Chi tiết</th>
+                      <th className="px-4 py-3">Cập nhật</th>
+                      <th className="px-4 py-3 text-right">Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {visibleItems.map((item, idx) => {
+                      const isProject = item.resourceType === "PROJECT";
+                      const isWorkbook = item.resourceType === "WORKBOOK";
+                      const isDatasource = item.resourceType === "DATASOURCE";
+                      const shouldOpenUpward =
+                        visibleItems.length >= 3 && idx >= visibleItems.length - 2;
+
+                      return (
+                        <tr
+                          key={`${item.resourceType}-${item.id}`}
+                          data-testid={`explore-row-${item.resourceType.toLowerCase()}-${item.id}`}
+                          className="transition-colors hover:bg-muted/30"
+                        >
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-3">
+                              <span
+                                className={`shrink-0 rounded-lg p-2 ${
+                                  isProject
+                                    ? "bg-amber-50 text-amber-700"
+                                    : isDatasource
+                                      ? "bg-emerald-50 text-emerald-700"
+                                      : "bg-blue-50 text-blue-700"
+                                }`}
+                              >
+                                {isProject ? (
+                                  <Folder className="size-4" />
+                                ) : isDatasource ? (
+                                  <Database className="size-4" />
+                                ) : (
+                                  <FileSpreadsheet className="size-4" />
+                                )}
+                              </span>
+                              <div className="min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() => openExploreItem(item)}
+                                  className="block max-w-xs truncate text-left font-semibold text-ink hover:text-primary hover:underline"
+                                  title={item.name}
+                                >
+                                  {item.name}
+                                </button>
+                                {item.description && (
+                                  <div className="max-w-xs truncate text-xs text-muted-foreground">
+                                    {item.description}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3">
+                            {isProject ? (
+                              <Badge variant="muted">Dự án</Badge>
+                            ) : isWorkbook ? (
+                              <Badge variant="info">Workbook</Badge>
+                            ) : (
+                              <Badge variant="success">Nguồn dữ liệu</Badge>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">
+                            {isProject ? (
+                              <div className="flex items-center gap-1.5">
+                                <span>{item.childCount} mục con</span>
+                                <span>·</span>
+                                <span>{formatPermissionMode(item.permissionMode)}</span>
+                              </div>
+                            ) : isWorkbook ? (
+                              <div className="flex items-center gap-1.5">
+                                <Badge variant="info">v{item.currentVersion}</Badge>
+                                <span>{item.ownerName}</span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <span>{item.connectorType || "Datasource"}</span>
+                                {item.mode && <Badge variant="muted">{item.mode}</Badge>}
+                              </div>
+                            )}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">
+                            {formatExploreDate(item.updatedAt)}
+                          </td>
+                          <td className="whitespace-nowrap px-4 py-3">
+                            <div className="flex justify-end">
+                              {renderPrimaryRowActions(item, shouldOpenUpward)}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
         </div>
-      )}
+      </div>
 
       {/* Permissions Dialog */}
       <PermissionsDialog
@@ -658,22 +1443,46 @@ export default function ProjectsPage() {
         }}
       />
 
-      {/* Rename Dialog */}
+      {/* Rename / Edit Description Dialog (Project & Workbook) */}
       <Dialog
         open={renameTarget !== null}
         onOpenChange={(open) => {
-          if (!open) setRenameTarget(null);
+          if (!open) {
+            setRenameTarget(null);
+            setRenameError(null);
+          }
         }}
-        title="Đổi tên dự án"
+        title={
+          renameTarget?.resourceType === "WORKBOOK"
+            ? "Đổi tên / Sửa mô tả Workbook"
+            : "Đổi tên dự án"
+        }
       >
         <div className="space-y-4">
+          {renameError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+            >
+              {renameError}
+            </div>
+          )}
           <div>
-            <Label required>Tên dự án mới</Label>
+            <Label required>
+              {renameTarget?.resourceType === "WORKBOOK" ? "Tên workbook mới" : "Tên dự án mới"}
+            </Label>
             <Input
-              maxLength={128}
+              maxLength={renameTarget?.resourceType === "WORKBOOK" ? 255 : 128}
               value={renameName}
-              onChange={(e) => setRenameName(e.target.value)}
-              placeholder="1–128 ký tự, không chứa / \ : * ? &quot; < > |"
+              onChange={(e) => {
+                setRenameName(e.target.value);
+                if (renameError) setRenameError(null);
+              }}
+              placeholder={
+                renameTarget?.resourceType === "WORKBOOK"
+                  ? "Nhập tên workbook (1–255 ký tự)"
+                  : '1–128 ký tự, không chứa / \\ : * ? " < > |'
+              }
             />
           </div>
           <div>
@@ -682,56 +1491,90 @@ export default function ProjectsPage() {
               maxLength={500}
               value={renameDesc}
               onChange={(e) => setRenameDesc(e.target.value)}
+              placeholder="Nhập mô tả ngắn gọn (tối đa 500 ký tự)..."
             />
           </div>
-          <div className="flex justify-end gap-2 mt-6">
+          <div className="mt-6 flex justify-end gap-2">
             <Button onClick={() => setRenameTarget(null)}>Hủy</Button>
-            <Button
-              variant="primary"
-              loading={renameSubmitting}
-              onClick={handleRenameSubmit}
-            >
+            <Button variant="primary" loading={renameSubmitting} onClick={handleRenameSubmit}>
               Lưu thay đổi
             </Button>
           </div>
         </div>
       </Dialog>
 
-      {/* Move Dialog */}
+      {/* Move Dialog (Project & Workbook) */}
       <Dialog
         open={moveTarget !== null}
         onOpenChange={(open) => {
-          if (!open) setMoveTarget(null);
+          if (!open) {
+            setMoveTarget(null);
+            setMoveError(null);
+          }
         }}
-        title={`Di chuyển "${moveTarget?.name}"`}
+        title={
+          moveTarget?.resourceType === "WORKBOOK"
+            ? `Di chuyển workbook "${moveTarget?.name}"`
+            : `Di chuyển "${moveTarget?.name}"`
+        }
       >
         <div className="space-y-4">
-          <div>
-            <Label>Chọn thư mục đích</Label>
-            <Select
-              className="w-full"
-              value={selectedTargetId}
-              onChange={(e) => setSelectedTargetId(e.target.value)}
+          {moveError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
             >
-              <option value="">(Thư mục gốc - Root)</option>
-              {flattenTree(treeNodes)
-                .filter((n) => n.id !== moveTarget?.id)
-                .map((n) => (
+              {moveError}
+            </div>
+          )}
+          <div>
+            <Label required={moveTarget?.resourceType === "WORKBOOK"}>
+              {moveTarget?.resourceType === "WORKBOOK" ? "Chọn dự án đích" : "Chọn thư mục đích"}
+            </Label>
+            {moveTarget?.resourceType === "WORKBOOK" && moveDestinationOptions.length === 0 ? (
+              <div className="rounded-lg border border-dashed bg-muted/30 p-3 text-xs text-muted-foreground">
+                Không có dự án đích khả dụng.
+              </div>
+            ) : (
+              <Select
+                aria-label="Dự án đích"
+                className="w-full"
+                value={selectedTargetId}
+                onChange={(e) => {
+                  setSelectedTargetId(e.target.value);
+                  if (moveError) setMoveError(null);
+                }}
+              >
+                {moveTarget?.resourceType === "PROJECT" && (
+                  <option value="">(Thư mục gốc - Root)</option>
+                )}
+                {moveDestinationOptions.map((n) => (
                   <option key={n.id} value={n.id}>
                     {"—".repeat(n.depth)} {n.name}
+                    {moveTarget?.resourceType === "WORKBOOK" && n.id === moveTarget.projectId
+                      ? " (Hiện tại)"
+                      : ""}
                   </option>
                 ))}
-            </Select>
+              </Select>
+            )}
             <div className="mt-1 text-xs text-muted-foreground">
-              Lưu ý: Không thể di chuyển dự án vào chính nó hoặc dự án con của
-              nó, và độ sâu tối đa không vượt quá 5 cấp.
+              {moveTarget?.resourceType === "WORKBOOK"
+                ? moveDestinationOptions.length <= 1
+                  ? "Cần có ít nhất 2 dự án để di chuyển workbook sang dự án khác."
+                  : "Workbook sẽ được chuyển sang dự án đích đã chọn (cần quyền xuất bản tại dự án đích và không trùng tên)."
+                : "Lưu ý: Không thể di chuyển dự án vào chính nó hoặc dự án con của nó, và độ sâu tối đa không vượt quá 5 cấp."}
             </div>
           </div>
-          <div className="flex justify-end gap-2 mt-6">
+          <div className="mt-6 flex justify-end gap-2">
             <Button onClick={() => setMoveTarget(null)}>Hủy</Button>
             <Button
               variant="primary"
               loading={moveSubmitting}
+              disabled={
+                moveTarget?.resourceType === "WORKBOOK" &&
+                (!selectedTargetId || selectedTargetId === moveTarget.projectId)
+              }
               onClick={handleMoveSubmit}
             >
               Di chuyển
@@ -757,17 +1600,13 @@ export default function ProjectsPage() {
               placeholder="Nhập UUID của người dùng có vai trò Creator hoặc Admin"
             />
             <div className="mt-1 text-xs text-muted-foreground">
-              Người nhận quyền sở hữu phải đang hoạt động (ACTIVE) và có vai trò
-              Creator hoặc Site Admin.
+              Người nhận quyền sở hữu phải đang hoạt động (ACTIVE) và có vai trò Creator hoặc Site
+              Admin.
             </div>
           </div>
-          <div className="flex justify-end gap-2 mt-6">
+          <div className="mt-6 flex justify-end gap-2">
             <Button onClick={() => setOwnerTarget(null)}>Hủy</Button>
-            <Button
-              variant="primary"
-              loading={ownerSubmitting}
-              onClick={handleOwnerSubmit}
-            >
+            <Button variant="primary" loading={ownerSubmitting} onClick={handleOwnerSubmit}>
               Xác nhận chuyển
             </Button>
           </div>
@@ -794,14 +1633,13 @@ export default function ProjectsPage() {
             </div>
           ) : (
             <div className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-              Dự án này đang chứa <b>{deleteTarget?.childCount}</b> nội dung con
-              (dự án và workbook). Việc xóa sẽ chuyển toàn bộ vào thùng rác.
+              Dự án này đang chứa <b>{deleteTarget?.childCount}</b> nội dung con (dự án và
+              workbook). Việc xóa sẽ chuyển toàn bộ vào thùng rác.
             </div>
           )}
           <div>
             <Label required>
-              Nhập chính xác tên{" "}
-              {deleteTarget?.resourceType === "WORKBOOK" ? "workbook" : "dự án"}{" "}
+              Nhập chính xác tên {deleteTarget?.resourceType === "WORKBOOK" ? "workbook" : "dự án"}{" "}
               <b>"{deleteTarget?.name}"</b> để xác nhận
             </Label>
             <Input
@@ -810,7 +1648,7 @@ export default function ProjectsPage() {
               placeholder={deleteTarget?.name}
             />
           </div>
-          <div className="flex justify-end gap-2 mt-6">
+          <div className="mt-6 flex justify-end gap-2">
             <Button onClick={() => setDeleteTarget(null)}>Hủy</Button>
             <Button
               variant="danger"
@@ -837,12 +1675,12 @@ export default function ProjectsPage() {
             <div>
               <Label>Chọn bộ sưu tập</Label>
               {collections.length === 0 ? (
-                <div className="text-sm text-muted-foreground mb-2">
+                <div className="mb-2 text-sm text-muted-foreground">
                   Bạn chưa có bộ sưu tập nào.
                 </div>
               ) : (
                 <Select
-                  className="w-full mb-2"
+                  className="mb-2 w-full"
                   value={selectedCollectionId}
                   onChange={(e) => setSelectedCollectionId(e.target.value)}
                 >
@@ -879,13 +1717,10 @@ export default function ProjectsPage() {
             </div>
           )}
 
-          <div className="flex justify-end gap-2 mt-6">
+          <div className="mt-6 flex justify-end gap-2">
             <Button onClick={() => setCollectionTarget(null)}>Đóng</Button>
             {!creatingCol && collections.length > 0 && (
-              <Button
-                variant="primary"
-                onClick={handleAddToCollectionSubmit}
-              >
+              <Button variant="primary" onClick={handleAddToCollectionSubmit}>
                 Thêm vào
               </Button>
             )}
