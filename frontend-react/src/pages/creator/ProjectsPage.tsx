@@ -24,7 +24,7 @@ import {
   UserCheck,
   Wrench,
 } from "lucide-react";
-import { useNavigate, useParams } from "react-router";
+import { useNavigate, useParams, useSearchParams } from "react-router";
 import {
   Badge,
   Button,
@@ -73,6 +73,7 @@ const TYPE_FILTER_OPTIONS: Array<{ value: ExploreContentTypeFilter; label: strin
 
 export default function ProjectsPage() {
   const { id: routeProjectId } = useParams<{ id?: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const nav = useNavigate();
   const role = useAuthStore((s) => s.role);
   const toast = useUIStore((s) => s.toast);
@@ -89,7 +90,13 @@ export default function ProjectsPage() {
   const [treeNodes, setTreeNodes] = useState<ProjectTreeNodeDto[]>([]);
   const [treeCollapsed, setTreeCollapsed] = useState(false);
 
-  const [q, setQ] = useState("");
+  const urlQuery = searchParams.get("q") ?? "";
+  const [q, setQ] = useState(urlQuery);
+  const [prevUrlQuery, setPrevUrlQuery] = useState(urlQuery);
+  if (urlQuery !== prevUrlQuery) {
+    setPrevUrlQuery(urlQuery);
+    setQ(urlQuery);
+  }
   const [typeFilter, setTypeFilter] = useState<ExploreContentTypeFilter>("ALL");
   const [sort, setSort] = useState<ExploreSortOption>("updatedAt");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
@@ -214,6 +221,7 @@ export default function ProjectsPage() {
   }, [routeProjectId]);
 
   useEffect(() => {
+    if (!canAccessDatasources) return;
     let ignore = false;
     if (typeof datasourceService.list === "function") {
       Promise.resolve(datasourceService.list(true))
@@ -229,7 +237,7 @@ export default function ProjectsPage() {
     return () => {
       ignore = true;
     };
-  }, [routeProjectId]);
+  }, [routeProjectId, canAccessDatasources]);
 
   // Close `...` dropdown on outside click or Escape
   useEffect(() => {
@@ -269,11 +277,24 @@ export default function ProjectsPage() {
 
   const allExploreItems = useMemo<ExploreItem[]>(() => {
     const baseItems = content.items.map(mapContentItemToExplore);
-    const scopedDatasources = datasources
-      .filter((ds) => (!routeProjectId ? true : ds.projectId === routeProjectId))
-      .map(mapDatasourceToExplore);
+    const scopedDatasources = canAccessDatasources
+      ? datasources
+          .filter((ds) => (!routeProjectId ? true : ds.projectId === routeProjectId))
+          .map(mapDatasourceToExplore)
+      : [];
     return [...baseItems, ...scopedDatasources];
-  }, [content.items, datasources, routeProjectId]);
+  }, [content.items, datasources, routeProjectId, canAccessDatasources]);
+
+  const visibleTypeFilterOptions = useMemo(
+    () =>
+      canAccessDatasources
+        ? TYPE_FILTER_OPTIONS
+        : TYPE_FILTER_OPTIONS.filter((opt) => opt.value !== "DATASOURCE"),
+    [canAccessDatasources],
+  );
+
+  const effectiveTypeFilter: ExploreContentTypeFilter =
+    !canAccessDatasources && typeFilter === "DATASOURCE" ? "ALL" : typeFilter;
 
   const typeCounts = useMemo(() => {
     const counts: Record<ExploreContentTypeFilter, number> = {
@@ -289,8 +310,13 @@ export default function ProjectsPage() {
   }, [allExploreItems]);
 
   const visibleItems = useMemo(
-    () => filterAndSortExploreItems(allExploreItems, { typeFilter, query: q, sort }),
-    [allExploreItems, typeFilter, q, sort],
+    () =>
+      filterAndSortExploreItems(allExploreItems, {
+        typeFilter: effectiveTypeFilter,
+        query: q,
+        sort,
+      }),
+    [allExploreItems, effectiveTypeFilter, q, sort],
   );
 
   // Open Rename / Edit Description Dialog (supports both PROJECT & WORKBOOK)
@@ -944,7 +970,7 @@ export default function ProjectsPage() {
     const isDatasource = item.resourceType === "DATASOURCE";
 
     return (
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         {isWorkbook && (
           <Button
             type="button"
@@ -1128,8 +1154,8 @@ export default function ProjectsPage() {
               role="group"
               aria-label="Lọc loại nội dung"
             >
-              {TYPE_FILTER_OPTIONS.map((opt) => {
-                const active = typeFilter === opt.value;
+              {visibleTypeFilterOptions.map((opt) => {
+                const active = effectiveTypeFilter === opt.value;
                 return (
                   <button
                     key={opt.value}
@@ -1167,13 +1193,18 @@ export default function ProjectsPage() {
               <div className="text-sm font-medium text-ink">
                 Không có nội dung phù hợp trong thư mục này.
               </div>
-              {typeFilter !== "ALL" || q.trim() ? (
+              {effectiveTypeFilter !== "ALL" || q.trim() ? (
                 <div className="mt-3">
                   <Button
                     variant="secondary"
                     onClick={() => {
                       setTypeFilter("ALL");
                       setQ("");
+                      if (searchParams.has("q")) {
+                        const next = new URLSearchParams(searchParams);
+                        next.delete("q");
+                        setSearchParams(next, { replace: true });
+                      }
                     }}
                   >
                     Xóa bộ lọc
@@ -1203,7 +1234,7 @@ export default function ProjectsPage() {
             </Card>
           ) : viewMode === "grid" ? (
             <div
-              className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"
+              className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3"
               data-testid="explore-grid-view"
             >
               {visibleItems.map((item) => {
@@ -1313,7 +1344,7 @@ export default function ProjectsPage() {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
                       <span className="text-[11px] text-muted-foreground">
                         {formatExploreDate(item.updatedAt)}
                       </span>

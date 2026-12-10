@@ -269,4 +269,42 @@ describe("LoginPage (UC01)", () => {
     expect(await screen.findByText(/Yêu cầu đặt lại mật khẩu cho/i)).toBeInTheDocument();
     expect(screen.getByText("an.nguyen@congty.vn")).toBeInTheDocument();
   });
+
+  it("supports 1-click Demo Creator and Demo Viewer (RLS) logins", async () => {
+    vi.mocked(authApi.login).mockResolvedValue({
+      accessToken: "demo-viewer-jwt",
+      expiresInSeconds: 900,
+      requiresTermsAcceptance: false,
+      mustChangePassword: false,
+      user: {
+        id: "u-viewer",
+        email: "viewer@davs.local",
+        fullName: "Demo Viewer",
+        siteRole: "VIEWER",
+        status: "ACTIVE",
+        termsAccepted: true,
+        mustChangePassword: false,
+      },
+    });
+
+    render(
+      <MemoryRouter>
+        <LoginPage />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("button", { name: "Demo Creator" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Demo Viewer (RLS)" }));
+
+    await waitFor(() => {
+      expect(authApi.login).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: "viewer@davs.local",
+          rememberMe: false,
+        }),
+      );
+      expect(mockNavigate).toHaveBeenCalledWith("/");
+    });
+    expect(useAuthStore.getState().role).toBe("viewer");
+  });
 });

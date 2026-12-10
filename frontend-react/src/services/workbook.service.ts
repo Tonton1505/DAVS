@@ -126,8 +126,11 @@ export const workbookService = {
     return response.data;
   },
 
-  async getDataset(id: string): Promise<WorkbookDatasetDto> {
-    const response = await client.get<WorkbookDatasetDto>(`/v1/workbooks/${id}/dataset`);
+  async getDataset(id: string, options?: { preview?: boolean }): Promise<WorkbookDatasetDto> {
+    const response = await client.get<WorkbookDatasetDto>(
+      `/v1/workbooks/${id}/dataset`,
+      options?.preview ? { params: { preview: true } } : undefined,
+    );
     return response.data;
   },
 

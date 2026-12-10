@@ -110,7 +110,7 @@ export function ProjectTreeSidebar({
       aria-label="Cây thư mục dự án"
       data-testid="project-tree-sidebar"
       data-collapsed="false"
-      className="w-full shrink-0 rounded-xl border bg-white p-3 shadow-2xs lg:w-64"
+      className="w-full shrink-0 rounded-xl border bg-white p-3 shadow-2xs lg:w-56"
     >
       <div className="mb-2 flex items-center justify-between border-b border-border/60 pb-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">

@@ -25,7 +25,7 @@ export function WorkbookThumbnail({ workbookId, name, version, onClick }: Workbo
     if (workbookThumbnailCache.has(workbookId)) return;
     if (typeof workbookService.getDataset !== "function") return;
     let ignore = false;
-    Promise.resolve(workbookService.getDataset(workbookId))
+    Promise.resolve(workbookService.getDataset(workbookId, { preview: true }))
       .then((dataset) => {
         if (ignore) return;
         const built = buildMiniChartPreview(dataset);

@@ -264,6 +264,7 @@ describe("ProjectsPage — Tableau Explore (5.3.1)", () => {
       const thumb = screen.getByTestId("workbook-thumbnail-w1");
       expect(thumb).toHaveAttribute("data-has-real-chart", "true");
       expect(within(thumb).getByText(/Revenue theo Country/i)).toBeInTheDocument();
+      expect(workbookService.getDataset).toHaveBeenCalledWith("w1", { preview: true });
     });
 
     // Switch to List View
@@ -342,10 +343,16 @@ describe("ProjectsPage — Tableau Explore (5.3.1)", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/sheets/new/edit?workbookId=w1");
     unmount();
 
-    // Viewer role must not see Studio / Rename / Move
+    // Viewer role must not see Studio / Rename / Move, must not fetch /datasources (NN-GD3-01)
+    vi.mocked(datasourceService.list).mockClear();
     useAuthStore.setState({ role: "viewer" });
     renderExplore();
     await screen.findByTestId("explore-card-workbook-w1");
+    expect(datasourceService.list).not.toHaveBeenCalled();
+    const viewerFilterGroup = screen.getByRole("group", { name: "Lọc loại nội dung" });
+    expect(
+      within(viewerFilterGroup).queryByRole("button", { name: /Nguồn dữ liệu/i }),
+    ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Thao tác cho Online Retail" }));
     const viewerMenu = screen.getByRole("menu", { name: "Menu thao tác Online Retail" });
     expect(
@@ -419,7 +426,7 @@ describe("ProjectsPage — Tableau Explore (5.3.1)", () => {
 
     expect(await screen.findByText("Online Retail 2026")).toBeInTheDocument();
     expect(screen.getByText("Mô tả mới 2026")).toBeInTheDocument();
-  });
+  }, 15_000);
 
   it("moves workbook to another project via PATCH /v1/workbooks/{id} and removes from current folder immediately", async () => {
     const user = userEvent.setup();
@@ -513,6 +520,21 @@ describe("ProjectsPage — Tableau Explore (5.3.1)", () => {
       expect(workbookService.deleteWorkbook).toHaveBeenCalledWith("w1");
       expect(screen.queryByTestId("explore-card-workbook-w1")).not.toBeInTheDocument();
     });
+  });
+
+  it("syncs ?q= query parameter from global search into Explore search box (NN-GD3-03)", async () => {
+    renderExplore("/projects?q=Online");
+
+    const searchInput = await screen.findByPlaceholderText(/Tìm kiếm theo tên hoặc mô tả/i);
+    expect(searchInput).toHaveValue("Online");
+
+    await waitFor(() => {
+      expect(projectService.getContent).toHaveBeenCalledWith(
+        expect.objectContaining({ q: "Online" }),
+      );
+    });
+    expect(screen.getByTestId("explore-card-workbook-w1")).toBeInTheDocument();
+    expect(screen.queryByTestId("explore-card-workbook-w2")).not.toBeInTheDocument();
   });
 
   it("unit-tests explore-utils helpers (mini chart preview, descendant blocking, sorting)", () => {

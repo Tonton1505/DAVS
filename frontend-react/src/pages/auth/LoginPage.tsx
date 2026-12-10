@@ -211,6 +211,27 @@ export default function LoginPage() {
     }
   };
 
+  const loginDemoAccount = async (demoEmail: string) => {
+    const devPass = import.meta.env.VITE_DEMO_ADMIN_PASSWORD || "Admin@123456!ChangeMe";
+    setEmail(demoEmail);
+    setPassword(devPass);
+    setError("");
+    setLoading(true);
+    try {
+      const response = await authApi.login({
+        email: demoEmail,
+        password: devPass,
+        rememberMe: false,
+      });
+      handleAuthResponse(response);
+    } catch (err) {
+      const apiError = extractApiError(err);
+      setError(apiError?.message || MESSAGES.authInvalid);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   if (pendingMfaToken) {
     return (
       <div
@@ -422,30 +443,30 @@ export default function LoginPage() {
             type="button"
             className="mt-3 w-full"
             disabled={loading}
-            onClick={async () => {
-              const demoEmail = import.meta.env.VITE_DEMO_ADMIN_EMAIL || "admin@davs.local";
-              const devPass = import.meta.env.VITE_DEMO_ADMIN_PASSWORD || "Admin@123456!ChangeMe";
-              setEmail(demoEmail);
-              setPassword(devPass);
-              setError("");
-              setLoading(true);
-              try {
-                const response = await authApi.login({
-                  email: demoEmail,
-                  password: devPass,
-                  rememberMe: false,
-                });
-                handleAuthResponse(response);
-              } catch (err) {
-                const apiError = extractApiError(err);
-                setError(apiError?.message || MESSAGES.authInvalid);
-              } finally {
-                setLoading(false);
-              }
-            }}
+            onClick={() =>
+              loginDemoAccount(import.meta.env.VITE_DEMO_ADMIN_EMAIL || "admin@davs.local")
+            }
           >
             Đăng nhập bằng tài khoản Admin
           </Button>
+          <div className="mt-2 grid grid-cols-2 gap-2">
+            <Button
+              type="button"
+              className="w-full text-xs"
+              disabled={loading}
+              onClick={() => loginDemoAccount("creator@davs.local")}
+            >
+              Demo Creator
+            </Button>
+            <Button
+              type="button"
+              className="w-full text-xs"
+              disabled={loading}
+              onClick={() => loginDemoAccount("viewer@davs.local")}
+            >
+              Demo Viewer (RLS)
+            </Button>
+          </div>
         </div>
       </Card>
       <Dialog
