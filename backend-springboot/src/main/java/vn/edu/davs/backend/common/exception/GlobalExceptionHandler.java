@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.core.MethodParameter;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -18,10 +19,13 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.BindingResult;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.NoHandlerFoundException;
@@ -118,11 +122,89 @@ public class GlobalExceptionHandler {
         ErrorCode errorCode = resolveErrorCodeFromUri(request.getRequestURI());
         ApiErrorResponse body = new ApiErrorResponse(
                 errorCode.getCode(),
-                errorCode.formatMessage(""),
+                "Dữ liệu gửi lên không đúng định dạng JSON hoặc chứa giá trị không hợp lệ.",
                 List.of(),
                 traceId
         );
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiErrorResponse> handleTypeMismatch(
+            MethodArgumentTypeMismatchException ex,
+            HttpServletRequest request
+    ) {
+        String traceId = resolveTraceId(request);
+        ErrorCode errorCode = resolveErrorCodeFromUri(request.getRequestURI());
+        String paramName = ex.getName();
+        List<FieldErrorItem> fieldErrors = (paramName != null && !paramName.isBlank())
+                ? List.of(new FieldErrorItem(paramName, "Giá trị không đúng định dạng."))
+                : List.of();
+        String message = (paramName != null && !paramName.isBlank())
+                ? "Tham số \"" + paramName + "\" không đúng định dạng yêu cầu."
+                : "Tham số đầu vào không đúng định dạng yêu cầu.";
+        ApiErrorResponse body = new ApiErrorResponse(
+                errorCode.getCode(),
+                message,
+                fieldErrors,
+                traceId
+        );
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiErrorResponse> handleMissingParam(
+            MissingServletRequestParameterException ex,
+            HttpServletRequest request
+    ) {
+        String traceId = resolveTraceId(request);
+        ErrorCode errorCode = resolveErrorCodeFromUri(request.getRequestURI());
+        String paramName = ex.getParameterName();
+        List<FieldErrorItem> fieldErrors = (paramName != null && !paramName.isBlank())
+                ? List.of(new FieldErrorItem(paramName, "Tham số là bắt buộc."))
+                : List.of();
+        String message = (paramName != null && !paramName.isBlank())
+                ? "Thiếu tham số bắt buộc \"" + paramName + "\"."
+                : "Thiếu tham số bắt buộc.";
+        ApiErrorResponse body = new ApiErrorResponse(
+                errorCode.getCode(),
+                message,
+                fieldErrors,
+                traceId
+        );
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(body);
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiErrorResponse> handleUnsupportedMediaType(
+            HttpMediaTypeNotSupportedException ex,
+            HttpServletRequest request
+    ) {
+        String traceId = resolveTraceId(request);
+        ApiErrorResponse body = new ApiErrorResponse(
+                "ERR-HTTP-415",
+                "Định dạng nội dung (Content-Type) không được hỗ trợ.",
+                List.of(),
+                traceId
+        );
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE).body(body);
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiErrorResponse> handleDataIntegrityViolation(
+            DataIntegrityViolationException ex,
+            HttpServletRequest request
+    ) {
+        String traceId = resolveTraceId(request);
+        LOG.warn("Data integrity violation [traceId={}, uri={}]: {}",
+                traceId, request.getRequestURI(), ex.getMostSpecificCause().getMessage());
+        ApiErrorResponse body = new ApiErrorResponse(
+                "ERR-HTTP-409",
+                "Dữ liệu bị trùng lặp hoặc xung đột ràng buộc trong hệ thống.",
+                List.of(),
+                traceId
+        );
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
@@ -177,12 +259,27 @@ public class GlobalExceptionHandler {
             HttpServletRequest request
     ) {
         String traceId = resolveTraceId(request);
-        String code = ex.getStatusCode().value() == HttpStatus.CONFLICT.value()
+        int statusCode = ex.getStatusCode().value();
+        String code = statusCode == HttpStatus.CONFLICT.value()
                 ? "DIS-PRJ-03"
-                : "ERR-HTTP-" + ex.getStatusCode().value();
-        String message = ex.getReason() != null ? ex.getReason() : ex.getMessage();
+                : "ERR-HTTP-" + statusCode;
+        String reason = ex.getReason();
+        String message = (reason != null && !reason.isBlank())
+                ? reason
+                : defaultVietnameseMessageForStatus(statusCode);
         ApiErrorResponse body = new ApiErrorResponse(code, message, List.of(), traceId);
         return ResponseEntity.status(ex.getStatusCode()).body(body);
+    }
+
+    private String defaultVietnameseMessageForStatus(int statusCode) {
+        return switch (statusCode) {
+            case 400 -> "Yêu cầu không hợp lệ. Vui lòng kiểm tra lại dữ liệu đầu vào.";
+            case 401 -> ErrorCode.ERR_AUTH_05.getMessageTemplate();
+            case 403 -> ErrorCode.ERR_PRJ_03.getMessageTemplate();
+            case 404 -> "Không tìm thấy tài nguyên yêu cầu.";
+            case 409 -> "Dữ liệu bị xung đột. Vui lòng kiểm tra lại.";
+            default -> "Yêu cầu không thể xử lý. Vui lòng thử lại.";
+        };
     }
 
     @ExceptionHandler({NoResourceFoundException.class, NoHandlerFoundException.class})

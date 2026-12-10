@@ -541,6 +541,13 @@ public class DashboardServiceImpl implements DashboardService {
     @Transactional(readOnly = true)
     @Override
     public QueryResultDto executeQuery(QueryRequest request, DavsUser actor) {
+        if (request == null) {
+            throw DavsException.withMessage(
+                    ErrorCode.ERR_PRJ_02,
+                    "Dữ liệu truy vấn không được để trống.",
+                    List.of()
+            );
+        }
         if (request.dashboardId() != null) {
             UUID targetId = request.dashboardId();
             ResourceRef dRef = ResourceRef.dashboard(targetId);
