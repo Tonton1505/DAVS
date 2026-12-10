@@ -38,6 +38,12 @@ public interface WorkbookService {
 
 
     @Transactional(readOnly = true)
+    default WorkbookDatasetDto getWorkbookDataset(UUID workbookId, DavsUser actor, boolean preview) {
+        return getWorkbookDataset(workbookId, actor);
+    }
+
+
+    @Transactional(readOnly = true)
     List<WorkbookDto> listProjectWorkbooks(UUID projectId, DavsUser actor);
 
 

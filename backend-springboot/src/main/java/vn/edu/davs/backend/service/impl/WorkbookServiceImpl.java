@@ -306,11 +306,37 @@ public class WorkbookServiceImpl implements WorkbookService {
     @Transactional(readOnly = true)
     @Override
     public WorkbookDatasetDto getWorkbookDataset(UUID workbookId, DavsUser actor) {
+        return getWorkbookDataset(workbookId, actor, false);
+    }
+
+
+    @Transactional(readOnly = true)
+    @Override
+    public WorkbookDatasetDto getWorkbookDataset(UUID workbookId, DavsUser actor, boolean preview) {
         IWorkbookDao.WorkbookRow workbook = getWorkbookRowOrThrow(workbookId);
         requireViewPermission(actor, workbook);
-        recordRecentViewSafely(actor, workbook.id());
+        if (!preview) {
+            recordRecentViewSafely(actor, workbook.id());
+        }
 
         String fallbackFileName = workbook.fileName() != null ? workbook.fileName() : "";
+
+        // Fast path for Explore thumbnail previews: serve persisted definition JSONB directly without hitting S3/B2
+        if (preview) {
+            Optional<String> definitionJsonOpt = workbookRepository.findDefinitionById(workbookId);
+            if (definitionJsonOpt.isPresent()
+                    && definitionJsonOpt.get() != null
+                    && !definitionJsonOpt.get().isBlank()) {
+                WorkbookDatasetDto fromDefinition = tryExtractFromDefinition(
+                        workbook,
+                        fallbackFileName,
+                        definitionJsonOpt.get()
+                );
+                if (fromDefinition != null) {
+                    return fromDefinition;
+                }
+            }
+        }
 
         // 1. Primary path: lazy-extract up to 2,000 real rows directly from current version in storage
         Optional<IWorkbookDao.VersionRow> currentVersionOpt = workbookRepository.findVersion(

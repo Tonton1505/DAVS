@@ -615,6 +615,11 @@ class PortalFavoritesAndRecentsTests {
         verify(mockPortalService, org.mockito.Mockito.times(2))
                 .recordRecentView(userA, ResourceType.WORKBOOK, wbId);
 
+        // Preview mode (Explore thumbnail) must NOT pollute user_recent_views (NN-GD3-02)
+        assertThat(wbService.getWorkbookDataset(wbId, userA, true)).isNotNull();
+        verify(mockPortalService, org.mockito.Mockito.times(2))
+                .recordRecentView(userA, ResourceType.WORKBOOK, wbId);
+
         doThrow(new RuntimeException("Simulated recent-view failure"))
                 .when(mockPortalService)
                 .recordRecentView(userA, ResourceType.WORKBOOK, wbId);

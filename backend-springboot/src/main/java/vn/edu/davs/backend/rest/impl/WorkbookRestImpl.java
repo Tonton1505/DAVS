@@ -74,9 +74,13 @@ public class WorkbookRestImpl implements WorkbookRest {
     @Override
     public ResponseEntity<WorkbookDatasetDto> getWorkbookDataset(
             @PathVariable("id") UUID workbookId,
+            @RequestParam(value = "preview", defaultValue = "false") boolean preview,
             @AuthenticationPrincipal DavsUser actor
     ) {
-        return ResponseEntity.ok(workbookService.getWorkbookDataset(workbookId, actor));
+        WorkbookDatasetDto dataset = preview
+                ? workbookService.getWorkbookDataset(workbookId, actor, true)
+                : workbookService.getWorkbookDataset(workbookId, actor);
+        return ResponseEntity.ok(dataset);
     }
 
     @Override

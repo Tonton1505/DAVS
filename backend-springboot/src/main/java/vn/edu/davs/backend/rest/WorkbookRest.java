@@ -59,6 +59,7 @@ public interface WorkbookRest {
     @GetMapping("/workbooks/{id}/dataset")
     ResponseEntity<WorkbookDatasetDto> getWorkbookDataset(
             @PathVariable("id") UUID workbookId,
+            @RequestParam(value = "preview", defaultValue = "false") boolean preview,
             @AuthenticationPrincipal DavsUser actor
     );
 
