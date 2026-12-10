@@ -162,4 +162,67 @@ describe("chart-aggregator", () => {
     expect(avgTable.totals.Quantity).toBe(48.75);
     expect(computeOverallMeasureValue(SAMPLE_ROWS, "Quantity", "AVG")).toBe(48.75);
   });
+
+  it("handles 0-row datasets gracefully across all builders (Stage 3 edge-case)", () => {
+    const emptyCat = buildCategorySeries([], {
+      chartType: "BAR",
+      columns: ["Country"],
+      rows: ["Quantity"],
+      aggregation: "SUM",
+    });
+    expect(emptyCat.data).toEqual([]);
+    expect(emptyCat.totalValue).toBe(0);
+    expect(emptyCat.averageValue).toBe(0);
+
+    const emptyPie = buildPieSeries([], {
+      chartType: "PIE",
+      columns: ["Country"],
+      rows: ["Quantity"],
+      aggregation: "SUM",
+    });
+    expect(emptyPie).toEqual([]);
+
+    const emptyScatter = buildScatterPoints([], {
+      chartType: "SCATTER",
+      columns: ["Quantity"],
+      rows: ["UnitPrice"],
+      aggregation: "SUM",
+    });
+    expect(emptyScatter.points).toEqual([]);
+
+    const emptyTable = buildHighlightTable([], {
+      chartType: "TABLE",
+      columns: ["Country"],
+      rows: ["Quantity"],
+      aggregation: "SUM",
+      analytics: { showTotals: true },
+    });
+    expect(emptyTable.rows).toEqual([]);
+    expect(computeOverallMeasureValue([], "Quantity", "SUM")).toBe(0);
+  });
+
+  it("groups PIE slices beyond top 5 into 'Khác' and preserves long labels (Stage 3 edge-case)", () => {
+    const rows = [
+      { Category: "Danh mục sản phẩm siêu dài 01 - Điện tử tiêu dùng", Sales: 500 },
+      { Category: "Cat 2", Sales: 400 },
+      { Category: "Cat 3", Sales: 300 },
+      { Category: "Cat 4", Sales: 200 },
+      { Category: "Cat 5", Sales: 100 },
+      { Category: "Cat 6", Sales: 50 },
+      { Category: "Cat 7", Sales: 50 },
+    ];
+    const slices = buildPieSeries(rows, {
+      chartType: "PIE",
+      columns: ["Category"],
+      rows: ["Sales"],
+      aggregation: "SUM",
+    });
+    expect(slices).toHaveLength(6);
+    expect(slices[0].name).toBe("Danh mục sản phẩm siêu dài 01 - Điện tử tiêu dùng");
+    const other = slices.find((s) => s.name === "Khác");
+    expect(other).toBeDefined();
+    expect(other!.value).toBe(100);
+    const totalPct = slices.reduce((acc, s) => acc + s.percent, 0);
+    expect(totalPct).toBeCloseTo(100, 0);
+  });
 });

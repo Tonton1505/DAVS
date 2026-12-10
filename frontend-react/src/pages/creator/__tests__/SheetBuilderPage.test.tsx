@@ -272,4 +272,26 @@ describe("SheetBuilderPage (UC15 & Contract A/C)", () => {
       expect(alert).toHaveTextContent("ERR-VIZ-04");
     });
   });
+
+  it("handles 0-row workbook dataset gracefully and renders WorkbookBottomTabs (Stage 3 edge-case)", async () => {
+    vi.mocked(workbookService.getDataset).mockResolvedValueOnce({
+      ...ONLINE_RETAIL_DATASET,
+      totalRows: 0,
+      returnedRows: 0,
+      rows: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <SheetBuilderPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Chưa có dữ liệu nguồn/i)).toBeInTheDocument();
+      expect(
+        screen.getByRole("navigation", { name: /Thanh chuyển tab Workbook/i }),
+      ).toBeInTheDocument();
+    });
+  });
 });

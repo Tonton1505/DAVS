@@ -139,7 +139,7 @@ export default function DashboardDesignerPage() {
 
   const isNewRoute = routeId === "new";
   const initialWorkbookId =
-    queryWorkbookId && queryWorkbookId !== "wb-default" && UUID_REGEX.test(queryWorkbookId)
+    queryWorkbookId && queryWorkbookId !== "new" && queryWorkbookId !== "wb-default"
       ? queryWorkbookId
       : routeId && routeId !== "new" && routeId !== "wb-default" && UUID_REGEX.test(routeId)
         ? routeId
@@ -212,27 +212,6 @@ export default function DashboardDesignerPage() {
     setSaveError(null);
   }, []);
 
-  // Load available workbooks list for Workbook Selector (HD-GD2-01)
-  useEffect(() => {
-    let active = true;
-    const listFn = workbookService.list;
-    if (typeof listFn === "function") {
-      const p = listFn();
-      if (p && typeof p.then === "function") {
-        p.then((list) => {
-          if (active && Array.isArray(list)) {
-            setWorkbooks(list);
-          }
-        }).catch(() => {
-          if (active) setWorkbooks([]);
-        });
-      }
-    }
-    return () => {
-      active = false;
-    };
-  }, []);
-
   const loadWorkbookAssets = useCallback(
     async (wbId: string, opts?: { autoSelectLatest?: boolean; signal?: { cancelled: boolean } }) => {
       const cancelled = () => Boolean(opts?.signal?.cancelled);
@@ -279,13 +258,13 @@ export default function DashboardDesignerPage() {
     [applyDashboardToState],
   );
 
-  // Load real workbook sheets, dashboards, and dataset on mount / route change
+  // Load workbook list and initial resources on mount / route change
   useEffect(() => {
     const signal = { cancelled: false };
 
     const loadInitialData = async () => {
       const validQueryWb =
-        queryWorkbookId && queryWorkbookId !== "wb-default" && UUID_REGEX.test(queryWorkbookId)
+        queryWorkbookId && queryWorkbookId !== "new" && queryWorkbookId !== "wb-default"
           ? queryWorkbookId
           : null;
 
@@ -294,6 +273,21 @@ export default function DashboardDesignerPage() {
         (routeId && routeId !== "new" && routeId !== "wb-default" && UUID_REGEX.test(routeId)
           ? routeId
           : DEFAULT_WORKBOOK_ID);
+
+      // Load workbook list for selector dropdown (HD-GD2-01)
+      if (typeof workbookService.list === "function") {
+        try {
+          const wbList = await workbookService.list();
+          if (!signal.cancelled && Array.isArray(wbList)) {
+            setWorkbooks(wbList);
+            if (isNewRoute && !validQueryWb && wbList.length > 0) {
+              resolvedWbId = wbList[0].id;
+            }
+          }
+        } catch {
+          if (!signal.cancelled) setWorkbooks([]);
+        }
+      }
 
       let loadedExistingDashboard: DashboardDto | null = null;
 
@@ -467,10 +461,26 @@ export default function DashboardDesignerPage() {
   };
 
   const handleDeleteTile = (id: string) => {
+    const target = tiles.find((t) => t.id === id);
+    const nextTiles = tiles.filter((t) => t.id !== id);
     pushHistory();
-    setTiles((prev) => prev.filter((t) => t.id !== id));
+    setTiles(nextTiles);
     if (crossFilter?.sourceTileId === id) {
       setCrossFilter(null);
+    }
+    if (target?.tileType === "FILTER" && typeof target.config?.field === "string") {
+      const removedField = target.config.field;
+      const stillUsed = nextTiles.some(
+        (t) => t.tileType === "FILTER" && t.config?.field === removedField,
+      );
+      if (!stillUsed) {
+        setGlobalFilters((prev) => {
+          if (!(removedField in prev)) return prev;
+          const next = { ...prev };
+          delete next[removedField];
+          return next;
+        });
+      }
     }
   };
 
@@ -671,36 +681,9 @@ export default function DashboardDesignerPage() {
         />
       </div>
 
-      <div className="grid flex-1 grid-cols-[220px_minmax(0,1fr)_260px] xl:grid-cols-[240px_minmax(0,1fr)_280px] max-md:hidden">
+      <div className="grid flex-1 grid-cols-[200px_minmax(0,1fr)_240px] xl:grid-cols-[232px_minmax(0,1fr)_268px] max-md:hidden">
         {/* Left Sidebar: Available Sheets & Objects Palette */}
         <aside className="overflow-y-auto border-r bg-white p-4">
-          {workbooks.length > 0 && (
-            <div className="mb-4 border-b pb-3">
-              <label
-                htmlFor="dashboard-workbook-select"
-                className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
-              >
-                Workbook nguồn
-              </label>
-              <Select
-                id="dashboard-workbook-select"
-                aria-label="Chọn Workbook nguồn"
-                className="mt-1.5 h-9 w-full text-xs"
-                value={activeWorkbookId}
-                onChange={(e) => void handleSwitchWorkbook(e.target.value)}
-              >
-                {!workbooks.some((wb) => wb.id === activeWorkbookId) && (
-                  <option value={activeWorkbookId}>Workbook hiện tại</option>
-                )}
-                {workbooks.map((wb) => (
-                  <option key={wb.id} value={wb.id}>
-                    {wb.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          )}
-
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Sheets khả dụng
@@ -932,10 +915,13 @@ export default function DashboardDesignerPage() {
                     >
                       {/* Tile Header & Mini Toolbar */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-                        <div className="max-w-[200px] truncate text-xs font-semibold">
+                        <div
+                          className="max-w-[200px] truncate text-xs font-semibold"
+                          title={tile.title}
+                        >
                           {tile.title}
                         </div>
-                        <div className="flex items-center gap-1">
+                        <div className="flex flex-wrap items-center gap-1">
                           {isSheetTile && (
                             <button
                               type="button"
@@ -1048,17 +1034,6 @@ export default function DashboardDesignerPage() {
                             rows={datasetRows}
                             globalFilters={globalFilters}
                             onUpdateConfig={(patch) => handleUpdateTileConfig(tile.id, patch)}
-                            onChangeFilterField={(oldField, nextField) => {
-                              handleUpdateTileConfig(tile.id, { field: nextField });
-                              if (oldField && oldField !== nextField) {
-                                setGlobalFilters((prev) => {
-                                  if (!(oldField in prev)) return prev;
-                                  const next = { ...prev };
-                                  delete next[oldField];
-                                  return next;
-                                });
-                              }
-                            }}
                             onChangeFilterValue={(field, value) =>
                               setGlobalFilters((prev) => {
                                 const next = { ...prev };
@@ -1067,6 +1042,14 @@ export default function DashboardDesignerPage() {
                                 } else {
                                   next[field] = value;
                                 }
+                                return next;
+                              })
+                            }
+                            onClearFilterField={(oldField) =>
+                              setGlobalFilters((prev) => {
+                                if (!(oldField in prev)) return prev;
+                                const next = { ...prev };
+                                delete next[oldField];
                                 return next;
                               })
                             }
@@ -1100,6 +1083,31 @@ export default function DashboardDesignerPage() {
             )}
           </div>
           <div className="mt-4 space-y-4">
+            <div>
+              <Label>Workbook nguồn dữ liệu</Label>
+              <Select
+                aria-label="Chọn Workbook"
+                className="w-full text-xs"
+                value={activeWorkbookId}
+                onChange={(e) => void handleSwitchWorkbook(e.target.value)}
+              >
+                {workbooks.length === 0 ? (
+                  <option value={activeWorkbookId}>Workbook mặc định</option>
+                ) : (
+                  <>
+                    {!workbooks.some((wb) => wb.id === activeWorkbookId) && (
+                      <option value={activeWorkbookId}>Workbook hiện tại</option>
+                    )}
+                    {workbooks.map((wb) => (
+                      <option key={wb.id} value={wb.id}>
+                        {wb.name}
+                      </option>
+                    ))}
+                  </>
+                )}
+              </Select>
+            </div>
+
             {savedDashboards.length > 0 && (
               <div>
                 <Label>Dashboard đã lưu</Label>
@@ -1345,16 +1353,16 @@ function GlobalFilterTileBody({
   rows,
   globalFilters,
   onUpdateConfig,
-  onChangeFilterField,
   onChangeFilterValue,
+  onClearFilterField,
 }: {
   tile: DashboardTileDto;
   dimensionColumns: WorkbookColumnSchema[];
   rows: Array<Record<string, unknown>>;
   globalFilters: Record<string, string>;
   onUpdateConfig: (patch: Record<string, unknown>) => void;
-  onChangeFilterField?: (oldField: string, nextField: string) => void;
   onChangeFilterValue: (field: string, value: string) => void;
+  onClearFilterField: (field: string) => void;
 }) {
   const selectedField =
     (typeof tile.config?.field === "string" && tile.config.field) ||
@@ -1384,11 +1392,11 @@ function GlobalFilterTileBody({
           className="mt-1 w-full text-xs"
           value={selectedField}
           onChange={(e) => {
-            if (onChangeFilterField) {
-              onChangeFilterField(selectedField, e.target.value);
-            } else {
-              onUpdateConfig({ field: e.target.value });
+            const nextField = e.target.value;
+            if (selectedField && selectedField !== nextField) {
+              onClearFilterField(selectedField);
             }
+            onUpdateConfig({ field: nextField });
           }}
         >
           {dimensionColumns.length === 0 ? (

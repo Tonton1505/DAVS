@@ -222,12 +222,12 @@ export default function SheetChartRenderer({
                     )
                   }
                   className="cursor-pointer select-none px-3 py-2 font-semibold text-ink hover:bg-muted"
-                  title="Bấm để sắp xếp"
+                  title={`${h} — Bấm để sắp xếp`}
                 >
-                  <span className="inline-flex items-center gap-1">
-                    {h}
+                  <span className="inline-flex max-w-[160px] items-center gap-1">
+                    <span className="truncate">{h}</span>
                     {tableSort?.field === h && (
-                      <span className="text-[10px] text-primary">
+                      <span className="shrink-0 text-[10px] text-primary">
                         {tableSort.dir === "ASC" ? "▲" : "▼"}
                       </span>
                     )}
@@ -250,18 +250,20 @@ export default function SheetChartRenderer({
                     const alpha = (0.08 + ratio * 0.28).toFixed(2);
                     bgStyle = `rgba(198, 40, 40, ${alpha})`;
                   }
+                  const cellText = typeof val === "number" ? formatFullNumber(val) : String(val ?? "");
                   return (
                     <td
                       key={h}
+                      title={cellText}
                       style={bgStyle ? { backgroundColor: bgStyle } : undefined}
                       onClick={() => {
                         if (!isNumeric && onMarkClick) onMarkClick(h, String(val));
                       }}
-                      className={`px-3 py-1.5 ${
+                      className={`max-w-[200px] truncate px-3 py-1.5 ${
                         isNumeric ? "text-right font-mono tabular-nums" : "cursor-pointer font-medium"
                       }`}
                     >
-                      {typeof val === "number" ? formatFullNumber(val) : String(val ?? "")}
+                      {cellText}
                     </td>
                   );
                 })}
@@ -318,8 +320,8 @@ export default function SheetChartRenderer({
                 nameKey="name"
                 cx="50%"
                 cy={compact ? "43%" : "44%"}
-                innerRadius={compact ? 28 : 48}
-                outerRadius={compact ? 56 : 92}
+                innerRadius={compact ? 28 : 40}
+                outerRadius={compact ? 54 : 74}
                 paddingAngle={2}
                 isAnimationActive={!compact}
                 label={

@@ -24,6 +24,7 @@ vi.mock("../../../services/workbook.service", async (importOriginal) => {
     ...actual,
     workbookService: {
       ...actual.workbookService,
+      list: vi.fn(),
       getDataset: vi.fn(),
     },
   };
@@ -37,12 +38,13 @@ const SAMPLE_DATASET = {
   returnedRows: 3,
   columnSchemas: [
     { name: "Region", dataType: "STRING", role: "DIMENSION" as const },
+    { name: "Category", dataType: "STRING", role: "DIMENSION" as const },
     { name: "Sales", dataType: "NUMBER", role: "MEASURE" as const },
   ],
   rows: [
-    { Region: "Miền Bắc", Sales: 100 },
-    { Region: "Miền Nam", Sales: 250 },
-    { Region: "Miền Trung", Sales: 150 },
+    { Region: "Miền Bắc", Category: "Điện tử", Sales: 100 },
+    { Region: "Miền Nam", Category: "Gia dụng", Sales: 250 },
+    { Region: "Miền Trung", Category: "Điện tử", Sales: 150 },
   ],
 };
 
@@ -51,6 +53,22 @@ describe("DashboardDesignerPage (UC17 & Stage 2)", () => {
     vi.clearAllMocks();
     vi.mocked(vizService.getDashboards).mockResolvedValue([]);
     vi.mocked(vizService.getSheets).mockResolvedValue([]);
+    vi.mocked(workbookService.list).mockResolvedValue([
+      {
+        id: DEFAULT_WORKBOOK_ID,
+        name: "Workbook Mặc Định",
+        project: "Default",
+        owner: "Creator",
+        updated: "09/12/2026",
+      },
+      {
+        id: "wb-online-retail",
+        name: "Online Retail",
+        project: "Sales",
+        owner: "Creator",
+        updated: "09/12/2026",
+      },
+    ]);
     vi.mocked(workbookService.getDataset).mockResolvedValue(SAMPLE_DATASET);
     vi.mocked(vizService.saveDashboard).mockResolvedValue({
       id: "dash-1",
@@ -365,19 +383,65 @@ describe("DashboardDesignerPage (UC17 & Stage 2)", () => {
     });
   });
 
-  it("clears previous field value from globalFilters when switching Global Filter dimension (HD-GD2-02)", async () => {
+  it("reads ?workbookId=... query param and switches workbook via dropdown (HD-GD2-01)", async () => {
+    render(
+      <MemoryRouter initialEntries={["/dashboards/new/design?workbookId=wb-online-retail"]}>
+        <Routes>
+          <Route path="/dashboards/:id/design" element={<DashboardDesignerPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(vizService.getSheets).toHaveBeenCalledWith("wb-online-retail");
+      expect(workbookService.getDataset).toHaveBeenCalledWith("wb-online-retail");
+      expect(screen.getByLabelText("Chọn Workbook")).toHaveValue("wb-online-retail");
+    });
+
+    fireEvent.change(screen.getByLabelText("Chọn Workbook"), {
+      target: { value: DEFAULT_WORKBOOK_ID },
+    });
+
+    await waitFor(() => {
+      expect(vizService.getSheets).toHaveBeenCalledWith(DEFAULT_WORKBOOK_ID);
+      expect(workbookService.getDataset).toHaveBeenCalledWith(DEFAULT_WORKBOOK_ID);
+    });
+  });
+
+  it("clears old globalFilters key when switching GlobalFilter Dimension column (HD-GD2-02)", async () => {
+    render(
+      <MemoryRouter>
+        <DashboardDesignerPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(workbookService.getDataset).toHaveBeenCalled();
+    });
+
+    // Add KPI (total 500) + Global Filter (default Region)
+    fireEvent.click(screen.getByText("Thẻ KPI"));
+    expect(screen.getByText("500")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Bộ lọc chung"));
+    fireEvent.change(screen.getByLabelText("Giá trị bộ lọc chung"), {
+      target: { value: "Miền Nam" },
+    });
+    expect(screen.getByText("250")).toBeInTheDocument();
+
+    // Switch Dimension from Region to Category -> old Region filter must be cleared, KPI returns to 500
+    fireEvent.change(screen.getByLabelText("Trường bộ lọc chung"), {
+      target: { value: "Category" },
+    });
+    expect(screen.getByText("500")).toBeInTheDocument();
+  });
+
+  it("handles 0-row dataset and persists/restores layout + responsive notice (Stage 3 edge-case)", async () => {
     vi.mocked(workbookService.getDataset).mockResolvedValueOnce({
       ...SAMPLE_DATASET,
-      columnSchemas: [
-        { name: "Region", dataType: "STRING", role: "DIMENSION" as const },
-        { name: "Category", dataType: "STRING", role: "DIMENSION" as const },
-        { name: "Sales", dataType: "NUMBER", role: "MEASURE" as const },
-      ],
-      rows: [
-        { Region: "Miền Bắc", Category: "Tech", Sales: 100 },
-        { Region: "Miền Nam", Category: "Office", Sales: 250 },
-        { Region: "Miền Trung", Category: "Tech", Sales: 150 },
-      ],
+      totalRows: 0,
+      returnedRows: 0,
+      rows: [],
     });
 
     render(
@@ -391,18 +455,9 @@ describe("DashboardDesignerPage (UC17 & Stage 2)", () => {
     });
 
     fireEvent.click(screen.getByText("Thẻ KPI"));
-    expect(screen.getByText("500")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByText("Bộ lọc chung"));
-    fireEvent.change(screen.getByLabelText("Giá trị bộ lọc chung"), {
-      target: { value: "Miền Nam" },
-    });
-    expect(screen.getByText("250")).toBeInTheDocument();
-
-    // Switching Dimension from Region -> Category must clear stale Region="Miền Nam" filter
-    fireEvent.change(screen.getByLabelText("Trường bộ lọc chung"), {
-      target: { value: "Category" },
-    });
-    expect(screen.getByText("500")).toBeInTheDocument();
+    expect(screen.getByText("0")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Vui lòng dùng máy tính để chỉnh sửa và thiết kế dashboard/i),
+    ).toBeInTheDocument();
   });
 });
