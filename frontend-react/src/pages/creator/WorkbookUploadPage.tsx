@@ -7,6 +7,7 @@ import {
   FileUp,
   History,
   RefreshCw,
+  Send,
   ShieldCheck,
   Upload,
 } from "lucide-react";
@@ -205,14 +206,28 @@ export default function WorkbookUploadPage() {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
-              <Button
-                variant="ghost"
-                className="text-xs"
-                onClick={() => nav(`/workbooks/${encodeURIComponent(uploadedWorkbook.id)}/versions`)}
-              >
-                <History className="size-3.5" />
-                Xem lịch sử phiên bản
-              </Button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  className="text-xs"
+                  onClick={() =>
+                    nav(`/workbooks/${encodeURIComponent(uploadedWorkbook.id)}/versions`)
+                  }
+                >
+                  <History className="size-3.5" />
+                  Xem lịch sử phiên bản
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="text-xs"
+                  onClick={() =>
+                    nav(`/workbooks/${encodeURIComponent(uploadedWorkbook.id)}/publish`)
+                  }
+                >
+                  <Send className="size-3.5" />
+                  Xuất bản
+                </Button>
+              </div>
               <Button
                 variant="ghost"
                 className="text-xs"
@@ -248,7 +263,10 @@ export default function WorkbookUploadPage() {
             </div>
             {file && (
               <div className="mt-1 text-xs text-muted-foreground">
-                Dung lượng: {(file.size / (1024 * 1024)).toFixed(2)} MB
+                Dung lượng:{" "}
+                {file.size >= 1024 * 1024
+                  ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
+                  : `${Math.max(1, Math.ceil(file.size / 1024))} KB`}
               </div>
             )}
             {!file && (

@@ -2,6 +2,8 @@ package vn.edu.davs.backend.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.util.List;
+import java.util.UUID;
 
 /**
  * Request payload for creating or editing a calculated field (UC16).
@@ -17,10 +19,18 @@ public record SaveCalculatedFieldRequest(
 
         String returnType,
 
-        String role
+        String role,
+
+        UUID workbookId,
+
+        List<String> availableFields
 ) {
     public SaveCalculatedFieldRequest {
         returnType = returnType == null ? "STRING" : returnType;
         role = role == null ? "DIMENSION" : role;
+    }
+
+    public SaveCalculatedFieldRequest(String name, String formula, String returnType, String role) {
+        this(name, formula, returnType, role, null, null);
     }
 }

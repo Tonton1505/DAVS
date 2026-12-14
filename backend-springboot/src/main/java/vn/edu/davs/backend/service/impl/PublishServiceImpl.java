@@ -237,8 +237,8 @@ public class PublishServiceImpl implements PublishService {
         try {
             Integer count = jdbcTemplate.queryForObject("""
                     SELECT count(*) FROM projects
-                    WHERE id = ? AND (owner_id = ? OR created_by = ?) AND deleted_at IS NULL
-                    """, Integer.class, projectId, userId, userId);
+                    WHERE id = ? AND owner_id = ? AND deleted_at IS NULL
+                    """, Integer.class, projectId, userId);
             return count != null && count > 0;
         } catch (Exception ex) {
             return false;
@@ -272,11 +272,14 @@ public class PublishServiceImpl implements PublishService {
         try {
             Integer count = jdbcTemplate.queryForObject("""
                     SELECT count(*)
-                    FROM datasources d
-                    WHERE d.storage_mode = 'EXTRACT'
-                      AND d.refresh_cron IS NULL
-                      AND d.id IN (
-                          SELECT datasource_id FROM workbook_datasources WHERE workbook_id = ?
+                    FROM data_sources ds
+                    LEFT JOIN refresh_schedules rs
+                      ON rs.datasource_id = ds.id AND rs.enabled = TRUE
+                    WHERE ds.deleted_at IS NULL
+                      AND ds.mode = 'EXTRACT'
+                      AND rs.id IS NULL
+                      AND ds.project_id = (
+                          SELECT w.project_id FROM workbooks w WHERE w.id = ? AND w.deleted_at IS NULL
                       )
                     """, Integer.class, workbookId);
             return count != null && count > 0;

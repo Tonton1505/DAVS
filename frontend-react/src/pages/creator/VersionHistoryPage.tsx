@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   RotateCcw,
+  Send,
   Trash2,
 } from "lucide-react";
 import { useNavigate, useParams } from "react-router";
@@ -213,6 +214,13 @@ export default function VersionHistoryPage() {
         actions={
           workbookId ? (
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => nav(`/workbooks/${encodeURIComponent(workbookId)}/publish`)}
+              >
+                <Send className="size-4" />
+                Xuất bản
+              </Button>
               <Button
                 variant="secondary"
                 onClick={() => nav(`/dashboards/${encodeURIComponent(workbookId)}`)}

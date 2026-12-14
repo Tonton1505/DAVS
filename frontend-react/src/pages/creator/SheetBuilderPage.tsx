@@ -6,11 +6,13 @@ import {
   BarChart3,
   Calculator,
   Calendar,
+  Filter,
   Hash,
   Info,
   LayoutDashboard,
   LineChart,
   PieChart,
+  Plus,
   Redo2,
   Save,
   ScatterChart,
@@ -52,10 +54,56 @@ import { applyApiError, extractApiError } from "../../lib/api/error";
 import {
   buildCategorySeries,
   computeOverallMeasureValue,
+  filterDatasetRows,
   formatFullNumber,
   isNumericColumn,
   normalizeFieldName,
+  toFiniteNumber,
 } from "../../utils/chart-aggregator";
+
+interface SheetFilterItem {
+  field: string;
+  operator: "IN";
+  values: string[];
+}
+
+function evaluateRowFormula(
+  formula: string,
+  row: Record<string, unknown>,
+): number | string | null {
+  const cleaned = formula
+    .replace(/\b(SUM|AVG|MIN|MAX|ZN)\s*\(/gi, "(")
+    .trim();
+  // Safe arithmetic evaluation after substituting [FieldName] with numeric row values
+  let expr = "";
+  let lastIndex = 0;
+  const regex = /\[([^\]]+)\]/g;
+  let match: RegExpExecArray | null;
+  const rowKeys = Object.keys(row);
+
+  while ((match = regex.exec(cleaned)) !== null) {
+    expr += cleaned.slice(lastIndex, match.index);
+    const refName = match[1].trim().toLowerCase();
+    const matchedKey = rowKeys.find((k) => k.toLowerCase() === refName);
+    if (!matchedKey) return null;
+    const numVal = toFiniteNumber(row[matchedKey]);
+    if (numVal === null) return 0;
+    expr += `(${numVal})`;
+    lastIndex = regex.lastIndex;
+  }
+  expr += cleaned.slice(lastIndex);
+
+  if (!/^[0-9+\-*/().\s]+$/.test(expr)) {
+    return null;
+  }
+  try {
+    // Parse simple arithmetic tokens safely without arbitrary code execution
+    const result = Function(`"use strict"; return (${expr});`)() as unknown;
+    return typeof result === "number" && Number.isFinite(result) ? result : null;
+  } catch {
+    return null;
+  }
+}
 
 interface SchemaField extends Field {
   dataType: string;
@@ -146,6 +194,12 @@ export default function SheetBuilderPage() {
     fields: [],
   });
   const [constantLineInput, setConstantLineInput] = useState("");
+  const [sheetFilters, setSheetFilters] = useState<SheetFilterItem[]>([]);
+  const [overFilter, setOverFilter] = useState(false);
+  const [filterModalOpen, setFilterModalOpen] = useState(false);
+  const [filterFieldDraft, setFilterFieldDraft] = useState("");
+  const [filterValuesDraft, setFilterValuesDraft] = useState<string[]>([]);
+  const [filterSearch, setFilterSearch] = useState("");
 
   const toast = useUIStore((s) => s.toast);
 
@@ -328,6 +382,19 @@ export default function SheetBuilderPage() {
         if (cfg.aggregation) setAggregation(cfg.aggregation);
         if (cfg.sortOrder) setSortOrder(cfg.sortOrder);
         if (typeof cfg.showMarkLabels === "boolean") setShowMarkLabels(cfg.showMarkLabels);
+        if (Array.isArray(cfg.filters)) {
+          setSheetFilters(
+            cfg.filters
+              .filter((f) => f && typeof f.field === "string" && Array.isArray(f.values))
+              .map((f) => ({
+                field: f.field,
+                operator: "IN" as const,
+                values: f.values.map(String),
+              })),
+          );
+        } else {
+          setSheetFilters([]);
+        }
         if (cfg.analytics) {
           setAnalytics({
             showAverageLine: Boolean(cfg.analytics.showAverageLine),
@@ -423,7 +490,22 @@ export default function SheetBuilderPage() {
     [filteredFields],
   );
 
-  const activeRows = useMemo(() => dataset?.rows ?? [], [dataset]);
+  const activeRows = useMemo(() => {
+    const base = dataset?.rows ?? [];
+    if (base.length === 0 || calculatedFields.length === 0) return base;
+    return base.map((row) => {
+      let enriched: Record<string, unknown> | null = null;
+      for (const cf of calculatedFields) {
+        if (!cf.name || cf.name in row) continue;
+        const computed = evaluateRowFormula(cf.formula, enriched ?? row);
+        if (computed !== null) {
+          if (!enriched) enriched = { ...row };
+          enriched[cf.name] = computed;
+        }
+      }
+      return enriched ?? row;
+    });
+  }, [dataset, calculatedFields]);
 
   const suggestedChartType = useMemo<ChartType>(() => {
     const dimCount =
@@ -464,24 +546,39 @@ export default function SheetBuilderPage() {
         detail: marks.detail?.name ?? null,
         tooltip: marks.tooltip?.name ?? null,
       },
-      filters: [],
+      filters: sheetFilters,
       analytics: {
         showAverageLine: analytics.showAverageLine,
         constantLine: analytics.constantLine,
         showTotals: analytics.showTotals,
       },
     }),
-    [selectedChartType, columns, rows, aggregation, sortOrder, showMarkLabels, marks, analytics],
+    [
+      selectedChartType,
+      columns,
+      rows,
+      aggregation,
+      sortOrder,
+      showMarkLabels,
+      marks,
+      sheetFilters,
+      analytics,
+    ],
+  );
+
+  const filteredActiveRows = useMemo(
+    () => filterDatasetRows(activeRows, { filters: sheetFilters }),
+    [activeRows, sheetFilters],
   );
 
   const summaryStats = useMemo(
-    () => buildCategorySeries(activeRows, chartConfig),
-    [activeRows, chartConfig],
+    () => buildCategorySeries(filteredActiveRows, chartConfig),
+    [filteredActiveRows, chartConfig],
   );
 
   const effectiveMarkCount = useMemo(() => {
-    return summaryStats.data.length > 0 ? summaryStats.data.length : activeRows.length;
-  }, [summaryStats.data.length, activeRows.length]);
+    return summaryStats.data.length > 0 ? summaryStats.data.length : filteredActiveRows.length;
+  }, [summaryStats.data.length, filteredActiveRows.length]);
 
   const markWarning = effectiveMarkCount > 100_000;
 
@@ -494,9 +591,63 @@ export default function SheetBuilderPage() {
   }, [columns, rows]);
 
   const statusMeasureValue = useMemo(
-    () => computeOverallMeasureValue(activeRows, primaryMeasureName, aggregation),
-    [activeRows, primaryMeasureName, aggregation],
+    () => computeOverallMeasureValue(filteredActiveRows, primaryMeasureName, aggregation),
+    [filteredActiveRows, primaryMeasureName, aggregation],
   );
+
+  const openFilterEditor = useCallback(
+    (targetFieldName?: string) => {
+      const fallbackField =
+        targetFieldName ||
+        dimensions[0]?.name ||
+        schemaFields[0]?.name ||
+        "";
+      if (!fallbackField) {
+        toast("Chưa có trường dữ liệu nào để lọc", "error");
+        return;
+      }
+      const cleanName = normalizeFieldName(fallbackField);
+      setFilterFieldDraft(cleanName);
+      setFilterSearch("");
+      const existing = sheetFilters.find((f) => f.field === cleanName);
+      if (existing) {
+        setFilterValuesDraft(existing.values);
+      } else {
+        const distinct = Array.from(
+          new Set(activeRows.map((r) => String(r[cleanName] ?? ""))),
+        ).slice(0, 200);
+        setFilterValuesDraft(distinct);
+      }
+      setFilterModalOpen(true);
+    },
+    [dimensions, schemaFields, sheetFilters, activeRows, toast],
+  );
+
+  const distinctFilterOptions = useMemo(() => {
+    if (!filterFieldDraft) return [];
+    const vals = Array.from(
+      new Set(activeRows.map((r) => String(r[filterFieldDraft] ?? ""))),
+    ).sort((a, b) => a.localeCompare(b, "vi"));
+    if (!filterSearch.trim()) return vals.slice(0, 200);
+    const q = filterSearch.trim().toLowerCase();
+    return vals.filter((v) => v.toLowerCase().includes(q)).slice(0, 200);
+  }, [activeRows, filterFieldDraft, filterSearch]);
+
+  const handleApplyFilter = () => {
+    if (!filterFieldDraft) return;
+    setSheetFilters((prev) => {
+      const others = prev.filter((f) => f.field !== filterFieldDraft);
+      if (filterValuesDraft.length === 0) {
+        return others;
+      }
+      return [
+        ...others,
+        { field: filterFieldDraft, operator: "IN", values: filterValuesDraft },
+      ];
+    });
+    setFilterModalOpen(false);
+    toast(`Đã áp dụng bộ lọc trên trường "${filterFieldDraft}"`);
+  };
 
   const drag = (e: React.DragEvent, f: Field) => {
     e.dataTransfer.setData("field", JSON.stringify({ name: f.name, kind: f.kind }));
@@ -970,6 +1121,67 @@ export default function SheetBuilderPage() {
             onRemove={(i) => remove("rows", i)}
           />
 
+          {/* Filters Shelf (UC15 / F6) */}
+          <div
+            data-testid="sheet-filters-shelf"
+            onDragOver={(e) => {
+              e.preventDefault();
+              setOverFilter(true);
+            }}
+            onDragLeave={() => setOverFilter(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setOverFilter(false);
+              try {
+                const fieldData = JSON.parse(e.dataTransfer.getData("field")) as Field;
+                if (fieldData?.name) openFilterEditor(fieldData.name);
+              } catch {
+                // Ignored
+              }
+            }}
+            className={`mb-2 flex min-h-11 flex-wrap items-center gap-2 rounded-lg border bg-white p-2 shadow-sm transition-colors ${
+              overFilter ? "border-dashed border-primary bg-primary-tint/20" : ""
+            }`}
+          >
+            <span className="inline-flex w-16 items-center gap-1 text-xs font-semibold text-muted-foreground">
+              <Filter className="size-3.5" />
+              Bộ lọc
+            </span>
+            {sheetFilters.map((flt) => (
+              <span
+                key={flt.field}
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-900"
+              >
+                <button
+                  type="button"
+                  onClick={() => openFilterEditor(flt.field)}
+                  className="hover:underline"
+                  title={`Sửa bộ lọc ${flt.field}`}
+                >
+                  {flt.field} ({flt.values.length})
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Gỡ bộ lọc ${flt.field}`}
+                  onClick={() =>
+                    setSheetFilters((prev) => prev.filter((item) => item.field !== flt.field))
+                  }
+                  className="hover:text-red-600"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={() => openFilterEditor()}
+              className="inline-flex items-center gap-1 rounded-full border border-dashed px-2.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary hover:text-primary"
+            >
+              <Plus className="size-3" />
+              Thêm bộ lọc
+            </button>
+          </div>
+
           {/* ERR-VIZ-04 Performance Warning Banner (> 100,000 marks) */}
           {markWarning && (
             <div
@@ -1086,7 +1298,8 @@ export default function SheetBuilderPage() {
             <strong className="text-ink">{effectiveMarkCount.toLocaleString("vi-VN")}</strong> marks
           </span>
           <span>
-            <strong className="text-ink">{activeRows.length.toLocaleString("vi-VN")}</strong> dòng
+            <strong className="text-ink">{filteredActiveRows.length.toLocaleString("vi-VN")}</strong>{" "}
+            dòng
           </span>
           {primaryMeasureName && (
             <span>
@@ -1108,6 +1321,7 @@ export default function SheetBuilderPage() {
         onOpenChange={setCalc}
         datasourceId={DEFAULT_DATASOURCE_ID}
         workbookId={selectedWorkbookId || DEFAULT_WORKBOOK_ID}
+        availableFields={schemaFields.map((f) => f.name)}
         onFieldCreated={(field) => {
           setCalculatedFields((prev) => {
             const filtered = prev.filter(
@@ -1161,6 +1375,111 @@ export default function SheetBuilderPage() {
           </div>
         </div>
       </Dialog>
+
+      {/* Sheet Field Filter Dialog (UC15 / F6) */}
+      <Dialog
+        open={filterModalOpen}
+        onOpenChange={setFilterModalOpen}
+        title="Cấu hình Bộ lọc Trường"
+      >
+        <div className="space-y-4">
+          <div>
+            <Label required>Chọn trường cần lọc</Label>
+            <Select
+              aria-label="Trường cần lọc"
+              className="w-full text-xs"
+              value={filterFieldDraft}
+              onChange={(e) => {
+                const nextField = e.target.value;
+                setFilterFieldDraft(nextField);
+                setFilterSearch("");
+                const existing = sheetFilters.find((f) => f.field === nextField);
+                if (existing) {
+                  setFilterValuesDraft(existing.values);
+                } else {
+                  const distinct = Array.from(
+                    new Set(activeRows.map((r) => String(r[nextField] ?? ""))),
+                  ).slice(0, 200);
+                  setFilterValuesDraft(distinct);
+                }
+              }}
+            >
+              {schemaFields.map((f) => (
+                <option key={f.name} value={f.name}>
+                  {f.name} ({f.kind === "measure" ? "Đo lường" : "Chiều"})
+                </option>
+              ))}
+            </Select>
+          </div>
+
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <Label>Giá trị giữ lại ({filterValuesDraft.length} đã chọn)</Label>
+              <div className="flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setFilterValuesDraft([...distinctFilterOptions])}
+                  className="font-medium text-primary hover:underline"
+                >
+                  Chọn tất cả
+                </button>
+                <span className="text-border">|</span>
+                <button
+                  type="button"
+                  onClick={() => setFilterValuesDraft([])}
+                  className="text-muted-foreground hover:text-ink hover:underline"
+                >
+                  Bỏ chọn
+                </button>
+              </div>
+            </div>
+            <Input
+              value={filterSearch}
+              onChange={(e) => setFilterSearch(e.target.value)}
+              placeholder="Tìm giá trị..."
+              className="mb-2 h-8 text-xs"
+            />
+            <div className="max-h-52 space-y-1 overflow-y-auto rounded-lg border bg-muted/20 p-2.5 text-xs">
+              {distinctFilterOptions.length === 0 ? (
+                <div className="py-4 text-center text-muted-foreground">
+                  Không có giá trị phù hợp.
+                </div>
+              ) : (
+                distinctFilterOptions.map((val) => {
+                  const checked = filterValuesDraft.includes(val);
+                  return (
+                    <label
+                      key={val || "__empty__"}
+                      className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 hover:bg-white"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          setFilterValuesDraft((prev) =>
+                            e.target.checked
+                              ? [...prev, val]
+                              : prev.filter((item) => item !== val),
+                          );
+                        }}
+                        className="accent-primary"
+                      />
+                      <span className="truncate">{val || "(Trống)"}</span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 border-t pt-3">
+            <Button onClick={() => setFilterModalOpen(false)}>Hủy</Button>
+            <Button variant="primary" onClick={handleApplyFilter}>
+              Áp dụng bộ lọc
+            </Button>
+          </div>
+        </div>
+      </Dialog>
       {/* Tableau-style Workbook Bottom Tabs */}
       <WorkbookBottomTabs
         workbookId={selectedWorkbookId || DEFAULT_WORKBOOK_ID}
@@ -1184,6 +1503,7 @@ export default function SheetBuilderPage() {
         onCreateSheet={() => {
           const targetWb = selectedWorkbookId || DEFAULT_WORKBOOK_ID;
           reset();
+          setSheetFilters([]);
           setSavedSheetId(null);
           setSheetName(`Sheet ${workbookSheets.length + 1}`);
           nav(`/sheets/new/edit?workbookId=${targetWb}`);

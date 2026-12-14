@@ -313,17 +313,18 @@ export default function SheetChartRenderer({
       <div data-testid="chart-container-PIE" className="w-full min-w-0">
         <div className="w-full min-w-0" style={{ height: chartHeight }}>
           <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
-            <PieChart margin={{ top: 8, right: 12, bottom: 4, left: 12 }}>
+            <PieChart margin={{ top: 18, right: 56, bottom: 8, left: 56 }}>
               <Pie
                 data={pieSeries}
                 dataKey="value"
                 nameKey="name"
                 cx="50%"
-                cy={compact ? "43%" : "44%"}
-                innerRadius={compact ? 28 : 40}
-                outerRadius={compact ? 54 : 74}
+                cy={compact ? "42%" : "44%"}
+                innerRadius={compact ? 26 : 38}
+                outerRadius={compact ? 48 : 68}
                 paddingAngle={2}
-                isAnimationActive={!compact}
+                isAnimationActive={false}
+                labelLine={Boolean(config.showMarkLabels)}
                 label={
                   config.showMarkLabels
                     ? (entry) =>
@@ -365,7 +366,16 @@ export default function SheetChartRenderer({
                   return [`${formatFullNumber(Number(value))} (${pct}%)`, categorySeries.yField || "Giá trị"];
                 }}
               />
-              <Legend verticalAlign="bottom" height={28} wrapperStyle={{ fontSize: 11, paddingTop: 4 }} />
+              <Legend
+                verticalAlign="bottom"
+                height={32}
+                wrapperStyle={{ fontSize: 11, paddingTop: 4, maxHeight: 44, overflowY: "auto" }}
+                formatter={(value, entry) => {
+                  if (!config.showMarkLabels) return String(value ?? "");
+                  const pct = (entry?.payload as Partial<PieSliceItem> | undefined)?.percent;
+                  return typeof pct === "number" ? `${String(value)} (${pct}%)` : String(value ?? "");
+                }}
+              />
             </PieChart>
           </ResponsiveContainer>
         </div>
@@ -420,7 +430,9 @@ export default function SheetChartRenderer({
               contentStyle={tooltipStyle}
               formatter={(val) => formatFullNumber(Number(val))}
             />
-            {colorGroups.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} />}
+            {colorGroups.length > 1 && (
+              <Legend wrapperStyle={{ fontSize: 11, maxHeight: 52, overflowY: "auto" }} />
+            )}
             {colorGroups.map((group, idx) => (
               <Scatter
                 key={group}
@@ -520,7 +532,7 @@ export default function SheetChartRenderer({
                 );
               }}
             />
-            <Legend wrapperStyle={{ fontSize: 11 }} />
+            <Legend wrapperStyle={{ fontSize: 11, maxHeight: 52, overflowY: "auto" }} />
             {showAverage && (
               <ReferenceLine
                 y={isHoriz ? undefined : categorySeries.averageValue}

@@ -118,4 +118,29 @@ class FormulaServiceTests {
         );
         assertEquals(ErrorCode.ERR_VIZ_05, ex.getErrorCode(), "Duplicate calculated field name must throw ERR-VIZ-05 (BUS-VIZ-05)");
     }
+
+    @Test
+    void testValidatesDynamicWorkbookColumnsSuchAsOnlineRetailQuantity() {
+        UUID dsId = UUID.randomUUID();
+        UUID wbId = UUID.randomUUID();
+        vn.edu.davs.backend.dao.IWorkbookDao wbRepo = mock(vn.edu.davs.backend.dao.IWorkbookDao.class);
+        when(wbRepo.findDefinitionById(wbId)).thenReturn(java.util.Optional.of(
+                "{\"columnSchemas\":[{\"name\":\"Quantity\",\"dataType\":\"NUMBER\"},{\"name\":\"Country\",\"dataType\":\"STRING\"}]}"
+        ));
+
+        FormulaService dynamicService = new FormulaServiceImpl(vizRepository, null, wbRepo);
+        FormulaValidateResponse ok = dynamicService.validateFormula(
+                dsId,
+                wbId,
+                "[Quantity] * 2",
+                "DoubleQuantity",
+                null
+        );
+        assertTrue(ok.valid());
+
+        DavsException bad = assertThrows(DavsException.class, () ->
+                dynamicService.validateFormula(dsId, wbId, "[TruongKhongTonTai] * 2", "InvalidField", null)
+        );
+        assertEquals(ErrorCode.ERR_VIZ_03, bad.getErrorCode());
+    }
 }

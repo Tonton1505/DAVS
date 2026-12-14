@@ -412,59 +412,62 @@ export default function DataSourcesPage() {
                 )}
               </Td>
               <Td>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     aria-label={`Chuẩn bị dữ liệu ${x.name}`}
                     title="Chuẩn bị dữ liệu (/prep)"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-1 text-[11px] font-medium hover:bg-white"
                     onClick={() => nav(`/datasources/${x.id}/prep`)}
                   >
-                    <SlidersHorizontal className="size-3.5" />
+                    <SlidersHorizontal className="size-3" />
                     <span>Chuẩn bị dữ liệu</span>
                   </button>
                   <button
                     type="button"
                     aria-label={`Mô hình hóa ${x.name}`}
                     title="Mô hình hóa (/model)"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-1 text-[11px] font-medium hover:bg-white"
                     onClick={() => nav(`/datasources/${x.id}/model`)}
                   >
-                    <GitFork className="size-3.5" />
+                    <GitFork className="size-3" />
                     <span>Mô hình hóa</span>
                   </button>
                   <button
                     type="button"
                     aria-label="Làm mới"
-                    className="p-2"
+                    title="Làm mới ngay"
+                    className="rounded p-1.5 hover:bg-white"
                     onClick={() => void handleRefreshNow(x)}
                   >
-                    <RefreshCw className="size-4" />
+                    <RefreshCw className="size-3.5" />
                   </button>
                   <button
                     type="button"
                     aria-label="Lịch sử"
-                    className="p-2"
+                    title="Lịch sử làm mới"
+                    className="rounded p-1.5 hover:bg-white"
                     onClick={() => void openHistoryModal(x)}
                   >
-                    <History className="size-4" />
+                    <History className="size-3.5" />
                   </button>
                   <button
                     type="button"
                     aria-label={`Sửa kết nối ${x.name}`}
-                    className="p-2"
+                    title="Sửa kết nối"
+                    className="rounded p-1.5 hover:bg-white"
                     onClick={() => void openConnectionModal(x)}
                   >
-                    <Settings2 className="size-4" />
+                    <Settings2 className="size-3.5" />
                   </button>
                   <button
                     type="button"
                     aria-label={`Đặt lịch làm mới ${x.name}`}
                     title="Đặt lịch làm mới"
-                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-1 text-xs font-medium hover:bg-white"
+                    className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-1.5 py-1 text-[11px] font-medium hover:bg-white"
                     onClick={() => openScheduleModal(x)}
                   >
-                    <CalendarClock className="size-3.5" />
+                    <CalendarClock className="size-3" />
                     <span>Đặt lịch</span>
                   </button>
                 </div>

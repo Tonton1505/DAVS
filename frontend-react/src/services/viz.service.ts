@@ -111,6 +111,7 @@ export interface SaveSheetRequest {
 
 export interface FormulaValidateRequest {
   datasourceId: string;
+  workbookId?: string;
   formula: string;
   existingFieldNames?: string[];
   currentFieldName?: string;
@@ -142,6 +143,8 @@ export interface SaveCalculatedFieldRequest {
   formula: string;
   returnType: string;
   role?: string;
+  workbookId?: string;
+  availableFields?: string[];
 }
 
 export interface ParameterDto {
@@ -436,7 +439,10 @@ export const vizService = {
       "/v1/formulas/validate",
       {
         datasourceId: resolveDatasourceUuid(payload.datasourceId),
+        workbookId: payload.workbookId ? resolveWorkbookUuid(payload.workbookId) : undefined,
         formula: payload.formula,
+        currentFieldName: payload.currentFieldName,
+        availableFields: payload.existingFieldNames,
       },
     );
     return {
@@ -474,6 +480,8 @@ export const vizService = {
         formula: payload.formula,
         returnType: payload.returnType,
         role,
+        workbookId: payload.workbookId ? resolveWorkbookUuid(payload.workbookId) : undefined,
+        availableFields: payload.availableFields,
       },
     );
     return res.data;
