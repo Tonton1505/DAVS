@@ -28,6 +28,7 @@ export const routeAccess: Array<[RegExp, string]> = [
   [/^\/data-sources/, "UC14"],
   [/^\/datasources/, "UC14"],
   [/^\/recycle-bin/, "UC06"],
+  [/^\/ai-studio/, "UC15"],
   [/^\/sheets/, "UC15"],
   [/^\/dashboards\/[^/]+\/design/, "UC17"],
   [/^\/workbooks\/[^/]+\/publish/, "UC21"],

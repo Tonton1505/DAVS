@@ -35,6 +35,8 @@ import DataModelPage from "./pages/creator/DataModelPage";
 import SheetBuilderPage from "./pages/creator/SheetBuilderPage";
 import DashboardDesignerPage from "./pages/creator/DashboardDesignerPage";
 import PublishWorkbookPage from "./pages/creator/PublishWorkbookPage";
+import AiStudioPage from "./pages/creator/AiStudioPage";
+import StoriesPage from "./pages/creator/StoriesPage";
 import UsersPage from "./pages/admin/UsersPage";
 import AddUsersPage from "./pages/admin/AddUsersPage";
 import GroupsPage from "./pages/admin/GroupsPage";
@@ -109,6 +111,9 @@ const router = createBrowserRouter([
           { path: "prep/:flowId", Component: DataPrepPage },
           { path: "model/:sourceId", Component: DataModelPage },
           { path: "sheets/:id/edit", Component: SheetBuilderPage },
+          { path: "ai-studio", Component: AiStudioPage },
+          { path: "stories", Component: StoriesPage },
+          { path: "stories/:id", Component: StoriesPage },
           { path: "admin/users", Component: UsersPage },
           { path: "admin/users/add", Component: AddUsersPage },
           { path: "admin/users/new", Component: AddUsersPage },
