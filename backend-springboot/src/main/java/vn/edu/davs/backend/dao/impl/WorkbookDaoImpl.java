@@ -33,6 +33,20 @@ public class WorkbookDaoImpl implements IWorkbookDao {
     }
 
     @Override
+    public void updateDefinitionJson(UUID workbookId, String definitionJson) {
+        jdbcTemplate.update(
+                """
+                UPDATE workbooks
+                SET definition = COALESCE(?::jsonb, definition),
+                    updated_at = now()
+                WHERE id = ? AND deleted_at IS NULL
+                """,
+                definitionJson,
+                workbookId
+        );
+    }
+
+    @Override
     public Optional<WorkbookRow> findActiveByProjectAndName(UUID projectId, String name) {
         String sql = """
                 SELECT w.id, w.project_id, p.name AS project_name, w.name, w.description,

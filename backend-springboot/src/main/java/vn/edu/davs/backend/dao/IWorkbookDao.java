@@ -22,6 +22,9 @@ public interface IWorkbookDao {
         return Optional.empty();
     }
 
+    default void updateDefinitionJson(UUID workbookId, String definitionJson) {
+    }
+
 
     List<WorkbookRow> listByProject(UUID projectId);
 
