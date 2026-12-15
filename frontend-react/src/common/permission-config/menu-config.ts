@@ -1,5 +1,7 @@
 import {
   Bookmark,
+  BookOpen,
+  BrainCircuit,
   Clock,
   Compass,
   Database,
@@ -8,9 +10,11 @@ import {
   Share2,
   Star,
   Tags,
+  Terminal,
   Trash2,
   UserRoundCog,
   Users,
+  Workflow,
 } from "lucide-react";
 import type { Role } from "../constants/types";
 
@@ -22,7 +26,7 @@ export interface MenuItemConfig {
 }
 
 export interface MenuGroupConfig {
-  key: "personal" | "admin";
+  key: "personal" | "data-ai" | "admin";
   title: string;
   items: readonly MenuItemConfig[];
 }
@@ -67,6 +71,36 @@ export const MENU_GROUPS: readonly MenuGroupConfig[] = [
         to: "/collections",
         icon: Bookmark,
         roles: ["viewer", "explorer", "creator", "admin"],
+      },
+    ],
+  },
+  {
+    key: "data-ai",
+    title: "Data & AI",
+    items: [
+      {
+        label: "Data Pipeline",
+        to: "/pipeline",
+        icon: Workflow,
+        roles: ["creator", "admin"],
+      },
+      {
+        label: "SQL Workspace",
+        to: "/sql-workspace",
+        icon: Terminal,
+        roles: ["creator", "admin"],
+      },
+      {
+        label: "AI Studio",
+        to: "/ai-studio",
+        icon: BrainCircuit,
+        roles: ["creator", "admin"],
+      },
+      {
+        label: "Stories",
+        to: "/stories",
+        icon: BookOpen,
+        roles: ["creator", "admin"],
       },
     ],
   },
