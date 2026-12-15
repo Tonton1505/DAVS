@@ -13,5 +13,8 @@ export const useNotificationStore = create<State>((set) => ({
       set({ items: [] });
     }
   },
-  readAll: () => set((s) => ({ items: s.items.map((n) => ({ ...n, unread: false })) })),
+  readAll: () => {
+    void notificationService.markAllAsRead();
+    set((s) => ({ items: s.items.map((n) => ({ ...n, unread: false })) }));
+  },
 }));
