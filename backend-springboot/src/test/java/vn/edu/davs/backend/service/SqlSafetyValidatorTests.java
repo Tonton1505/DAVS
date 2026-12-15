@@ -119,4 +119,23 @@ class SqlSafetyValidatorTests {
         assertThat(validator.applySelectRowLimit("SELECT * FROM orders", 1000))
                 .isEqualTo("SELECT * FROM (SELECT * FROM orders) AS _davs_sql_result LIMIT 1000");
     }
+
+    @Test
+    void allowsExternalUserTableNamesInMySqlModeWhileBlockingSystemSchemasAndDdl() {
+        SqlValidationResult mysqlUsers = validator.validateAndClassify(
+                "SELECT id, full_name FROM users WHERE status = 'ACTIVE'",
+                "MYSQL"
+        );
+        assertThat(mysqlUsers.statementType()).isEqualTo(SqlStatementType.SELECT);
+
+        assertThatThrownBy(() -> validator.validateAndClassify("SELECT * FROM mysql.user", "MYSQL"))
+                .isInstanceOf(DavsException.class)
+                .extracting(e -> ((DavsException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_08);
+
+        assertThatThrownBy(() -> validator.validateAndClassify("DROP TABLE users", "MYSQL"))
+                .isInstanceOf(DavsException.class)
+                .extracting(e -> ((DavsException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_08);
+    }
 }

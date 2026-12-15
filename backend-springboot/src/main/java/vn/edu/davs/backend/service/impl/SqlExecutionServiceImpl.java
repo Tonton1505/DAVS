@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.text.Normalizer;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -76,6 +77,11 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
     private static final int MAX_WORKBOOK_SYNC_ROWS = 2_000;
     private static final int QUERY_TIMEOUT_SECONDS = 5;
     private static final Pattern SAFE_IDENTIFIER_PATTERN = Pattern.compile("^[a-zA-Z_][a-zA-Z0-9_]*$");
+    private static final Pattern DML_TARGET_TABLE_PATTERN = Pattern.compile(
+            "^(?:UPDATE|INSERT\\s+INTO|DELETE\\s+FROM)\\s+[`\"]?([a-zA-Z_][a-zA-Z0-9_]*)[`\"]?",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern DIACRITICS_PATTERN = Pattern.compile("\\p{InCombiningDiacriticalMarks}+");
     private static final ObjectMapper DEFINITION_MAPPER = new ObjectMapper();
 
     private final DataSource postgresDataSource;
@@ -110,7 +116,7 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
 
         SqlValidationResult validation;
         try {
-            validation = safetyValidator.validateAndClassify(request.sql());
+            validation = safetyValidator.validateAndClassify(request.sql(), normalizedType);
         } catch (DavsException ex) {
             String status = ex.getErrorCode() == ErrorCode.ERR_PRJ_08 ? "BLOCKED" : "FAILED";
             recordHistorySafely(
@@ -277,9 +283,9 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
 
             int affected = stmt.executeUpdate(validation.normalizedSql());
             QueryTabularResult refreshedTable = QueryTabularResult.empty();
-            if (request.tableName() != null && SAFE_IDENTIFIER_PATTERN.matcher(request.tableName().trim()).matches()) {
-                String safeTable = request.tableName().trim();
-                refreshedTable = runSelectStatement(stmt, "SELECT * FROM `" + safeTable + "` LIMIT 200", Map.of());
+            String refreshTarget = resolveRefreshTargetTable(request.tableName(), validation.normalizedSql());
+            if (refreshTarget != null) {
+                refreshedTable = runSelectStatement(stmt, "SELECT * FROM `" + refreshTarget + "` LIMIT 200", Map.of());
             }
             List<SqlTableSchemaDto> updatedSchema = mySqlConnectionService.inspectSchemas(request.sourceId(), actor);
             long ms = elapsedMs(startNs);
@@ -574,6 +580,7 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
             if (parsed instanceof ObjectNode obj) {
                 obj.set("datasetRows", DEFINITION_MAPPER.valueToTree(updatedRows));
                 obj.put("totalRows", updatedRows.size());
+                obj.put("sqlModified", true);
                 enrichedJson = DEFINITION_MAPPER.writeValueAsString(obj);
             }
         } catch (Exception ex) {
@@ -712,8 +719,23 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
         return len - 1;
     }
 
+    private static String resolveRefreshTargetTable(String requestedTable, String normalizedSql) {
+        if (requestedTable != null && SAFE_IDENTIFIER_PATTERN.matcher(requestedTable.trim()).matches()) {
+            return requestedTable.trim();
+        }
+        if (normalizedSql != null) {
+            java.util.regex.Matcher matcher = DML_TARGET_TABLE_PATTERN.matcher(normalizedSql.trim());
+            if (matcher.find()) {
+                return matcher.group(1);
+            }
+        }
+        return null;
+    }
+
     private static String toSafeSqlColumnName(String raw, Set<String> usedSqlNames) {
-        String base = raw == null ? "col" : raw.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_");
+        String source = raw == null ? "col" : raw.trim().replace('đ', 'd').replace('Đ', 'D');
+        String ascii = DIACRITICS_PATTERN.matcher(Normalizer.normalize(source, Normalizer.Form.NFD)).replaceAll("");
+        String base = ascii.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_");
         base = base.replaceAll("^_+|_+$", "");
         if (base.isEmpty() || Character.isDigit(base.charAt(0))) {
             base = "col_" + base;

@@ -244,8 +244,9 @@ class SqlExecutionServiceAndRestTests {
                 new SqlTableSchemaDto("orders", 1, List.of(new SqlColumnSchemaDto("id", "INT", false)))
         ));
 
+        // Update WITHOUT passing tableName -> infers 'orders' automatically
         SqlExecuteResponse updateRes = service.executeSql(
-                new SqlExecuteRequest("MYSQL", connId, "orders", "UPDATE orders SET status = 'DONE' WHERE id = 1"),
+                new SqlExecuteRequest("MYSQL", connId, null, "UPDATE orders SET status = 'DONE' WHERE id = 1"),
                 creator
         );
         assertThat(updateRes.statementType()).isEqualTo("UPDATE");
@@ -317,23 +318,24 @@ class SqlExecutionServiceAndRestTests {
         assertThat(res.rows().get(0)).containsEntry("Vung", "Miền Bắc");
         assertThat(res.rows().get(0)).containsEntry("Doanh_thu", 999.0);
         verify(ddlStmt).execute(contains("CREATE TEMP TABLE dataset"));
-        verify(workbookDao).updateDefinitionJson(eq(wbId), contains("datasetRows"));
+        verify(workbookDao).updateDefinitionJson(eq(wbId), contains("\"sqlModified\":true"));
         verify(pgConn).commit();
     }
 
     @Test
     void adaptsBackticksAndMixedCaseQuotedIdentifiersSafelyAndListsHistory() throws Exception {
         List<ColumnMapping> mappings = SqlExecutionServiceImpl.buildColumnMappings(List.of(
-                new ColumnSchemaDto("Vung", "STRING", "DIMENSION"),
-                new ColumnSchemaDto("Doanh_thu", "NUMBER", "MEASURE")
+                new ColumnSchemaDto("Vùng", "STRING", "DIMENSION"),
+                new ColumnSchemaDto("Số lượng", "NUMBER", "MEASURE"),
+                new ColumnSchemaDto("Đơn giá", "NUMBER", "MEASURE")
         ));
-        assertThat(mappings).extracting(ColumnMapping::sqlName).containsExactly("vung", "doanh_thu");
+        assertThat(mappings).extracting(ColumnMapping::sqlName).containsExactly("vung", "so_luong", "don_gia");
 
         String adapted = SqlExecutionServiceImpl.adaptSqlForPostgresTempTable(
-                "SELECT `Vung`, \"Doanh_thu\" FROM dataset WHERE `Vung` = 'Doanh_thu'",
+                "SELECT `Vùng`, \"Số lượng\" FROM dataset WHERE `Vùng` = 'Số lượng'",
                 mappings
         );
-        assertThat(adapted).isEqualTo("SELECT \"vung\", \"doanh_thu\" FROM dataset WHERE \"vung\" = 'Doanh_thu'");
+        assertThat(adapted).isEqualTo("SELECT \"vung\", \"so_luong\" FROM dataset WHERE \"vung\" = 'Số lượng'");
 
         when(historyDao.listRecentByUser(creator.getId(), 20)).thenReturn(List.of(
                 new SqlQueryHistoryDto(

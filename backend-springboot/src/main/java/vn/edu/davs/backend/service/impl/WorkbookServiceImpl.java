@@ -321,20 +321,19 @@ public class WorkbookServiceImpl implements WorkbookService {
 
         String fallbackFileName = workbook.fileName() != null ? workbook.fileName() : "";
 
-        // Fast path for Explore thumbnail previews: serve persisted definition JSONB directly without hitting S3/B2
-        if (preview) {
-            Optional<String> definitionJsonOpt = workbookRepository.findDefinitionById(workbookId);
-            if (definitionJsonOpt.isPresent()
-                    && definitionJsonOpt.get() != null
-                    && !definitionJsonOpt.get().isBlank()) {
-                WorkbookDatasetDto fromDefinition = tryExtractFromDefinition(
-                        workbook,
-                        fallbackFileName,
-                        definitionJsonOpt.get()
-                );
-                if (fromDefinition != null) {
-                    return fromDefinition;
-                }
+        // Serve persisted definition JSONB for Explore thumbnails OR SQL-modified workbooks
+        Optional<String> cachedDefinitionOpt = workbookRepository.findDefinitionById(workbookId);
+        if (cachedDefinitionOpt.isPresent()
+                && cachedDefinitionOpt.get() != null
+                && !cachedDefinitionOpt.get().isBlank()
+                && (preview || isSqlModifiedDefinition(cachedDefinitionOpt.get()))) {
+            WorkbookDatasetDto fromDefinition = tryExtractFromDefinition(
+                    workbook,
+                    fallbackFileName,
+                    cachedDefinitionOpt.get()
+            );
+            if (fromDefinition != null) {
+                return fromDefinition;
             }
         }
 
@@ -868,6 +867,15 @@ public class WorkbookServiceImpl implements WorkbookService {
         }
     }
 
+
+    private static boolean isSqlModifiedDefinition(String definitionJson) {
+        try {
+            JsonNode root = DEFINITION_MAPPER.readTree(definitionJson);
+            return root != null && root.path("sqlModified").asBoolean(false);
+        } catch (Exception ex) {
+            return false;
+        }
+    }
 
     private WorkbookDatasetDto tryExtractFromDefinition(
             IWorkbookDao.WorkbookRow workbook,

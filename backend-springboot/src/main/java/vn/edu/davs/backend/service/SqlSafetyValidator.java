@@ -143,6 +143,20 @@ public class SqlSafetyValidator {
      * internal DAVS/PostgreSQL/MySQL system tables, and classifies the SQL operation.
      */
     public SqlValidationResult validateAndClassify(String rawSql) {
+        return validateAndClassify(rawSql, "WORKBOOK");
+    }
+
+    /**
+     * Strips comments safely, enforces single-statement execution, blocks DDL/DCL and
+     * internal system tables, and classifies the SQL operation.
+     *
+     * <p>In {@code WORKBOOK} mode (isolated PostgreSQL session), all internal DAVS application
+     * tables are blocked. In {@code MYSQL} mode (user's own external MySQL database), MySQL
+     * system schemas remain blocked while user-defined tables (e.g. {@code users}, {@code projects})
+     * are allowed for querying and DML.
+     */
+    public SqlValidationResult validateAndClassify(String rawSql, String sourceType) {
+        boolean enforceDavsTableBlock = sourceType == null || !"MYSQL".equalsIgnoreCase(sourceType.trim());
         if (rawSql == null || rawSql.isBlank()) {
             throw invalidSql("Câu lệnh SQL không được để trống.");
         }
@@ -187,7 +201,7 @@ public class SqlSafetyValidator {
             if (upper.startsWith("PG_") || PROTECTED_SYSTEM_SCHEMAS.contains(upper)) {
                 throw blockedSql("Không được phép truy cập schema hoặc đối tượng hệ thống: `" + token.rawUnquoted() + "`.");
             }
-            if (PROTECTED_DAVS_TABLES.contains(upper)) {
+            if (enforceDavsTableBlock && PROTECTED_DAVS_TABLES.contains(upper)) {
                 throw blockedSql("Không được phép truy cập bảng hệ thống DAVS: `" + token.rawUnquoted() + "`.");
             }
         }
