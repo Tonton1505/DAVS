@@ -328,4 +328,60 @@ describe("SheetChartRenderer (Contract C - 7 Chart Types)", () => {
     expect(cellEl).toBeInTheDocument();
     expect(cellEl).toHaveClass("truncate");
   });
+
+  it("renders KPI_CARD with primary aggregated metric, breakdown bars, and compact Dashboard mode (Stage 4 Tuesday)", () => {
+    const onMarkClick = vi.fn();
+    const { rerender } = render(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "KPI_CARD",
+          columns: [],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+          analytics: { constantLine: 300 },
+        }}
+      />,
+    );
+
+    // Total Quantity in ROWS = 120 + 90 + 70 + 50 + 30 + 20 + 10 = 390
+    expect(screen.getByTestId("chart-container-KPI_CARD")).toBeInTheDocument();
+    expect(screen.getByTestId("kpi-card-primary-value")).toHaveTextContent("390");
+    expect(screen.getByText("MIN")).toBeInTheDocument();
+    expect(screen.getByText("MAX")).toBeInTheDocument();
+    expect(screen.getByText(/Đạt \/ Vượt ngưỡng/i)).toBeInTheDocument();
+
+    // With Dimension on columns + compact Dashboard mode + cross-filter click
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        compact
+        onMarkClick={onMarkClick}
+        config={{
+          chartType: "KPI_CARD",
+          columns: ["Country"],
+          rows: ["Quantity"],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+
+    expect(screen.getByText(/Top theo Country/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("United Kingdom"));
+    expect(onMarkClick).toHaveBeenCalledWith("Country", "United Kingdom");
+
+    // Empty shelves guidance
+    rerender(
+      <SheetChartRenderer
+        rows={ROWS}
+        config={{
+          chartType: "KPI_CARD",
+          columns: [],
+          rows: [],
+          aggregation: "SUM",
+        }}
+      />,
+    );
+    expect(screen.getByTestId("chart-no-fields-KPI_CARD")).toBeInTheDocument();
+  });
 });

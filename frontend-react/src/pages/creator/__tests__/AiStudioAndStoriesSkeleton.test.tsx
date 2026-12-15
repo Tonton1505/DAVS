@@ -18,7 +18,11 @@ vi.mock("../../../services/ai-studio.service", async (importOriginal) => {
     aiStudioService: {
       ...actual.aiStudioService,
       getAlgorithms: vi.fn(),
+      listCleanPipelines: vi.fn(),
       listJobs: vi.fn(),
+      createJob: vi.fn(),
+      getJob: vi.fn(),
+      exportWorkbook: vi.fn(),
     },
   };
 });
@@ -48,11 +52,18 @@ vi.mock("../../../services/workbook.service", async (importOriginal) => {
   };
 });
 
-describe("Stage 4 Monday Skeleton — AiStudioPage & StoriesPage", () => {
+describe("Stage 4 Monday & Tuesday — AiStudioPage Low-code & StoriesPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(aiStudioService.getAlgorithms).mockResolvedValue([
       ...DEFAULT_AI_ALGORITHMS,
+    ]);
+    vi.mocked(aiStudioService.listCleanPipelines).mockResolvedValue([
+      {
+        pipelineId: "pipe-clean-99",
+        pipelineName: "Pipeline Bán Hàng Đã Làm Sạch",
+        cleanWorkbookId: "wb-clean-1",
+      },
     ]);
     vi.mocked(aiStudioService.listJobs).mockResolvedValue([]);
     vi.mocked(workbookService.list).mockResolvedValue([
@@ -108,13 +119,159 @@ describe("Stage 4 Monday Skeleton — AiStudioPage & StoriesPage", () => {
     // Step 3: CPU / GPU & RAM
     fireEvent.click(screen.getByTestId("ai-step-tab-3"));
     expect(screen.getByTestId("ai-step-panel-3")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("compute-preset-NVIDIA-T4-1x"));
-    expect(screen.getByText(/NVIDIA-T4-1x \(16 GB\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("compute-preset-T4-1x"));
+    expect(screen.getByText(/GPU · T4 1x \(16 GB\)/i)).toBeInTheDocument();
 
-    // Step 4: Evaluation skeleton
+    // Step 4: Evaluation panel
     fireEvent.click(screen.getByTestId("ai-step-tab-4"));
     expect(screen.getByTestId("ai-step-panel-4")).toBeInTheDocument();
     expect(screen.getByText("R² Score")).toBeInTheDocument();
+  });
+
+  it("trains a LINEAR_REGRESSION model, renders real metrics/charts/logs, and exports result workbook to Studio (Stage 4 Tuesday)", async () => {
+    vi.mocked(aiStudioService.createJob).mockResolvedValue({
+      id: "job-lr-101",
+      jobId: "job-lr-101",
+      name: "Phiên huấn luyện DAVS AI",
+      datasetId: "wb-clean-1",
+      pipelineId: "pipe-clean-99",
+      algorithm: "LINEAR_REGRESSION",
+      targetColumn: "DoanhThu",
+      featureColumns: ["SoLuong", "Vung"],
+      status: "COMPLETED",
+      computeResource: {
+        type: "GPU",
+        spec: "T4 1x",
+        cores: 8,
+        memoryGb: 16,
+      },
+      hyperparams: { trainSplit: 0.8, learningRate: 0.01, maxIter: 200 },
+      metrics: {
+        r2: 0.9412,
+        rmse: 12.45,
+        mae: 8.3,
+        durationMs: 420,
+      },
+      predictions: [
+        { index: 1, label: "#1", actual: 250, predicted: 245 },
+        { index: 2, label: "#2", actual: 310, predicted: 305 },
+      ],
+      featureImportance: [
+        { feature: "SoLuong", importance: 0.78 },
+        { feature: "Vung", importance: 0.22 },
+      ],
+      clusterSizes: [],
+      executionLogs: [
+        "[INFO] Allocated GPU T4 1x (16 GB RAM)",
+        "[INFO] Linear Regression converged in 420ms (R2 = 0.9412)",
+      ],
+    });
+    vi.mocked(aiStudioService.exportWorkbook).mockResolvedValue({
+      workbookId: "wb-ai-exported-77",
+      name: "AI_Result_Workbook",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/ai-studio"]}>
+        <Routes>
+          <Route path="/ai-studio" element={<AiStudioPage />} />
+          <Route
+            path="/sheets/new/edit"
+            element={<div data-testid="studio-export-target">Navigated to Sheet Studio</div>}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/# DoanhThu/i)).toBeInTheDocument();
+    });
+
+    // Switch to GPU T4 1x on Step 3 and trigger training
+    fireEvent.click(screen.getByTestId("ai-step-tab-3"));
+    fireEvent.click(screen.getByTestId("compute-preset-T4-1x"));
+    fireEvent.click(screen.getByRole("button", { name: /Bắt đầu Huấn luyện ngay/i }));
+
+    await waitFor(() => {
+      expect(aiStudioService.createJob).toHaveBeenCalledWith(
+        expect.objectContaining({
+          datasetId: "wb-clean-1",
+          algorithm: "LINEAR_REGRESSION",
+          targetColumn: "DoanhThu",
+          computeResource: expect.objectContaining({
+            type: "GPU",
+            spec: "T4 1x",
+            memoryGb: 16,
+          }),
+        }),
+      );
+      expect(screen.getByTestId("ai-step-panel-4")).toBeInTheDocument();
+    });
+
+    // Metrics, logs & export button rendered on Block 4
+    expect(screen.getByText("0.9412")).toBeInTheDocument();
+    expect(screen.getByText("12.45")).toBeInTheDocument();
+    expect(screen.getByTestId("ai-evaluation-primary-chart")).toBeInTheDocument();
+    expect(screen.getByTestId("ai-feature-importance-chart")).toBeInTheDocument();
+    expect(screen.getByTestId("ai-execution-logs")).toHaveTextContent(
+      /Linear Regression converged in 420ms/i,
+    );
+
+    // Click "Đưa kết quả sang Dashboard / Studio"
+    fireEvent.click(screen.getByTestId("ai-export-workbook-btn"));
+    await waitFor(() => {
+      expect(aiStudioService.exportWorkbook).toHaveBeenCalledWith(
+        "job-lr-101",
+        "Phiên huấn luyện DAVS AI (AI Result)",
+      );
+      expect(screen.getByTestId("studio-export-target")).toBeInTheDocument();
+    });
+  });
+
+  it("hides Target selector in K_MEANS mode and loads historical run details on click (Stage 4 Tuesday)", async () => {
+    const kmJob = {
+      id: "job-km-55",
+      jobId: "job-km-55",
+      name: "Phân khúc khách hàng K-Means",
+      datasetId: "wb-clean-1",
+      algorithm: "K_MEANS" as const,
+      featureColumns: ["DoanhThu", "SoLuong"],
+      status: "COMPLETED",
+      computeResource: { type: "CPU" as const, spec: "4 vCPU", cores: 4, memoryGb: 8 },
+      hyperparams: { kClusters: 3, maxIter: 300 },
+      metrics: { kClusters: 3, inertia: 184.5 },
+      predictions: [{ index: 1, label: "#1", cluster: "Cụm 1", x: 10, y: 25 }],
+      featureImportance: [],
+      clusterSizes: [{ cluster: "Cụm 1", count: 40 }],
+      executionLogs: ["[INFO] K-Means K=3 finished"],
+    };
+    vi.mocked(aiStudioService.listJobs).mockResolvedValue([kmJob]);
+    vi.mocked(aiStudioService.getJob).mockResolvedValue(kmJob);
+
+    render(
+      <MemoryRouter initialEntries={["/ai-studio"]}>
+        <Routes>
+          <Route path="/ai-studio" element={<AiStudioPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("ai-history-item-job-km-55")).toBeInTheDocument();
+    });
+
+    // Switch to Step 2 and choose K_MEANS -> Target column selector is hidden
+    fireEvent.click(screen.getByTestId("ai-step-tab-2"));
+    fireEvent.click(screen.getByTestId("algo-card-K_MEANS"));
+    expect(screen.queryByLabelText("Biến mục tiêu Target")).not.toBeInTheDocument();
+
+    // Click history item -> jumps to Step 4 with K-Means Inertia metrics
+    fireEvent.click(screen.getByTestId("ai-history-item-job-km-55"));
+    await waitFor(() => {
+      expect(aiStudioService.getJob).toHaveBeenCalledWith("job-km-55");
+      expect(screen.getByTestId("ai-step-panel-4")).toBeInTheDocument();
+      expect(screen.getByText("184.5")).toBeInTheDocument();
+    });
   });
 
   it("renders Stories list skeleton and Story slide presentation view", async () => {

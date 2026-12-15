@@ -14,6 +14,7 @@ const VALID_CHART_TYPES: ReadonlySet<string> = new Set([
   "PIE",
   "SCATTER",
   "TABLE",
+  "KPI_CARD",
 ]);
 
 const VALID_AGGREGATIONS: ReadonlySet<string> = new Set(["SUM", "AVG", "COUNT", "MIN", "MAX"]);
@@ -62,9 +63,10 @@ export function parseSheetConfig(sheet?: DashboardViewSheetDto | null): SheetCha
     raw = candidate as Record<string, unknown>;
   }
 
-  const rawChartType = String(raw.chartType ?? sheet?.chartType ?? "BAR")
+  const normalizedChartType = String(raw.chartType ?? sheet?.chartType ?? "BAR")
     .trim()
     .toUpperCase();
+  const rawChartType = normalizedChartType === "KPI" ? "KPI_CARD" : normalizedChartType;
   const chartType: ChartType = VALID_CHART_TYPES.has(rawChartType)
     ? (rawChartType as ChartType)
     : "BAR";

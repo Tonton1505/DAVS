@@ -127,6 +127,7 @@ const SHOW_ME_TYPES: Array<{ id: ChartType; label: string; icon: typeof BarChart
   { id: "PIE", label: "Tròn", icon: PieChart },
   { id: "SCATTER", label: "Phân tán", icon: ScatterChart },
   { id: "TABLE", label: "Bảng", icon: TableIcon },
+  { id: "KPI_CARD", label: "Thẻ KPI", icon: Hash },
 ];
 
 export default function SheetBuilderPage() {
@@ -378,7 +379,10 @@ export default function SheetBuilderPage() {
           }));
           setShelves(cols, rws, false);
         }
-        if (cfg.chartType) setChartType(cfg.chartType);
+        if (cfg.chartType) {
+          const normalized = String(cfg.chartType).trim().toUpperCase();
+          setChartType((normalized === "KPI" ? "KPI_CARD" : normalized) as ChartType);
+        }
         if (cfg.aggregation) setAggregation(cfg.aggregation);
         if (cfg.sortOrder) setSortOrder(cfg.sortOrder);
         if (typeof cfg.showMarkLabels === "boolean") setShowMarkLabels(cfg.showMarkLabels);
@@ -1273,6 +1277,7 @@ export default function SheetBuilderPage() {
                 <option value="PIE">Biểu đồ tròn (Pie Chart)</option>
                 <option value="SCATTER">Biểu đồ phân tán (Scatter Plot)</option>
                 <option value="TABLE">Bảng dữ liệu (Table)</option>
+                <option value="KPI_CARD">Thẻ chỉ số KPI (KPI Card)</option>
               </Select>
             </div>
 

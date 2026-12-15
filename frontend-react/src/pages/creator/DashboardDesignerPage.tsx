@@ -75,6 +75,7 @@ const VALID_CHART_TYPES: ChartType[] = [
   "PIE",
   "SCATTER",
   "TABLE",
+  "KPI_CARD",
 ];
 
 function toSheetChartConfig(sheet: SheetDto | undefined): SheetChartConfig {
@@ -92,7 +93,10 @@ function toSheetChartConfig(sheet: SheetDto | undefined): SheetChartConfig {
   } else if (candidate && typeof candidate === "object") {
     raw = candidate as Record<string, unknown>;
   }
-  const rawChartType = String(raw.chartType ?? sheet?.chartType ?? "BAR").toUpperCase();
+  const normalizedChartType = String(raw.chartType ?? sheet?.chartType ?? "BAR")
+    .trim()
+    .toUpperCase();
+  const rawChartType = normalizedChartType === "KPI" ? "KPI_CARD" : normalizedChartType;
   const chartType: ChartType = VALID_CHART_TYPES.includes(rawChartType as ChartType)
     ? (rawChartType as ChartType)
     : "BAR";

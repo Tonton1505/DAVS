@@ -1,4 +1,12 @@
-export type ChartType = "BAR" | "STACKED_BAR" | "LINE" | "AREA" | "PIE" | "SCATTER" | "TABLE";
+export type ChartType =
+  | "BAR"
+  | "STACKED_BAR"
+  | "LINE"
+  | "AREA"
+  | "PIE"
+  | "SCATTER"
+  | "TABLE"
+  | "KPI_CARD";
 export type AggregationType = "SUM" | "AVG" | "COUNT" | "MIN" | "MAX";
 
 export interface SheetChartConfig {

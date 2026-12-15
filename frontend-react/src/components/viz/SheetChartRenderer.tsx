@@ -26,10 +26,13 @@ import {
   buildHighlightTable,
   buildPieSeries,
   buildScatterPoints,
+  computeOverallMeasureValue,
   filterDatasetRows,
   formatCompactNumber,
   formatFullNumber,
   formatPieSliceLabel,
+  isNumericColumn,
+  normalizeFieldName,
   type AggregationType,
   type ChartType,
   type CrossFilterState,
@@ -188,6 +191,168 @@ export default function SheetChartRenderer({
   const showAverage = Boolean(config.analytics?.showAverageLine);
   const constantLineVal = config.analytics?.constantLine;
   const hasConstantLine = typeof constantLineVal === "number" && Number.isFinite(constantLineVal);
+
+  // 0. KPI_CARD (Single-Value Executive KPI Tile)
+  if (config.chartType === "KPI_CARD" || (config.chartType as string) === "KPI") {
+    const shelfFields = [...config.rows, ...config.columns]
+      .map((field) => normalizeFieldName(field))
+      .filter(Boolean);
+
+    if (shelfFields.length === 0) {
+      return (
+        <div
+          data-testid="chart-no-fields-KPI_CARD"
+          style={{ height: chartHeight }}
+          className="flex items-center justify-center rounded-lg border border-dashed bg-muted/10 p-4 text-center text-xs text-muted-foreground"
+        >
+          Kéo ít nhất 1 trường số (Measure) vào Hàng hoặc Cột để hiển thị Thẻ KPI.
+        </div>
+      );
+    }
+
+    const numericMeasure = shelfFields.find((field) => isNumericColumn(filteredRows, field));
+    const kpiMeasureField = numericMeasure ?? shelfFields[0];
+    const kpiDimensionField =
+      shelfFields.find(
+        (field) => field !== kpiMeasureField && !isNumericColumn(filteredRows, field),
+      ) ?? "";
+
+    const kpiPrimaryValue = computeOverallMeasureValue(
+      filteredRows,
+      kpiMeasureField,
+      config.aggregation,
+    );
+    const kpiMinValue = computeOverallMeasureValue(filteredRows, kpiMeasureField, "MIN");
+    const kpiAvgValue = computeOverallMeasureValue(filteredRows, kpiMeasureField, "AVG");
+    const kpiMaxValue = computeOverallMeasureValue(filteredRows, kpiMeasureField, "MAX");
+
+    const topBreakdownItems =
+      kpiDimensionField && categorySeries.data.length > 0
+        ? [...categorySeries.data]
+            .sort((a, b) => Number(b.value ?? 0) - Number(a.value ?? 0))
+            .slice(0, compact ? 2 : 4)
+        : [];
+    const maxBreakdownVal = topBreakdownItems.reduce(
+      (acc, item) => Math.max(acc, Math.abs(Number(item.value ?? 0))),
+      0,
+    );
+
+    return (
+      <div
+        data-testid="chart-container-KPI_CARD"
+        style={{ minHeight: compact ? Math.min(chartHeight, 190) : chartHeight }}
+        className={`flex flex-col justify-between rounded-xl border border-slate-200 bg-gradient-to-br from-white via-slate-50/70 to-primary-tint/20 shadow-xs ${
+          compact ? "p-3.5" : "p-6"
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-primary-border bg-primary-tint px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider text-primary">
+            {config.aggregation}({kpiMeasureField})
+          </span>
+          <span className="text-[11px] font-medium text-muted-foreground">
+            {filteredRows.length.toLocaleString("vi-VN")} bản ghi
+          </span>
+        </div>
+
+        <div className={compact ? "my-2" : "my-4"}>
+          <div className="text-xs font-medium text-muted-foreground">
+            Chỉ số tổng hợp · {kpiMeasureField}
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
+            <div
+              data-testid="kpi-card-primary-value"
+              className={`font-extrabold tracking-tight text-ink ${
+                compact ? "text-2xl sm:text-3xl" : "text-4xl sm:text-5xl"
+              }`}
+            >
+              {formatFullNumber(kpiPrimaryValue)}
+            </div>
+            {Math.abs(kpiPrimaryValue) >= 10_000 && (
+              <span
+                data-testid="kpi-card-compact-badge"
+                className="rounded-md bg-slate-900/5 px-2 py-0.5 text-xs font-semibold text-slate-700"
+              >
+                ≈ {formatCompactNumber(kpiPrimaryValue)}
+              </span>
+            )}
+          </div>
+          {hasConstantLine && typeof constantLineVal === "number" && (
+            <div className="mt-1.5 text-xs text-muted-foreground">
+              Mục tiêu tham chiếu:{" "}
+              <strong className="text-ink">{formatFullNumber(constantLineVal)}</strong> (
+              {kpiPrimaryValue >= constantLineVal ? "Đạt / Vượt ngưỡng" : "Dưới ngưỡng"})
+            </div>
+          )}
+        </div>
+
+        {topBreakdownItems.length > 0 ? (
+          <div className="space-y-1.5 border-t border-slate-200/80 pt-2.5">
+            <div className="flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+              <span>Top theo {kpiDimensionField}</span>
+              <span>{config.aggregation}</span>
+            </div>
+            <div className="space-y-1.5">
+              {topBreakdownItems.map((item) => {
+                const label = String(item.name ?? "");
+                const val = Number(item.value ?? 0);
+                const pct =
+                  maxBreakdownVal > 0
+                    ? Math.min(100, Math.max(6, Math.round((Math.abs(val) / maxBreakdownVal) * 100)))
+                    : 0;
+                const isActive =
+                  crossFilter?.field === categorySeries.xField && crossFilter?.value === label;
+                return (
+                  <button
+                    key={label}
+                    type="button"
+                    disabled={!onMarkClick}
+                    onClick={() => handleCategoryClick(label)}
+                    className={`w-full rounded-md px-2 py-1 text-left transition-colors ${
+                      onMarkClick ? "cursor-pointer hover:bg-slate-100" : "cursor-default"
+                    } ${isActive ? "bg-primary-tint/60 ring-1 ring-primary" : ""}`}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="truncate font-medium text-ink">{label}</span>
+                      <span className="ml-2 shrink-0 font-semibold text-ink">
+                        {formatFullNumber(val)}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70">
+                      <div
+                        className="h-full rounded-full bg-primary transition-all"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2 border-t border-slate-200/80 pt-2.5 text-center">
+            <div className="rounded-lg bg-white/80 px-2 py-1.5 border border-slate-100">
+              <div className="text-[10px] font-semibold uppercase text-muted-foreground">MIN</div>
+              <div className="mt-0.5 text-xs font-bold text-ink">
+                {formatFullNumber(kpiMinValue)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-white/80 px-2 py-1.5 border border-slate-100">
+              <div className="text-[10px] font-semibold uppercase text-muted-foreground">AVG</div>
+              <div className="mt-0.5 text-xs font-bold text-ink">
+                {formatFullNumber(kpiAvgValue)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-white/80 px-2 py-1.5 border border-slate-100">
+              <div className="text-[10px] font-semibold uppercase text-muted-foreground">MAX</div>
+              <div className="mt-0.5 text-xs font-bold text-ink">
+                {formatFullNumber(kpiMaxValue)}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   // 1. TABLE (Highlight Table)
   if (config.chartType === "TABLE") {

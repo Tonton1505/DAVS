@@ -329,4 +329,30 @@ describe("SheetBuilderPage (UC15 & Contract A/C)", () => {
       expect(screen.queryByText("United Kingdom")).not.toBeInTheDocument();
     });
   });
+
+  it("supports selecting KPI Card ('Thẻ KPI') in Show Me and saving KPI_CARD sheet config (Stage 4 Tuesday)", async () => {
+    render(
+      <MemoryRouter>
+        <SheetBuilderPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("chart-container-BAR")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Thẻ KPI" }));
+    expect(screen.getByTestId("chart-container-KPI_CARD")).toBeInTheDocument();
+    expect(screen.getByTestId("kpi-card-primary-value")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Lưu cấu hình sheet"));
+    await waitFor(() => {
+      expect(vizService.saveSheet).toHaveBeenCalledWith(
+        "wb-retail-1",
+        expect.objectContaining({
+          chartType: "KPI_CARD",
+        }),
+      );
+    });
+  });
 });
