@@ -570,14 +570,14 @@ export default function DashboardViewPage() {
     (Array.isArray(dashboardView?.sheets) && dashboardView.sheets.length > 0),
   );
 
+  const isDefaultQ4SampleTarget =
+    activeDashboardId === DEFAULT_DASHBOARD_ID ||
+    activeDashboardId === DEFAULT_Q4_SAMPLE_WORKBOOK_ID ||
+    dashboardView?.id === DEFAULT_DASHBOARD_ID;
+
   useEffect(() => {
     if (!resolvedWorkbookId) return;
-    if (
-      (activeDashboardId === DEFAULT_DASHBOARD_ID ||
-        activeDashboardId === DEFAULT_Q4_SAMPLE_WORKBOOK_ID ||
-        dashboardView?.id === DEFAULT_DASHBOARD_ID) &&
-      !hasPayloadTilesOrSheets
-    ) {
+    if (isDefaultQ4SampleTarget && !hasPayloadTilesOrSheets) {
       return;
     }
     if (typeof workbookService.getDataset !== "function") return;
@@ -595,12 +595,7 @@ export default function DashboardViewPage() {
     return () => {
       ignore = true;
     };
-  }, [activeDashboardId, resolvedWorkbookId, hasPayloadTilesOrSheets, reloadNonce]);
-
-  const isDefaultQ4SampleTarget =
-    activeDashboardId === DEFAULT_DASHBOARD_ID ||
-    activeDashboardId === DEFAULT_Q4_SAMPLE_WORKBOOK_ID ||
-    dashboardView?.id === DEFAULT_DASHBOARD_ID;
+  }, [resolvedWorkbookId, isDefaultQ4SampleTarget, hasPayloadTilesOrSheets, reloadNonce]);
 
   // Query RLS-filtered data from /api/v1/dashboards/query (BUS-VIZ-15, NFR-SEC-04)
   useEffect(() => {

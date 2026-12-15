@@ -1,29 +1,11 @@
 import { useEffect, useState } from "react";
-import axios from "axios";
 import { Alert, Button, Dialog, Input, Label, Select, Textarea } from "../../components/ui";
 import { formatSiteRoleLabel } from "../../common/constants/app-constants";
-import { extractApiError } from "../../lib/axios/client";
 import type { BackendSiteRole } from "../../services/auth.service";
 import { groupService, type GroupDto } from "../../services/group.service";
 import { userService, type UserManagementDto } from "../../services/user.service";
 import { useUIStore } from "../../stores/ui.store";
-
-const DUPLICATE_GROUP_MESSAGE = "Tên nhóm là bắt buộc và không được trùng với nhóm khác.";
-
-export function resolveGroupErrorMessage(err: unknown, fallback: string): string {
-  const parsed = extractApiError(err);
-  if (
-    parsed?.message &&
-    !/^Request failed with status code \d+/i.test(parsed.message) &&
-    parsed.message !== "Network Error"
-  ) {
-    return parsed.message;
-  }
-  if (axios.isAxiosError(err) && err.response?.status === 409) {
-    return DUPLICATE_GROUP_MESSAGE;
-  }
-  return fallback;
-}
+import { resolveGroupErrorMessage } from "./group-error-utils";
 
 const ROLE_WEIGHT: Record<string, number> = {
   VIEWER: 1,

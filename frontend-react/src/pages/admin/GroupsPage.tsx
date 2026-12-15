@@ -5,7 +5,8 @@ import { groupService, type GroupDetailDto, type GroupDto } from "../../services
 import { userService, type UserManagementDto } from "../../services/user.service";
 import { useUIStore } from "../../stores/ui.store";
 import { formatSiteRoleLabel } from "../../common/constants/app-constants";
-import GroupDialog, { resolveGroupErrorMessage } from "./GroupDialog";
+import GroupDialog from "./GroupDialog";
+import { resolveGroupErrorMessage } from "./group-error-utils";
 
 const FALLBACK_GROUPS: GroupDto[] = [
   {
