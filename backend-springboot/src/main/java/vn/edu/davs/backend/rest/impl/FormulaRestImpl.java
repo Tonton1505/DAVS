@@ -1,10 +1,5 @@
 package vn.edu.davs.backend.rest.impl;
 
-import vn.edu.davs.backend.dto.CalculatedFieldDto;
-import vn.edu.davs.backend.dto.FormulaValidateRequest;
-import vn.edu.davs.backend.dto.FormulaValidateResponse;
-import vn.edu.davs.backend.dto.SaveCalculatedFieldRequest;
-import vn.edu.davs.backend.service.FormulaService;
 import jakarta.validation.Valid;
 import java.util.List;
 import java.util.UUID;
@@ -14,7 +9,12 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import vn.edu.davs.backend.dto.CalculatedFieldDto;
+import vn.edu.davs.backend.dto.FormulaValidateRequest;
+import vn.edu.davs.backend.dto.FormulaValidateResponse;
+import vn.edu.davs.backend.dto.SaveCalculatedFieldRequest;
 import vn.edu.davs.backend.rest.FormulaRest;
+import vn.edu.davs.backend.service.FormulaService;
 
 @RequiredArgsConstructor
 @RestController
@@ -27,7 +27,13 @@ public class FormulaRestImpl implements FormulaRest {
     public ResponseEntity<FormulaValidateResponse> validateFormula(
             @Valid @RequestBody FormulaValidateRequest request
     ) {
-        return ResponseEntity.ok(formulaService.validateFormula(request.datasourceId(), request.formula(), null));
+        return ResponseEntity.ok(formulaService.validateFormula(
+                request.datasourceId(),
+                request.workbookId(),
+                request.formula(),
+                request.currentFieldName(),
+                request.availableFields()
+        ));
     }
 
     @Override

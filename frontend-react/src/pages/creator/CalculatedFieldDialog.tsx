@@ -24,6 +24,7 @@ interface CalculatedFieldDialogProps {
   onOpenChange: (v: boolean) => void;
   datasourceId?: string;
   workbookId?: string;
+  availableFields?: string[];
   onSuccess?: () => void;
   onFieldCreated?: (field: CalculatedFieldDto) => void;
   onParameterCreated?: (param: ParameterDto) => void;
@@ -34,6 +35,7 @@ export default function CalculatedFieldDialog({
   onOpenChange,
   datasourceId = "ds-sales-demo",
   workbookId = "wb-default",
+  availableFields,
   onSuccess,
   onFieldCreated,
   onParameterCreated,
@@ -141,8 +143,10 @@ export default function CalculatedFieldDialog({
       try {
         const res = await vizService.validateFormula({
           datasourceId,
+          workbookId,
           formula,
           currentFieldName: fieldName,
+          existingFieldNames: availableFields,
         });
         if (res.valid) {
           setAsyncFieldValid(true);
@@ -196,7 +200,7 @@ export default function CalculatedFieldDialog({
     }, 250);
 
     return () => clearTimeout(timer);
-  }, [formula, fieldName, datasourceId, open, activeTab]);
+  }, [formula, fieldName, datasourceId, workbookId, availableFields, open, activeTab]);
 
   const handleSaveField = async () => {
     setFieldSaveError(null);
@@ -207,6 +211,8 @@ export default function CalculatedFieldDialog({
         name: trimmedFieldName,
         formula: formula.trim(),
         returnType,
+        workbookId,
+        availableFields,
       });
       toast(`Đã tạo trường tính toán "${trimmedFieldName}"`);
       onFieldCreated?.(saved);
@@ -332,6 +338,29 @@ export default function CalculatedFieldDialog({
               {errorPos != null && (
                 <div className="mt-1 text-xs text-primary font-mono">
                   Lỗi tại ký tự thứ: {errorPos}
+                </div>
+              )}
+              {availableFields && availableFields.length > 0 && (
+                <div className="mt-2">
+                  <div className="text-[11px] font-medium text-muted-foreground">
+                    Trường trong nguồn dữ liệu hiện tại (bấm để chèn):
+                  </div>
+                  <div className="mt-1 flex max-h-16 flex-wrap gap-1 overflow-y-auto">
+                    {availableFields.map((col) => (
+                      <button
+                        key={col}
+                        type="button"
+                        onClick={() =>
+                          setFormula((prev) =>
+                            prev.trim() ? `${prev} [${col}]` : `[${col}]`,
+                          )
+                        }
+                        className="rounded border bg-white px-2 py-0.5 font-mono text-[11px] text-ink hover:border-primary hover:text-primary"
+                      >
+                        [{col}]
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

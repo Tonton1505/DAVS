@@ -260,6 +260,8 @@ export default function DataPrepPage() {
     useState<Array<Record<string, unknown>>>(FALLBACK_SAMPLE_ROWS);
 
   const [running, setRunning] = useState(0);
+  const [savingFlow, setSavingFlow] = useState(false);
+  const savingFlowRef = useRef(false);
   const [failedStepIndex, setFailedStepIndex] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const stepIdCounterRef = useRef(10);
@@ -283,8 +285,11 @@ export default function DataPrepPage() {
         }
       }
     }
+    if (fieldDraft && map.size === 0) {
+      map.set(fieldDraft, "STRING");
+    }
     return Array.from(map.entries()).map(([name, dataType]) => ({ name, dataType }));
-  }, [primaryTables, profiles, previewRows]);
+  }, [primaryTables, profiles, previewRows, fieldDraft]);
 
   const secondaryTables = useMemo(() => {
     const tables = tablesByDs[rightDatasourceIdDraft] ?? [];
@@ -363,8 +368,17 @@ export default function DataPrepPage() {
       const localErr = findFirstStepValidationError(nextSteps);
       try {
         const preview = await prepService.previewFlow(activeId, { steps: nextSteps });
-        if (preview?.profile && preview.profile.length > 0) setProfiles(preview.profile);
-        if (preview?.rows && preview.rows.length > 0) setPreviewRows(preview.rows);
+        if (Array.isArray(preview?.profile) && (preview.profile.length > 0 || preview.rowCount === 0)) {
+          setProfiles(preview.profile);
+        }
+        if (
+          Array.isArray(preview?.rows) &&
+          (preview.rows.length > 0 ||
+            (Array.isArray(preview.profile) && preview.profile.length > 0) ||
+            preview.rowCount === 0)
+        ) {
+          setPreviewRows(preview.rows);
+        }
         if (localErr) {
           setFailedStepIndex(localErr.index);
           setErrorMessage(localErr.message);
@@ -449,17 +463,21 @@ export default function DataPrepPage() {
           // Ignore flow load fallback
         }
       } else {
+        let listedSuccessfully = false;
         if (typeof prepService.listFlows === "function") {
           try {
             const flows = await prepService.listFlows(routeId);
-            if (Array.isArray(flows) && flows.length > 0) {
-              loadedFlow = flows[0];
+            if (Array.isArray(flows)) {
+              listedSuccessfully = true;
+              if (flows.length > 0) {
+                loadedFlow = flows[0];
+              }
             }
           } catch {
-            // Fall through
+            // Fall through when listFlows is unavailable/offline
           }
         }
-        if (!loadedFlow && typeof prepService.getFlow === "function") {
+        if (!listedSuccessfully && !loadedFlow && typeof prepService.getFlow === "function") {
           try {
             const maybeFlow = await prepService.getFlow(routeId);
             if (maybeFlow && maybeFlow.id) {
@@ -475,10 +493,14 @@ export default function DataPrepPage() {
       if (cancelled) return;
       setDatasourceId(effectiveDsId);
 
+      let resolvedDsName = "";
       if (typeof datasourceService.getById === "function") {
         try {
           const ds = await datasourceService.getById(effectiveDsId);
-          if (!cancelled && ds?.name) setDatasourceName(ds.name);
+          if (!cancelled && ds?.name) {
+            resolvedDsName = ds.name;
+            setDatasourceName(ds.name);
+          }
         } catch {
           // Ignore metadata lookup failure
         }
@@ -514,16 +536,49 @@ export default function DataPrepPage() {
         }
       }
 
-      const activeSteps =
-        loadedFlow && loadedFlow.steps && loadedFlow.steps.length > 0
-          ? loadedFlow.steps
-          : INITIAL_STEPS;
+      const realColumns = dsTables[0]?.columns ?? [];
+      const hasLegacyDemoColumn = realColumns.some(
+        (c) => c.name.toLowerCase() === "sales" || c.name.toLowerCase() === "doanh_so",
+      );
+      let activeSteps: PrepStepDto[] = INITIAL_STEPS;
+
+      if (loadedFlow && loadedFlow.steps && loadedFlow.steps.length > 0) {
+        activeSteps = loadedFlow.steps;
+      } else if (!loadedFlow && realColumns.length > 0 && !hasLegacyDemoColumn) {
+        const firstCol = realColumns[0].name;
+        activeSteps = [
+          {
+            id: "step-1",
+            type: "FILTER",
+            name: "Lọc",
+            config: {
+              field: firstCol,
+              operator: "NOT_NULL",
+              condition: `${firstCol} IS NOT NULL`,
+            },
+          },
+        ];
+        setFlowName(`Chuẩn hóa ${resolvedDsName || dsTables[0].tableName}`);
+        setSteps(activeSteps);
+        setSelectedStepId("step-1");
+        setStepTypeDraft("FILTER");
+        setFieldDraft(firstCol);
+        setConditionDraft(`${firstCol} IS NOT NULL`);
+      }
+
       if (loadedFlow) {
         setFlowId(loadedFlow.id);
         setFlowName(loadedFlow.name);
         setSteps(activeSteps);
         setSelectedStepId(activeSteps[0].id);
         setStepTypeDraft(activeSteps[0].type);
+        const firstCfg = activeSteps[0].config ?? {};
+        if (typeof firstCfg.field === "string" && firstCfg.field) {
+          setFieldDraft(firstCfg.field);
+        }
+        if (typeof firstCfg.condition === "string") {
+          setConditionDraft(firstCfg.condition);
+        }
       }
 
       if (loadedFlow || dsTables.length > 0) {
@@ -670,12 +725,70 @@ export default function DataPrepPage() {
       conditionDraft.toUpperCase().includes("INVALID") ||
       conditionDraft.toUpperCase().includes("SYNTAX_ERROR");
 
+    const trimmedCond = conditionDraft.trim();
+    const extraCfg: Record<string, unknown> = {};
+
+    if (stepTypeDraft === "RENAME") {
+      let targetColName = trimmedCond;
+      if (trimmedCond.includes("->")) {
+        targetColName = trimmedCond.slice(trimmedCond.indexOf("->") + 2).trim();
+      } else if (trimmedCond.includes("→")) {
+        targetColName = trimmedCond.slice(trimmedCond.indexOf("→") + 1).trim();
+      }
+      targetColName = targetColName.replace(/^['"]|['"]$/g, "");
+      if (targetColName) {
+        extraCfg.newName = targetColName;
+      }
+    } else if (stepTypeDraft === "FILTER") {
+      if (!trimmedCond || trimmedCond.toUpperCase().includes("IS NOT NULL")) {
+        extraCfg.operator = "NOT_NULL";
+        extraCfg.value = "";
+      } else {
+        let rhs = trimmedCond;
+        if (fieldDraft && rhs.toLowerCase().startsWith(fieldDraft.toLowerCase())) {
+          rhs = rhs.slice(fieldDraft.length).trim();
+        }
+        const cleanVal = (s: string) => s.trim().replace(/^['"]|['"]$/g, "");
+        if (rhs.startsWith(">=")) {
+          extraCfg.operator = "GTE";
+          extraCfg.value = cleanVal(rhs.slice(2));
+        } else if (rhs.startsWith("<=")) {
+          extraCfg.operator = "LTE";
+          extraCfg.value = cleanVal(rhs.slice(2));
+        } else if (rhs.startsWith("!=")) {
+          extraCfg.operator = "NOT_EQUALS";
+          extraCfg.value = cleanVal(rhs.slice(2));
+        } else if (rhs.startsWith(">")) {
+          extraCfg.operator = "GT";
+          extraCfg.value = cleanVal(rhs.slice(1));
+        } else if (rhs.startsWith("<")) {
+          extraCfg.operator = "LT";
+          extraCfg.value = cleanVal(rhs.slice(1));
+        } else if (rhs.startsWith("=")) {
+          extraCfg.operator = "EQUALS";
+          extraCfg.value = cleanVal(rhs.slice(1));
+        } else {
+          extraCfg.operator = "EQUALS";
+          extraCfg.value = cleanVal(rhs);
+        }
+      }
+    } else if (stepTypeDraft === "REPLACE_NULL") {
+      let repVal = trimmedCond;
+      if (trimmedCond.includes("->")) {
+        repVal = trimmedCond.slice(trimmedCond.indexOf("->") + 2).trim();
+      } else if (trimmedCond.includes("→")) {
+        repVal = trimmedCond.slice(trimmedCond.indexOf("→") + 1).trim();
+      }
+      extraCfg.value = repVal.replace(/^['"]|['"]$/g, "");
+    }
+
     return {
       ...baseStep,
       type: stepTypeDraft,
       name: stepLabel,
       config: {
         ...baseStep.config,
+        ...extraCfg,
         field: fieldDraft,
         targetType: stepTypeDraft === "CAST" ? castTypeDraft : baseStep.config?.targetType,
         condition: conditionDraft,
@@ -706,12 +819,13 @@ export default function DataPrepPage() {
     toast(`Đã áp dụng bước "${updated.name}"`);
   }
 
-  async function persistFlow(stepsToSave: PrepStepDto[]): Promise<string> {
+  async function persistFlow(stepsToSave: PrepStepDto[], published?: boolean): Promise<string> {
     if (flowId) {
       const updated = await prepService.updateFlow(flowId, {
         datasourceId,
         name: flowName,
         steps: stepsToSave,
+        ...(published !== undefined ? { published } : {}),
       });
       setFlowId(updated.id);
       return updated.id;
@@ -720,12 +834,14 @@ export default function DataPrepPage() {
       datasourceId,
       name: flowName,
       steps: stepsToSave,
+      ...(published !== undefined ? { published } : {}),
     });
     setFlowId(created.id);
     return created.id;
   }
 
   async function handleSaveFlow() {
+    if (savingFlowRef.current) return;
     const localErr = findFirstStepValidationError(steps);
     if (localErr) {
       setFailedStepIndex(localErr.index);
@@ -734,8 +850,10 @@ export default function DataPrepPage() {
       return;
     }
 
+    savingFlowRef.current = true;
+    setSavingFlow(true);
     try {
-      await persistFlow(steps);
+      await persistFlow(steps, true);
       setFailedStepIndex(null);
       setErrorMessage(null);
       toast("Đã lưu và xuất bản luồng");
@@ -746,6 +864,9 @@ export default function DataPrepPage() {
       setFailedStepIndex(stepIdx);
       setErrorMessage(formatted.message);
       toast(formatted.message, "error");
+    } finally {
+      savingFlowRef.current = false;
+      setSavingFlow(false);
     }
   }
 
@@ -893,7 +1014,12 @@ export default function DataPrepPage() {
             <Play className="size-4" />
             Chạy luồng
           </Button>
-          <Button variant="primary" onClick={() => void handleSaveFlow()}>
+          <Button
+            variant="primary"
+            disabled={savingFlow}
+            loading={savingFlow}
+            onClick={() => void handleSaveFlow()}
+          >
             <Save className="size-4" />
             Lưu và xuất bản
           </Button>
@@ -1273,9 +1399,9 @@ export default function DataPrepPage() {
 
   return (
     <>
-      <div className="max-lg:hidden">
+      <div className="max-md:hidden">
         <SplitScreen left={top} right={right} />
-        <div className="mt-4 grid gap-4 lg:grid-cols-[360px_1fr]">
+        <div className="mt-4 grid gap-4 md:grid-cols-[340px_1fr]">
           <Card>
             <div className="font-semibold">Hồ sơ dữ liệu</div>
             <div className="mt-3 grid grid-cols-2 gap-2">
@@ -1329,7 +1455,7 @@ export default function DataPrepPage() {
           </Card>
         </div>
       </div>
-      <div className="rounded-xl border border-primary-border bg-primary-tint p-6 text-center lg:hidden">
+      <div className="rounded-xl border border-primary-border bg-primary-tint p-6 text-center md:hidden">
         Vui lòng dùng máy tính để chỉnh sửa
       </div>
     </>

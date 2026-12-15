@@ -403,23 +403,60 @@ public class DataPrepServiceImpl implements DataPrepService {
 
     private static List<Map<String, Object>> applyFilter(List<Map<String, Object>> rows, Map<String, Object> cfg) {
         String field = str(cfg.get("field"));
-        String op = str(cfg.getOrDefault("operator", "NOT_NULL")).toUpperCase(Locale.ROOT);
+        String op = str(cfg.get("operator")).toUpperCase(Locale.ROOT);
         String value = str(cfg.get("value"));
+        if (op.isEmpty()) {
+            String cond = str(cfg.getOrDefault("condition", cfg.get("expression")));
+            String upperCond = cond.toUpperCase(Locale.ROOT);
+            if (cond.isEmpty() || upperCond.contains("IS NOT NULL")) {
+                op = "NOT_NULL";
+            } else {
+                String rhs = cond;
+                if (!field.isEmpty() && rhs.regionMatches(true, 0, field, 0, field.length())) {
+                    rhs = rhs.substring(field.length()).trim();
+                }
+                if (rhs.startsWith(">=")) {
+                    op = "GTE";
+                    value = stripQuotes(rhs.substring(2).trim());
+                } else if (rhs.startsWith("<=")) {
+                    op = "LTE";
+                    value = stripQuotes(rhs.substring(2).trim());
+                } else if (rhs.startsWith("!=")) {
+                    op = "NOT_EQUALS";
+                    value = stripQuotes(rhs.substring(2).trim());
+                } else if (rhs.startsWith(">")) {
+                    op = "GT";
+                    value = stripQuotes(rhs.substring(1).trim());
+                } else if (rhs.startsWith("<")) {
+                    op = "LT";
+                    value = stripQuotes(rhs.substring(1).trim());
+                } else if (rhs.startsWith("=")) {
+                    op = "EQUALS";
+                    value = stripQuotes(rhs.substring(1).trim());
+                } else {
+                    op = "EQUALS";
+                    value = stripQuotes(rhs);
+                }
+            }
+        }
         if (field.isEmpty()) {
             return rows;
         }
+        final String effectiveOp = op;
+        final String effectiveValue = value;
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> row : rows) {
             Object cell = row.get(field);
-            boolean keep = switch (op) {
+            boolean keep = switch (effectiveOp) {
                 case "NOT_NULL" -> cell != null && !String.valueOf(cell).isBlank();
-                case "EQUALS", "=" -> cell != null && String.valueOf(cell).equalsIgnoreCase(value);
-                case "NOT_EQUALS", "!=" -> cell == null || !String.valueOf(cell).equalsIgnoreCase(value);
+                case "EQUALS", "=" -> cell != null && String.valueOf(cell).equalsIgnoreCase(effectiveValue);
+                case "NOT_EQUALS", "!=" -> cell == null || !String.valueOf(cell).equalsIgnoreCase(effectiveValue);
                 case "CONTAINS" -> cell != null
-                        && String.valueOf(cell).toLowerCase(Locale.ROOT).contains(value.toLowerCase(Locale.ROOT));
-                case "GT", ">" -> compareNumeric(cell, value) > 0;
-                case "GTE", ">=" -> compareNumeric(cell, value) >= 0;
-                case "LT", "<" -> compareNumeric(cell, value) < 0;
+                        && String.valueOf(cell).toLowerCase(Locale.ROOT).contains(effectiveValue.toLowerCase(Locale.ROOT));
+                case "GT", ">" -> compareNumeric(cell, effectiveValue) > 0;
+                case "GTE", ">=" -> compareNumeric(cell, effectiveValue) >= 0;
+                case "LT", "<" -> compareNumeric(cell, effectiveValue) < 0;
+                case "LTE", "<=" -> compareNumeric(cell, effectiveValue) <= 0;
                 default -> true;
             };
             if (keep) {
@@ -429,10 +466,32 @@ public class DataPrepServiceImpl implements DataPrepService {
         return out;
     }
 
+    private static String stripQuotes(String raw) {
+        if (raw == null || raw.length() < 2) {
+            return raw == null ? "" : raw;
+        }
+        if ((raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith("\"") && raw.endsWith("\""))) {
+            return raw.substring(1, raw.length() - 1);
+        }
+        return raw;
+    }
+
 
     private static List<Map<String, Object>> applyRename(List<Map<String, Object>> rows, Map<String, Object> cfg) {
         String from = str(cfg.get("field"));
         String to = str(cfg.getOrDefault("newName", cfg.get("to")));
+        if (to.isEmpty()) {
+            String cond = str(cfg.get("condition"));
+            if (cond.contains("->")) {
+                to = cond.substring(cond.indexOf("->") + 2).trim();
+            } else if (cond.contains("→")) {
+                to = cond.substring(cond.indexOf("→") + 1).trim();
+            } else if (!cond.isEmpty() && !cond.toUpperCase(Locale.ROOT).contains("IS NULL")
+                    && !cond.toUpperCase(Locale.ROOT).contains("IS NOT NULL")) {
+                to = cond.trim();
+            }
+            to = stripQuotes(to);
+        }
         if (from.isEmpty() || to.isEmpty() || from.equals(to)) {
             return rows;
         }

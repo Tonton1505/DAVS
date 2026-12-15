@@ -29,6 +29,9 @@ import {
   type LabelCategoryDto,
   type LabelDto,
 } from "../../services/label.service";
+import { workbookService } from "../../services/workbook.service";
+import { projectService } from "../../services/project.service";
+import { datasourceService } from "../../services/datasource.service";
 import { extractApiError } from "../../lib/api/error";
 
 export default function LabelsPage() {
@@ -64,6 +67,15 @@ export default function LabelsPage() {
   >("WORKBOOK");
   const [targetId, setTargetId] = useState("");
   const [assignSubmitting, setAssignSubmitting] = useState(false);
+  const [availableTargets, setAvailableTargets] = useState<{
+    WORKBOOK: Array<{ id: string; name: string }>;
+    PROJECT: Array<{ id: string; name: string }>;
+    DATASOURCE: Array<{ id: string; name: string }>;
+  }>({
+    WORKBOOK: [],
+    PROJECT: [],
+    DATASOURCE: [],
+  });
 
   // Delete Dialog
   const [deleteTarget, setDeleteTarget] = useState<LabelDto | null>(null);
@@ -130,6 +142,35 @@ export default function LabelsPage() {
       ignore = true;
     };
   }, [selectedCategoryId, q]);
+
+  useEffect(() => {
+    if (!assignDialogOpen) return;
+    let cancelled = false;
+    Promise.allSettled([
+      typeof workbookService?.list === "function" ? workbookService.list() : Promise.resolve([]),
+      typeof projectService?.list === "function" ? projectService.list() : Promise.resolve([]),
+      typeof datasourceService?.list === "function" ? datasourceService.list() : Promise.resolve([]),
+    ]).then(([wbs, projs, dss]) => {
+      if (cancelled) return;
+      setAvailableTargets({
+        WORKBOOK:
+          wbs.status === "fulfilled" && Array.isArray(wbs.value)
+            ? wbs.value.map((w) => ({ id: w.id, name: w.name }))
+            : [],
+        PROJECT:
+          projs.status === "fulfilled" && Array.isArray(projs.value)
+            ? projs.value.map((p) => ({ id: p.id, name: p.name }))
+            : [],
+        DATASOURCE:
+          dss.status === "fulfilled" && Array.isArray(dss.value)
+            ? dss.value.map((d) => ({ id: d.id, name: d.name }))
+            : [],
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [assignDialogOpen]);
 
   // Create Category Submit
   const handleCreateCategorySubmit = async () => {
@@ -583,6 +624,32 @@ export default function LabelsPage() {
               <option value="COLUMN">Column (Cột)</option>
             </Select>
           </div>
+
+          {(targetType === "WORKBOOK" ||
+            targetType === "PROJECT" ||
+            targetType === "DATASOURCE") &&
+            availableTargets[targetType].length > 0 && (
+              <div>
+                <Label>Chọn nhanh đối tượng có sẵn</Label>
+                <Select
+                  aria-label="Chọn đối tượng gán nhãn"
+                  className="w-full"
+                  value={
+                    availableTargets[targetType].some((t) => t.id === targetId) ? targetId : ""
+                  }
+                  onChange={(e) => {
+                    if (e.target.value) setTargetId(e.target.value);
+                  }}
+                >
+                  <option value="">-- Chọn theo tên để tự điền ID --</option>
+                  {availableTargets[targetType].map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
 
           <div>
             <Label required>ID đối tượng (UUID)</Label>

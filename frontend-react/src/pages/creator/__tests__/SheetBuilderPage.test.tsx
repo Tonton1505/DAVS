@@ -294,4 +294,39 @@ describe("SheetBuilderPage (UC15 & Contract A/C)", () => {
       ).toBeInTheDocument();
     });
   });
+
+  it("supports adding a field filter in Sheet Studio so the chart and row count update immediately (F6)", async () => {
+    render(
+      <MemoryRouter>
+        <SheetBuilderPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("sheet-filters-shelf")).toBeInTheDocument();
+      expect(screen.getAllByText("Country").length).toBeGreaterThan(0);
+    });
+
+    // Switch to TABLE view so we can assert filtered categories cleanly
+    fireEvent.click(screen.getByRole("button", { name: "Bảng" }));
+    await waitFor(() => {
+      expect(screen.getByText("United Kingdom")).toBeInTheDocument();
+      expect(screen.getByText("France")).toBeInTheDocument();
+    });
+
+    // Open filter dialog via "+ Thêm bộ lọc", uncheck all, then select only "France"
+    fireEvent.click(screen.getByRole("button", { name: /Thêm bộ lọc/i }));
+    fireEvent.change(screen.getByLabelText("Trường cần lọc"), {
+      target: { value: "Country" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Bỏ chọn" }));
+    fireEvent.click(screen.getByLabelText("France"));
+    fireEvent.click(screen.getByRole("button", { name: "Áp dụng bộ lọc" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Country (1)")).toBeInTheDocument();
+      expect(screen.getByText("France")).toBeInTheDocument();
+      expect(screen.queryByText("United Kingdom")).not.toBeInTheDocument();
+    });
+  });
 });

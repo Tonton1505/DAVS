@@ -149,21 +149,28 @@ function getTypeLabel(rawType: string): string {
 export default function DataModelPage() {
   const nav = useNavigate();
   const params = useParams();
+  const hasExplicitRouteId = Boolean(params.id || params.sourceId);
   const datasourceId = params.id ?? params.sourceId ?? DEFAULT_FALLBACK_DS;
   const toast = useUIStore((s) => s.toast);
 
-  const [datasourceName, setDatasourceName] = useState("Doanh số 2026");
-  const [tables, setTables] = useState<ModelTableDto[]>(INITIAL_TABLES);
+  const [datasourceName, setDatasourceName] = useState(
+    hasExplicitRouteId ? "Đang tải mô hình…" : "Doanh số 2026",
+  );
+  const [tables, setTables] = useState<ModelTableDto[]>(
+    hasExplicitRouteId ? [] : INITIAL_TABLES,
+  );
   const [tablePositions, setTablePositions] = useState<Record<string, { x: number; y: number }>>(
     {},
   );
-  const [relationships, setRelationships] = useState<ModelRelationshipDto[]>([
-    INITIAL_RELATIONSHIP,
-  ]);
+  const [relationships, setRelationships] = useState<ModelRelationshipDto[]>(
+    hasExplicitRouteId ? [] : [INITIAL_RELATIONSHIP],
+  );
   const [selectedRelIndex, setSelectedRelIndex] = useState(0);
   const [suggestedRelationships, setSuggestedRelationships] = useState<ModelRelationshipDto[]>([]);
   const [accepted, setAccepted] = useState(false);
-  const [fields, setFields] = useState<ModelFieldDto[]>(INITIAL_FIELDS);
+  const [fields, setFields] = useState<ModelFieldDto[]>(
+    hasExplicitRouteId ? [] : INITIAL_FIELDS,
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -226,7 +233,13 @@ export default function DataModelPage() {
           setSuggestedRelationships(model.suggestedRelationships ?? []);
         }
       } catch {
-        // Keep initial offline state when backend/mock unavailable
+        // Restore offline fallback defaults only when backend/mock is unavailable
+        if (!cancelled && hasExplicitRouteId) {
+          setDatasourceName("Doanh số 2026");
+          setTables(INITIAL_TABLES);
+          setFields(INITIAL_FIELDS);
+          setRelationships([INITIAL_RELATIONSHIP]);
+        }
       }
 
       if (!cancelled && typeof datasourceService.listTables === "function") {
@@ -262,7 +275,7 @@ export default function DataModelPage() {
     return () => {
       cancelled = true;
     };
-  }, [datasourceId, fetchTablesForDs]);
+  }, [datasourceId, hasExplicitRouteId, fetchTablesForDs]);
 
   const activeRel = relationships[selectedRelIndex] ?? relationships[0] ?? null;
 

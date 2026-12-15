@@ -12,6 +12,7 @@ import {
   Select,
 } from "../../components/ui";
 import { publishService, type PublishWorkbookResponse } from "../../services/publish.service";
+import { vizService } from "../../services/viz.service";
 import { useUIStore } from "../../stores/ui.store";
 
 export default function PublishWorkbookPage() {
@@ -39,6 +40,16 @@ export default function PublishWorkbookPage() {
     { id: "00000000-0000-0000-0000-000000000501", name: "Báo cáo bán hàng Q4" },
     { id: "00000000-0000-0000-0000-000000000502", name: "Sandbox cá nhân" },
   ]);
+  const [availableSheets, setAvailableSheets] = useState<string[]>([
+    "Doanh số theo tháng",
+    "Top sản phẩm",
+    "Cơ cấu kênh",
+  ]);
+  const [selectedSheets, setSelectedSheets] = useState<string[]>([
+    "Doanh số theo tháng",
+    "Top sản phẩm",
+    "Cơ cấu kênh",
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -55,6 +66,26 @@ export default function PublishWorkbookPage() {
       .catch(() => {
         // Fallback to static defaults
       });
+
+    const sheetsPromise = vizService.getSheets?.(workbookId);
+    if (sheetsPromise && typeof sheetsPromise.then === "function") {
+      sheetsPromise
+        .then((list) => {
+          if (!active || !Array.isArray(list)) return;
+          if (list.length > 0) {
+            const names = list.map((s) => s.name);
+            setAvailableSheets(names);
+            setSelectedSheets(names);
+          } else {
+            setAvailableSheets([]);
+            setSelectedSheets([]);
+          }
+        })
+        .catch(() => {
+          // Keep fallback sheets when offline/unmocked
+        });
+    }
+
     return () => {
       active = false;
     };
@@ -76,7 +107,7 @@ export default function PublishWorkbookPage() {
         projectId,
         name,
         description,
-        visibleSheets: ["Doanh số theo tháng", "Top sản phẩm", "Cơ cấu kênh"],
+        visibleSheets: selectedSheets,
         dataSourceMode,
         packagedTwbx,
         hasEmbeddedCredentials: true,
@@ -148,7 +179,7 @@ export default function PublishWorkbookPage() {
 
   return (
     <>
-      <PageHeader title="Xuất bản workbook" eyebrow="Tổng quan kinh doanh › Xuất bản" />
+      <PageHeader title="Xuất bản workbook" eyebrow={`${name || "Workbook"} › Xuất bản`} />
       <Card className="mx-auto max-w-3xl">
         <div className="space-y-6">
           {error && (
@@ -177,10 +208,11 @@ export default function PublishWorkbookPage() {
                 <button
                   key={x}
                   type="button"
+                  aria-label={x}
                   onClick={() => setDest(x)}
                   className={`rounded-lg border p-4 text-sm ${dest === x ? "border-ink bg-muted font-semibold" : ""}`}
                 >
-                  {x}
+                  {x === "Public" ? "Công khai (Public)" : x}
                 </button>
               ))}
             </div>
@@ -238,12 +270,40 @@ export default function PublishWorkbookPage() {
 
           <section>
             <div className="mb-3 font-semibold">Sheet hiển thị</div>
-            {["Tất cả", "Doanh số theo tháng", "Top sản phẩm", "Cơ cấu kênh"].map((x) => (
-              <label key={x} className="mr-5 inline-flex items-center">
-                <input type="checkbox" defaultChecked className="mr-2 accent-primary" />
-                {x}
-              </label>
-            ))}
+            {availableSheets.length === 0 ? (
+              <div className="text-xs text-muted-foreground">
+                Toàn bộ dữ liệu và biểu đồ trong workbook sẽ được xuất bản.
+              </div>
+            ) : (
+              <>
+                <label className="mr-5 inline-flex items-center">
+                  <input
+                    type="checkbox"
+                    checked={selectedSheets.length === availableSheets.length}
+                    onChange={(e) =>
+                      setSelectedSheets(e.target.checked ? [...availableSheets] : [])
+                    }
+                    className="mr-2 accent-primary"
+                  />
+                  Tất cả
+                </label>
+                {availableSheets.map((sheet) => (
+                  <label key={sheet} className="mr-5 inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      checked={selectedSheets.includes(sheet)}
+                      onChange={(e) =>
+                        setSelectedSheets((prev) =>
+                          e.target.checked ? [...prev, sheet] : prev.filter((s) => s !== sheet),
+                        )
+                      }
+                      className="mr-2 accent-primary"
+                    />
+                    {sheet}
+                  </label>
+                ))}
+              </>
+            )}
           </section>
 
           <section>

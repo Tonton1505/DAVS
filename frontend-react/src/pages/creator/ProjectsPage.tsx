@@ -17,8 +17,10 @@ import {
   Pencil,
   Plus,
   Search,
+  Send,
   Shield,
   Sparkles,
+  Tag,
   Trash2,
   Upload,
   UserCheck,
@@ -47,6 +49,7 @@ import {
 } from "../../services/project.service";
 import { workbookService } from "../../services/workbook.service";
 import { datasourceService, type DatasourceDto } from "../../services/datasource.service";
+import { labelService, type LabelDto } from "../../services/label.service";
 import { PermissionsDialog } from "../../components/permissions/PermissionsDialog";
 import { ProjectTreeSidebar } from "../../components/explore/ProjectTreeSidebar";
 import { WorkbookThumbnail } from "../../components/explore/WorkbookThumbnail";
@@ -87,6 +90,7 @@ export default function ProjectsPage() {
     totalCount: 0,
   });
   const [datasources, setDatasources] = useState<DatasourceDto[]>([]);
+  const [workbookLabels, setWorkbookLabels] = useState<Record<string, LabelDto[]>>({});
   const [treeNodes, setTreeNodes] = useState<ProjectTreeNodeDto[]>([]);
   const [treeCollapsed, setTreeCollapsed] = useState(false);
 
@@ -179,6 +183,9 @@ export default function ProjectsPage() {
 
   useEffect(() => {
     let ignore = false;
+    Promise.resolve().then(() => {
+      if (!ignore) setLoading(true);
+    });
     projectService
       .getContent({
         projectId: routeProjectId || null,
@@ -201,6 +208,31 @@ export default function ProjectsPage() {
       ignore = true;
     };
   }, [routeProjectId, q, backendSort, toast]);
+
+  useEffect(() => {
+    if (!isCreatorOrAdmin || typeof labelService?.listLabelsForTarget !== "function") return;
+    const wbItems = content.items.filter((it) => it.resourceType === "WORKBOOK");
+    if (wbItems.length === 0) return;
+    let cancelled = false;
+    Promise.allSettled(
+      wbItems.map(async (wb) => ({
+        id: wb.id,
+        labels: await labelService.listLabelsForTarget("WORKBOOK", wb.id),
+      })),
+    ).then((results) => {
+      if (cancelled) return;
+      const next: Record<string, LabelDto[]> = {};
+      for (const res of results) {
+        if (res.status === "fulfilled" && Array.isArray(res.value.labels)) {
+          next[res.value.id] = res.value.labels;
+        }
+      }
+      setWorkbookLabels((prev) => ({ ...prev, ...next }));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [content.items, isCreatorOrAdmin]);
 
   useEffect(() => {
     let ignore = false;
@@ -734,6 +766,18 @@ export default function ProjectsPage() {
                     >
                       <Move className="size-3.5 text-muted-foreground" />
                       <span>Di chuyển dự án</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={menuItemClass}
+                      onClick={() => {
+                        setOpenMenuKey(null);
+                        nav(`/workbooks/${encodeURIComponent(item.id)}/publish`);
+                      }}
+                    >
+                      <Send className="size-3.5 text-muted-foreground" />
+                      <span>Xuất bản</span>
                     </button>
                   </>
                 )}
@@ -1327,6 +1371,15 @@ export default function ProjectsPage() {
                             <>
                               <Badge variant="info">v{item.currentVersion}</Badge>
                               <span className="truncate">Tác giả: {item.ownerName}</span>
+                              {(workbookLabels[item.id] ?? []).map((lbl) => (
+                                <Badge
+                                  key={lbl.id}
+                                  variant={lbl.isWarning ? "danger" : "default"}
+                                >
+                                  <Tag className="mr-1 inline size-2.5" />
+                                  {lbl.value}
+                                </Badge>
+                              ))}
                             </>
                           )}
                           {isDatasource && (
