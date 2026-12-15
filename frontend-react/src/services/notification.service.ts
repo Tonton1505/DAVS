@@ -28,6 +28,9 @@ export const MOCK_NOTIFICATIONS: Notification[] = [
   },
 ];
 
+const IN_APP_NOTIFICATIONS_ENABLED =
+  import.meta.env.VITE_ENABLE_IN_APP_NOTIFICATIONS === "true";
+
 function mapDtoToNotification(dto: NotificationDto): Notification {
   return {
     id: dto.id,
@@ -39,6 +42,9 @@ function mapDtoToNotification(dto: NotificationDto): Notification {
 
 export const notificationService = {
   async list(): Promise<Notification[]> {
+    if (!IN_APP_NOTIFICATIONS_ENABLED) {
+      return [];
+    }
     try {
       const response = await client.get<NotificationDto[]>("/v1/notifications");
       if (Array.isArray(response.data)) {
@@ -46,22 +52,37 @@ export const notificationService = {
       }
       return [];
     } catch {
+      return [];
+    }
+  },
+
+  async fetchFeed(): Promise<Notification[]> {
+    try {
+      const response = await client.get<NotificationDto[]>("/v1/notifications");
+      return Array.isArray(response.data) ? response.data.map(mapDtoToNotification) : [];
+    } catch {
       return [...MOCK_NOTIFICATIONS];
     }
   },
 
   async getUnreadCount(): Promise<number> {
+    if (!IN_APP_NOTIFICATIONS_ENABLED) {
+      return 0;
+    }
     try {
       const response = await client.get<{ unreadCount?: number; count?: number }>(
         "/v1/notifications/unread-count",
       );
       return response.data?.unreadCount ?? response.data?.count ?? 0;
     } catch {
-      return MOCK_NOTIFICATIONS.filter((n) => n.unread).length;
+      return 0;
     }
   },
 
   async markAsRead(id: string): Promise<void> {
+    if (!IN_APP_NOTIFICATIONS_ENABLED) {
+      return;
+    }
     try {
       await client.patch(`/v1/notifications/${id}/read`);
     } catch {
@@ -70,6 +91,9 @@ export const notificationService = {
   },
 
   async markAllAsRead(): Promise<void> {
+    if (!IN_APP_NOTIFICATIONS_ENABLED) {
+      return;
+    }
     try {
       await client.post("/v1/notifications/read-all");
     } catch {
