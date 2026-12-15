@@ -209,7 +209,42 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
         }),
       );
       expect(screen.getByText(/Tổng: 200 triệu \(2 bản ghi\)/)).toBeInTheDocument();
+      expect(screen.getByText(/Tổng hợp theo khu vực \(1 vùng được phép xem\)/)).toBeInTheDocument();
       expect(screen.getByText("Miền Bắc", { selector: "div" })).toBeInTheDocument();
+    });
+  });
+
+  it("renders interactive RLS charts instead of .twb file card even if backend returns Q4 FILE previewType", async () => {
+    vi.mocked(dashboardService.getView).mockResolvedValueOnce({
+      id: "00000000-0000-0000-0000-000000000501",
+      workbookId: "00000000-0000-0000-0000-000000000401",
+      workbookName: "Báo cáo bán hàng Q4",
+      name: "Tổng quan kinh doanh",
+      description: "Dashboard Q4",
+      definition: JSON.stringify({
+        fileName: "Báo cáo bán hàng Q4.twb",
+        sizeBytes: 0,
+        previewType: "FILE",
+      }),
+      dataAsOf: "2026-12-15T10:00:00Z",
+      canView: true,
+      canInteract: true,
+      canFilter: false,
+      canDownload: true,
+      canComment: true,
+      canWebEdit: false,
+    });
+
+    render(
+      <MemoryRouter>
+        <DashboardViewPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Doanh số theo tháng")).toBeInTheDocument();
+      expect(screen.getByText("Doanh số theo vùng")).toBeInTheDocument();
+      expect(screen.queryByText(/Tệp đã lưu:/)).not.toBeInTheDocument();
     });
   });
 

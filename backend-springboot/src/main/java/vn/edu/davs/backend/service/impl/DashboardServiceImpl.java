@@ -54,6 +54,9 @@ public class DashboardServiceImpl implements DashboardService {
     private static final UUID DEFAULT_SAMPLE_WORKBOOK_ID =
             UUID.fromString("00000000-0000-0000-0000-000000000201");
 
+    private static final UUID DEFAULT_Q4_SAMPLE_WORKBOOK_ID =
+            UUID.fromString("00000000-0000-0000-0000-000000000401");
+
     private static final long MAX_LAZY_EXTRACT_BYTES = 20L * 1024 * 1024;
 
     private static final Set<Capability> DEFAULT_PROJECT_VIEWER_CAPABILITIES = EnumSet.of(
@@ -486,7 +489,9 @@ public class DashboardServiceImpl implements DashboardService {
             if (hasWorkbookPreviewDefinition(fromDb)) {
                 return fromDb;
             }
-            if (storageService != null && !DEFAULT_SAMPLE_WORKBOOK_ID.equals(wb.id())) {
+            if (storageService != null
+                    && !DEFAULT_SAMPLE_WORKBOOK_ID.equals(wb.id())
+                    && !DEFAULT_Q4_SAMPLE_WORKBOOK_ID.equals(wb.id())) {
                 Optional<IWorkbookDao.VersionRow> versionOpt = workbookRepository.findVersion(
                         wb.id(),
                         wb.currentVersion(),
@@ -517,7 +522,8 @@ public class DashboardServiceImpl implements DashboardService {
                 }
             }
         }
-        if (DEFAULT_SAMPLE_WORKBOOK_ID.equals(wb.id())) {
+        if (DEFAULT_SAMPLE_WORKBOOK_ID.equals(wb.id())
+                || DEFAULT_Q4_SAMPLE_WORKBOOK_ID.equals(wb.id())) {
             return currentDef != null ? currentDef : "{}";
         }
         String safeFileName = wb.fileName() != null ? wb.fileName().replace("\"", "") : "";

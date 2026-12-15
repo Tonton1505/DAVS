@@ -91,6 +91,12 @@ const products = [
 ];
 
 const DEFAULT_DASHBOARD_ID = "00000000-0000-0000-0000-000000000501";
+const DEFAULT_Q4_SAMPLE_WORKBOOK_ID = "00000000-0000-0000-0000-000000000401";
+const REGION_COLORS: Record<string, string> = {
+  "Miền Bắc": "#C62828",
+  "Miền Trung": "#1D4ED8",
+  "Miền Nam": "#0F766E",
+};
 
 interface FilterSnapshot {
   region: string;
@@ -566,7 +572,14 @@ export default function DashboardViewPage() {
 
   useEffect(() => {
     if (!resolvedWorkbookId) return;
-    if (activeDashboardId === DEFAULT_DASHBOARD_ID && !hasPayloadTilesOrSheets) return;
+    if (
+      (activeDashboardId === DEFAULT_DASHBOARD_ID ||
+        activeDashboardId === DEFAULT_Q4_SAMPLE_WORKBOOK_ID ||
+        dashboardView?.id === DEFAULT_DASHBOARD_ID) &&
+      !hasPayloadTilesOrSheets
+    ) {
+      return;
+    }
     if (typeof workbookService.getDataset !== "function") return;
     let ignore = false;
     workbookService
@@ -584,14 +597,19 @@ export default function DashboardViewPage() {
     };
   }, [activeDashboardId, resolvedWorkbookId, hasPayloadTilesOrSheets, reloadNonce]);
 
+  const isDefaultQ4SampleTarget =
+    activeDashboardId === DEFAULT_DASHBOARD_ID ||
+    activeDashboardId === DEFAULT_Q4_SAMPLE_WORKBOOK_ID ||
+    dashboardView?.id === DEFAULT_DASHBOARD_ID;
+
   // Query RLS-filtered data from /api/v1/dashboards/query (BUS-VIZ-15, NFR-SEC-04)
   useEffect(() => {
-    if (activeDashboardId !== DEFAULT_DASHBOARD_ID) return;
+    if (!isDefaultQ4SampleTarget) return;
     if (typeof dashboardService.query !== "function") return;
     let ignore = false;
     dashboardService
       .query({
-        dashboardId: activeDashboardId,
+        dashboardId: dashboardView?.id || DEFAULT_DASHBOARD_ID,
         filters: { region },
         parameters: { topProducts: top, top },
       })
@@ -606,7 +624,7 @@ export default function DashboardViewPage() {
     return () => {
       ignore = true;
     };
-  }, [activeDashboardId, region, top, reloadNonce]);
+  }, [isDefaultQ4SampleTarget, dashboardView?.id, region, top, reloadNonce]);
 
   const customTooltip = useMemo<TooltipConfigDto | null>(() => {
     const wbId = dashboardView?.workbookId || DEFAULT_WORKBOOK_ID;
@@ -695,7 +713,10 @@ export default function DashboardViewPage() {
     }
   }, [rawDef]);
 
-  const isDefaultSampleDashboard = activeDashboardId === DEFAULT_DASHBOARD_ID;
+  const isDefaultSampleDashboard =
+    activeDashboardId === DEFAULT_DASHBOARD_ID ||
+    activeDashboardId === DEFAULT_Q4_SAMPLE_WORKBOOK_ID ||
+    dashboardView?.id === DEFAULT_DASHBOARD_ID;
 
   // Resolve Contract B tiles, sheets, actions, and rows (with Viz API fallback)
   const effectiveTiles = useMemo<DashboardViewTileDto[]>(() => {
@@ -875,6 +896,15 @@ export default function DashboardViewPage() {
     return uniq.length > 0 ? uniq : ["Miền Bắc", "Miền Trung", "Miền Nam", "Tây Nguyên"];
   }, [sales]);
 
+  const regionChartData = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const row of sales) {
+      const reg = row.region && row.region !== "Tất cả vùng" ? row.region : "Miền Bắc";
+      totals.set(reg, (totals.get(reg) ?? 0) + (Number.isFinite(row.value) ? row.value : 0));
+    }
+    return Array.from(totals.entries()).map(([name, value]) => ({ name, value }));
+  }, [sales]);
+
   const productData = useMemo(() => {
     if (queriedRows !== null && queriedRows.length === 0) {
       return [];
@@ -916,7 +946,9 @@ export default function DashboardViewPage() {
   const hasAnyActiveFilter = Boolean(crossFilter) || activeGlobalFilterEntries.length > 0;
 
   const isViewLoading = loadedDashboardId !== activeDashboardId;
-  const isCustomWorkbook = Boolean(parsedDef) || !isDefaultSampleDashboard;
+  const isCustomWorkbook =
+    (Boolean(parsedDef) && !(isDefaultSampleDashboard && parsedDef?.previewType === "FILE")) ||
+    !isDefaultSampleDashboard;
 
   // Build export filters matching ExportServiceImpl (crossFilter + globalFilters + tabular/sample)
   const exportFilters = useMemo<Record<string, unknown> | undefined>(() => {
@@ -1965,25 +1997,39 @@ export default function DashboardViewPage() {
               </ChartCard>
               <ChartCard
                 title="Doanh số theo vùng"
-                subtitle="Phân bố tương đối theo khu vực"
+                subtitle={`Tổng hợp theo khu vực (${visibleRegions.length} vùng được phép xem)`}
                 loading={loading}
               >
-                <div className="relative flex h-full items-center justify-center">
-                  <svg
-                    viewBox="0 0 300 180"
-                    className="h-full w-full"
-                    role="img"
-                    aria-label="Bản đồ doanh số theo vùng"
-                  >
-                    <path
-                      d="M132 8l35 24-12 35 19 28-22 31-4 44-35-16 5-35-22-25 20-34-8-31z"
-                      fill="#111827"
-                    />
-                    <path d="M168 33l45 18 12 36-36 17-17-30z" fill="#9CA3AF" />
-                    <path d="M113 121l-44 12-26 33 72 6z" fill="#D1D5DB" />
-                    <circle cx="150" cy="94" r="7" fill="#C62828" />
-                  </svg>
-                  <div className="absolute bottom-0 text-xs text-muted-foreground">
+                <div className="flex h-full flex-col">
+                  <div className="min-h-0 flex-1">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={regionChartData}>
+                        <CartesianGrid stroke="#E5E7EB" vertical={false} />
+                        <XAxis dataKey="name" tick={{ fill: "#6B7280", fontSize: 11 }} />
+                        <YAxis tick={{ fill: "#6B7280", fontSize: 11 }} />
+                        {customTooltip?.showTooltip !== false && (
+                          <Tooltip
+                            contentStyle={{
+                              background: "#111827",
+                              border: 0,
+                              borderRadius: 8,
+                              color: "white",
+                            }}
+                            formatter={(v) => formatChartTooltip(v)}
+                          />
+                        )}
+                        <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                          {regionChartData.map((entry) => (
+                            <Cell
+                              key={entry.name}
+                              fill={REGION_COLORS[entry.name] || "#4B5563"}
+                            />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="mt-1 text-center text-xs text-muted-foreground">
                     {visibleRegions.join(" · ")}
                   </div>
                 </div>

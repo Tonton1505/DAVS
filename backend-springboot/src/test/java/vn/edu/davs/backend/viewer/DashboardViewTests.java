@@ -145,6 +145,32 @@ class DashboardViewTests {
     }
 
     @Test
+    void q4SampleDashboardPreservesInteractiveDefinitionWithoutOverwritingAsStaticFileCard() {
+        UUID q4WbId = UUID.fromString("00000000-0000-0000-0000-000000000401");
+        UUID q4DashId = UUID.fromString("00000000-0000-0000-0000-000000000501");
+        DavsUser admin = DavsUser.of(UUID.randomUUID(), "admin@davs.local", "Site Admin", SiteRole.SITE_ADMIN);
+        String q4Def = "{\"title\":\"Tổng quan kinh doanh\",\"sheets\":[{\"id\":\"sheet-1\"}]}";
+        DashboardDto q4Dash = new DashboardDto(
+                q4DashId, q4WbId, "Tổng quan kinh doanh", "Dashboard Q4", q4Def,
+                admin.getId(), Instant.now(), Instant.now()
+        );
+        IWorkbookDao.WorkbookRow q4WbRow = new IWorkbookDao.WorkbookRow(
+                q4WbId, UUID.randomUUID(), "Default", "Báo cáo bán hàng Q4", "Dashboard Q4",
+                1, admin.getId(), admin.getFullName(), "IMPORTED", false,
+                0L, "Báo cáo bán hàng Q4.twb", Instant.now(), Instant.now()
+        );
+
+        when(dashboardRepository.findById(q4DashId)).thenReturn(Optional.of(q4Dash));
+        when(workbookRepository.findById(q4WbId)).thenReturn(Optional.of(q4WbRow));
+        when(permissionService.can(eq(admin), any(Capability.class), any(ResourceRef.class))).thenReturn(true);
+
+        DashboardViewDto view = dashboardService.getDashboardView(q4DashId, admin);
+
+        assertThat(view.definition()).isEqualTo(q4Def);
+        assertThat(view.definition()).doesNotContain("\"previewType\":\"FILE\"");
+    }
+
+    @Test
     void getDashboardViewTransactionIsWritableForAuditLoggingAndSupportsWorkbooks() throws NoSuchMethodException {
         Method interfaceMethod = DashboardService.class.getDeclaredMethod("getDashboardView", UUID.class, DavsUser.class);
         Method implMethod = DashboardServiceImpl.class.getDeclaredMethod("getDashboardView", UUID.class, DavsUser.class);
