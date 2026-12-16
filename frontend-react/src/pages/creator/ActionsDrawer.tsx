@@ -106,8 +106,8 @@ export default function ActionsDrawer({
     "FILTER" | "HIGHLIGHT" | "URL" | "GO_TO_SHEET" | "PARAMETER"
   >("FILTER");
   const [triggerEvent, setTriggerEvent] = useState<"SELECT" | "HOVER" | "MENU">("SELECT");
-  const [sourceSheet, setSourceSheet] = useState(sheets[0] || "Doanh số theo tháng");
-  const [targetSheet, setTargetSheet] = useState(sheets[1] || sheets[0] || "Top sản phẩm");
+  const [sourceSheet, setSourceSheet] = useState(sheets[0] ?? "");
+  const [targetSheet, setTargetSheet] = useState(sheets[1] ?? sheets[0] ?? "");
   const [urlInput, setUrlInput] = useState("https://bao-cao.congty.vn/reports");
   const [highlightEnabled, setHighlightEnabled] = useState(true);
   const [trustedDomains, setTrustedDomains] = useState<string[]>(DEFAULT_TRUSTED_DOMAINS);
@@ -115,7 +115,7 @@ export default function ActionsDrawer({
 
   // Tooltip Editor state (UC18)
   const [tooltipSheet, setTooltipSheet] = useState(
-    availableSheets?.[0]?.id || sheets[0] || "Doanh số theo tháng",
+    availableSheets?.[0]?.id || sheets[0] || "",
   );
   const [showTooltip, setShowTooltip] = useState(true);
   const [tooltipTemplate, setTooltipTemplate] = useState(
@@ -130,6 +130,18 @@ export default function ActionsDrawer({
   const [tooltipError, setTooltipError] = useState<string | null>(null);
 
   const toast = useUIStore((s) => s.toast);
+
+  const sheetSelectOptions: SheetOption[] =
+    availableSheets && availableSheets.length > 0
+      ? availableSheets
+      : sheets.map((s) => ({ id: s, name: s }));
+  const effectiveSourceSheet = sheets.includes(sourceSheet) ? sourceSheet : (sheets[0] ?? "");
+  const effectiveTargetSheet = sheets.includes(targetSheet)
+    ? targetSheet
+    : (sheets[1] ?? sheets[0] ?? "");
+  const effectiveTooltipSheet = sheetSelectOptions.some((s) => s.id === tooltipSheet)
+    ? tooltipSheet
+    : (sheetSelectOptions[0]?.id ?? "");
 
   // Load trusted domains from backend (BUS-VIZ-12 / NFR-SEC-08)
   useEffect(() => {
@@ -190,10 +202,17 @@ export default function ActionsDrawer({
       return;
     }
 
+    if (sheets.length === 0 || !effectiveSourceSheet) {
+      setErrorMsg(
+        "Dashboard chưa có sheet nào. Vui lòng thêm ít nhất 1 sheet vào dashboard trước khi tạo hành động.",
+      );
+      return;
+    }
+
     // ERR-VIZ-07: Source sheet == Target sheet check for Filter / Highlight / GoToSheet
     if (
       (actionType === "FILTER" || actionType === "HIGHLIGHT" || actionType === "GO_TO_SHEET") &&
-      sourceSheet === targetSheet
+      (!effectiveTargetSheet || effectiveSourceSheet === effectiveTargetSheet)
     ) {
       setErrorMsg("ERR-VIZ-07: Sheet nguồn và sheet đích không được trùng nhau.");
       return;
@@ -215,8 +234,8 @@ export default function ActionsDrawer({
       name: name.trim() || `Hành động ${actions.length + 1}`,
       actionType,
       triggerEvent,
-      sourceSheetId: sourceSheet,
-      targetSheetId: actionType === "URL" ? undefined : targetSheet,
+      sourceSheetId: effectiveSourceSheet,
+      targetSheetId: actionType === "URL" ? undefined : effectiveTargetSheet,
       targetUrl: actionType === "URL" ? trimmedUrl : undefined,
       config:
         actionType === "URL"
@@ -249,6 +268,10 @@ export default function ActionsDrawer({
 
   const handleSaveTooltip = async () => {
     setTooltipError(null);
+    if (!effectiveTooltipSheet) {
+      setTooltipError("Chưa có sheet nào để cấu hình Tooltip.");
+      return;
+    }
     const payload: TooltipConfigDto = {
       showTooltip,
       template: tooltipTemplate.trim(),
@@ -259,19 +282,21 @@ export default function ActionsDrawer({
     try {
       localStorage.setItem(
         `${TOOLTIP_STORAGE_PREFIX}${workbookId}`,
-        JSON.stringify({ sheetId: tooltipSheet, ...payload }),
+        JSON.stringify({ sheetId: effectiveTooltipSheet, ...payload }),
       );
     } catch {
       // ignore storage quota errors
     }
 
     const isUuid =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tooltipSheet);
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        effectiveTooltipSheet,
+      );
 
     if (isUuid && typeof vizService.updateTooltip === "function") {
       setSavingTooltip(true);
       try {
-        await vizService.updateTooltip(workbookId, tooltipSheet, payload);
+        await vizService.updateTooltip(workbookId, effectiveTooltipSheet, payload);
         toast("Đã lưu cấu hình Tooltip vào hệ thống!");
       } catch (err) {
         const apiErr = extractApiError(err);
@@ -287,11 +312,6 @@ export default function ActionsDrawer({
       toast("Đã lưu cấu hình Tooltip cho chế độ xem Dashboard!");
     }
   };
-
-  const sheetSelectOptions: SheetOption[] =
-    availableSheets && availableSheets.length > 0
-      ? availableSheets
-      : sheets.map((s) => ({ id: s, name: s }));
 
   return (
     <div className="fixed inset-y-0 right-0 z-50 w-full max-w-[500px] border-l bg-white p-6 shadow-2xl flex flex-col">
@@ -357,14 +377,19 @@ export default function ActionsDrawer({
               <Label>Sheet áp dụng</Label>
               <Select
                 className="w-full text-xs"
-                value={tooltipSheet}
+                value={effectiveTooltipSheet}
+                disabled={sheetSelectOptions.length === 0}
                 onChange={(e) => setTooltipSheet(e.target.value)}
               >
-                {sheetSelectOptions.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
+                {sheetSelectOptions.length === 0 ? (
+                  <option value="">-- Chưa có sheet nào --</option>
+                ) : (
+                  sheetSelectOptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))
+                )}
               </Select>
             </div>
 
@@ -557,17 +582,22 @@ export default function ActionsDrawer({
                 <Label required>Sheet nguồn</Label>
                 <Select
                   className="w-full text-xs"
-                  value={sourceSheet}
+                  value={effectiveSourceSheet}
+                  disabled={sheets.length === 0}
                   onChange={(e) => {
                     setSourceSheet(e.target.value);
                     setErrorMsg(null);
                   }}
                 >
-                  {sheets.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
+                  {sheets.length === 0 ? (
+                    <option value="">-- Chưa có sheet nào --</option>
+                  ) : (
+                    sheets.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))
+                  )}
                 </Select>
               </div>
 
@@ -576,17 +606,22 @@ export default function ActionsDrawer({
                   <Label required>Sheet đích</Label>
                   <Select
                     className="w-full text-xs"
-                    value={targetSheet}
+                    value={effectiveTargetSheet}
+                    disabled={sheets.length === 0}
                     onChange={(e) => {
                       setTargetSheet(e.target.value);
                       setErrorMsg(null);
                     }}
                   >
-                    {sheets.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
+                    {sheets.length === 0 ? (
+                      <option value="">-- Chưa có sheet nào --</option>
+                    ) : (
+                      sheets.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))
+                    )}
                   </Select>
                 </div>
               )}

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import SheetChartRenderer from "../SheetChartRenderer";
-import { formatPieSliceLabel } from "../../../utils/chart-aggregator";
+import { CHART_TOOLTIP_PROPS, formatPieSliceLabel } from "../../../utils/chart-aggregator";
 
 const ROWS = [
   { Country: "United Kingdom", Category: "Electronics", Quantity: 120, UnitPrice: 10 },
@@ -383,5 +383,12 @@ describe("SheetChartRenderer (Contract C - 7 Chart Types)", () => {
       />,
     );
     expect(screen.getByTestId("chart-no-fields-KPI_CARD")).toBeInTheDocument();
+  });
+
+  it("exposes high-contrast white tooltip itemStyle and labelStyle on dark #111827 background", () => {
+    expect(CHART_TOOLTIP_PROPS.contentStyle.background).toBe("#111827");
+    expect(CHART_TOOLTIP_PROPS.contentStyle.color).toBe("#FFFFFF");
+    expect(CHART_TOOLTIP_PROPS.itemStyle.color).toBe("#FFFFFF");
+    expect(CHART_TOOLTIP_PROPS.labelStyle.color).toBe("#FFFFFF");
   });
 });

@@ -162,7 +162,10 @@ export default function ShareDialog({
               data-testid="share-recipient-input"
             />
             {showSuggestions && suggestions.length > 0 && (
-              <div className="absolute z-10 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border bg-card p-1 shadow-lg">
+              <div
+                className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-lg border bg-white p-1 shadow-lg"
+                data-testid="share-suggestions-dropdown"
+              >
                 {suggestions.map((item) => (
                   <button
                     key={item.id}

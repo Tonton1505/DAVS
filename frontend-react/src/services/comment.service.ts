@@ -12,11 +12,34 @@ export interface CommentDto {
   text: string;
   mentions: string[];
   snapshotUrl: string | null;
+  editable?: boolean;
+  deletable?: boolean;
   canEdit: boolean;
   canDelete: boolean;
   createdAt: string;
   updatedAt: string;
   replies: CommentDto[];
+}
+
+type RawCommentDto = Omit<CommentDto, "canEdit" | "canDelete" | "replies"> & {
+  editable?: boolean;
+  deletable?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
+  replies?: RawCommentDto[];
+};
+
+function normalizeComment(raw: RawCommentDto): CommentDto {
+  const canEdit = Boolean(raw.canEdit ?? raw.editable);
+  const canDelete = Boolean(raw.canDelete ?? raw.deletable);
+  return {
+    ...raw,
+    editable: canEdit,
+    deletable: canDelete,
+    canEdit,
+    canDelete,
+    replies: Array.isArray(raw.replies) ? raw.replies.map(normalizeComment) : [],
+  };
 }
 
 export interface CreateCommentRequest {
@@ -39,10 +62,10 @@ export interface CreateReplyRequest {
 export const commentService = {
   list: async (): Promise<Comment[]> => {
     try {
-      const res = await client.get<CommentDto[]>(
+      const res = await client.get<RawCommentDto[]>(
         "/v1/resources/DASHBOARD/00000000-0000-0000-0000-000000000501/comments"
       );
-      return res.data.map((c) => ({
+      return res.data.map(normalizeComment).map((c) => ({
         id: c.id,
         author: c.authorName || c.authorEmail,
         body: c.text,
@@ -56,17 +79,17 @@ export const commentService = {
   },
 
   listByResource: async (resourceType: string, resourceId: string) => {
-    const res = await client.get<CommentDto[]>(`/v1/resources/${resourceType}/${resourceId}/comments`);
-    return res.data;
+    const res = await client.get<RawCommentDto[]>(`/v1/resources/${resourceType}/${resourceId}/comments`);
+    return res.data.map(normalizeComment);
   },
 
   create: async (resourceType: string, resourceId: string, data: CreateCommentRequest) => {
-    const res = await client.post<CommentDto>(`/v1/resources/${resourceType}/${resourceId}/comments`, data);
-    return res.data;
+    const res = await client.post<RawCommentDto>(`/v1/resources/${resourceType}/${resourceId}/comments`, data);
+    return normalizeComment(res.data);
   },
 
   update: async (commentId: string, data: UpdateCommentRequest) => {
-    await client.put(`/v1/comments/${commentId}`, data);
+    await client.patch(`/v1/comments/${commentId}`, data);
   },
 
   delete: async (commentId: string) => {
@@ -74,7 +97,7 @@ export const commentService = {
   },
 
   reply: async (commentId: string, data: CreateReplyRequest) => {
-    const res = await client.post<CommentDto>(`/v1/comments/${commentId}/replies`, data);
-    return res.data;
+    const res = await client.post<RawCommentDto>(`/v1/comments/${commentId}/replies`, data);
+    return normalizeComment(res.data);
   },
 };

@@ -125,4 +125,38 @@ describe("ShareDialog (UC22)", () => {
       expect(screen.getByTestId("share-embed-input")).toBeInTheDocument();
     });
   });
+
+  it("renders recipient suggestions dropdown with opaque white background and selects item", async () => {
+    vi.mocked(shareService.searchDirectory).mockResolvedValueOnce([
+      {
+        id: "u-viewer",
+        type: "USER",
+        name: "Demo Viewer",
+        email: "viewer@davs.local",
+        isExternal: false,
+      },
+      {
+        id: "g-all",
+        type: "GROUP",
+        name: "All Users",
+        isExternal: false,
+      },
+    ]);
+
+    render(<ShareDialog open={true} onOpenChange={onOpenChange} />);
+
+    const recipientInput = screen.getByTestId("share-recipient-input") as HTMLInputElement;
+    fireEvent.change(recipientInput, { target: { value: "vi" } });
+
+    const dropdown = await screen.findByTestId("share-suggestions-dropdown");
+    expect(dropdown).toHaveClass("bg-white");
+    expect(dropdown).not.toHaveClass("bg-card");
+    expect(screen.getByText("Demo Viewer")).toBeInTheDocument();
+    expect(screen.getByText("All Users")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Demo Viewer"));
+
+    expect(recipientInput.value).toBe("viewer@davs.local");
+    expect(screen.queryByTestId("share-suggestions-dropdown")).not.toBeInTheDocument();
+  });
 });

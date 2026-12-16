@@ -207,7 +207,11 @@ export default function AdHocAnalysisPage() {
                 <CartesianGrid stroke="#E5E7EB" vertical={false} />
                 <XAxis dataKey="m" />
                 <YAxis />
-                <Tooltip contentStyle={{ background: "#111827", color: "#fff" }} />
+                <Tooltip
+                  contentStyle={{ background: "#111827", color: "#FFFFFF" }}
+                  itemStyle={{ color: "#FFFFFF" }}
+                  labelStyle={{ color: "#FFFFFF", fontWeight: 600 }}
+                />
                 <Bar dataKey="v">
                   {data.map((_, i) => (
                     <Cell key={i} fill={i === 11 ? "#C62828" : "#111827"} />

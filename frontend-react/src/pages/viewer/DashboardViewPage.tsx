@@ -1694,8 +1694,10 @@ export default function DashboardViewPage() {
                               background: "#111827",
                               border: 0,
                               borderRadius: 8,
-                              color: "white",
+                              color: "#FFFFFF",
                             }}
+                            itemStyle={{ color: "#FFFFFF" }}
+                            labelStyle={{ color: "#FFFFFF", fontWeight: 600 }}
                           />
                           <Bar
                             dataKey="value"
@@ -1766,8 +1768,10 @@ export default function DashboardViewPage() {
                               background: "#111827",
                               border: 0,
                               borderRadius: 8,
-                              color: "white",
+                              color: "#FFFFFF",
                             }}
+                            itemStyle={{ color: "#FFFFFF" }}
+                            labelStyle={{ color: "#FFFFFF", fontWeight: 600 }}
                           />
                         </PieChart>
                       </ResponsiveContainer>
@@ -1968,8 +1972,10 @@ export default function DashboardViewPage() {
                           background: "#111827",
                           border: 0,
                           borderRadius: 8,
-                          color: "white",
+                          color: "#FFFFFF",
                         }}
+                        itemStyle={{ color: "#FFFFFF" }}
+                        labelStyle={{ color: "#FFFFFF", fontWeight: 600 }}
                         formatter={(v) => formatChartTooltip(v)}
                       />
                     )}
@@ -2008,8 +2014,10 @@ export default function DashboardViewPage() {
                               background: "#111827",
                               border: 0,
                               borderRadius: 8,
-                              color: "white",
+                              color: "#FFFFFF",
                             }}
+                            itemStyle={{ color: "#FFFFFF" }}
+                            labelStyle={{ color: "#FFFFFF", fontWeight: 600 }}
                             formatter={(v) => formatChartTooltip(v)}
                           />
                         )}
@@ -2044,8 +2052,10 @@ export default function DashboardViewPage() {
                         background: "#111827",
                         border: 0,
                         borderRadius: 8,
-                        color: "white",
+                        color: "#FFFFFF",
                       }}
+                      itemStyle={{ color: "#FFFFFF" }}
+                      labelStyle={{ color: "#FFFFFF", fontWeight: 600 }}
                     />
                     <Bar
                       dataKey="value"
@@ -2079,8 +2089,10 @@ export default function DashboardViewPage() {
                         background: "#111827",
                         border: 0,
                         borderRadius: 8,
-                        color: "white",
+                        color: "#FFFFFF",
                       }}
+                      itemStyle={{ color: "#FFFFFF" }}
+                      labelStyle={{ color: "#FFFFFF", fontWeight: 600 }}
                     />
                   </PieChart>
                 </ResponsiveContainer>

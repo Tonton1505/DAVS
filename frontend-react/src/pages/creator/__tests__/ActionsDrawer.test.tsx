@@ -179,4 +179,46 @@ describe("ActionsDrawer (UC18)", () => {
       );
     });
   });
+
+  it("blocks saving FILTER action when dashboard has 0 sheets instead of using fake fallback names", () => {
+    const handleActionsChange = vi.fn();
+    render(
+      <ActionsDrawer
+        open={true}
+        onClose={vi.fn()}
+        sheets={[]}
+        actions={[]}
+        onActionsChange={handleActionsChange}
+        dashboardId="dash-1"
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Thêm hành động"));
+    fireEvent.click(screen.getByText("Lưu hành động"));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/Chưa có sheet nào/i);
+    expect(vizService.saveDashboardActions).not.toHaveBeenCalled();
+    expect(handleActionsChange).not.toHaveBeenCalled();
+  });
+
+  it("enforces ERR-VIZ-07 when dashboard has only 1 sheet", () => {
+    const handleActionsChange = vi.fn();
+    render(
+      <ActionsDrawer
+        open={true}
+        onClose={vi.fn()}
+        sheets={["Sheet duy nhất"]}
+        actions={[]}
+        onActionsChange={handleActionsChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Thêm hành động"));
+    fireEvent.click(screen.getByText("Lưu hành động"));
+
+    expect(
+      screen.getByText(/ERR-VIZ-07: Sheet nguồn và sheet đích không được trùng nhau/i),
+    ).toBeInTheDocument();
+    expect(handleActionsChange).not.toHaveBeenCalled();
+  });
 });

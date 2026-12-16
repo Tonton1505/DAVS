@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   DataTable,
+  Dialog,
   EmptyState,
   PageHeader,
   SkeletonRows,
@@ -26,6 +27,8 @@ export default function RecycleBinPage() {
   const toast = useUIStore((s) => s.toast);
   const [actionError, setActionError] = useState<string | null>(null);
   const [restoringId, setRestoringId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<RecycleBinItemDto | null>(null);
 
   const matchesQuery = useCallback(
     (item: RecycleBinItemDto, q: string) =>
@@ -78,6 +81,27 @@ export default function RecycleBinPage() {
       toast(msg, "error");
     } finally {
       setRestoringId(null);
+    }
+  };
+
+  const handleConfirmPermanentDelete = async () => {
+    if (!pendingDelete) return;
+    const item = pendingDelete;
+    setActionError(null);
+    setDeletingId(item.id);
+    try {
+      await portalService.permanentDeleteRecycleBinItem(item.resourceType, item.id);
+      setItems((prev) =>
+        prev.filter((x) => !(x.id === item.id && x.resourceType === item.resourceType)),
+      );
+      setPendingDelete(null);
+      toast(`Đã xóa vĩnh viễn "${item.name}"`);
+    } catch (err) {
+      const msg = formatApiErrorMessage(err, `Không thể xóa vĩnh viễn "${item.name}".`).message;
+      setActionError(msg);
+      toast(msg, "error");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -145,48 +169,106 @@ export default function RecycleBinPage() {
           headers={["Tên mục", "Loại", "Thư mục cha", "Chủ sở hữu", "Thời gian xóa", "Thao tác"]}
           count={filteredItems.length}
         >
-          {filteredItems.map((item) => (
-            <tr key={`${item.resourceType}:${item.id}`} className="hover:bg-muted/40">
-              <Td className="max-w-[220px] font-medium text-ink">
-                <div className="truncate" title={item.name}>
-                  {item.name}
-                </div>
-              </Td>
-              <Td className="whitespace-nowrap">
-                <Badge variant={item.resourceType === "PROJECT" ? "muted" : "info"}>
-                  {formatPortalResourceLabel(item.resourceType)}
-                </Badge>
-              </Td>
-              <Td className="max-w-[140px] text-muted-foreground">
-                <div className="truncate" title={item.parentProjectName || undefined}>
-                  {item.parentProjectName || "—"}
-                </div>
-              </Td>
-              <Td className="max-w-[140px] text-muted-foreground">
-                <div className="truncate" title={item.ownerName || undefined}>
-                  {item.ownerName || "—"}
-                </div>
-              </Td>
-              <Td className="whitespace-nowrap text-xs text-muted-foreground">
-                {formatPortalTimestamp(item.deletedAt)}
-              </Td>
-              <Td className="whitespace-nowrap">
-                <Button
-                  type="button"
-                  variant="primary"
-                  loading={restoringId === item.id}
-                  disabled={restoringId !== null && restoringId !== item.id}
-                  onClick={() => void handleRestore(item)}
-                  className="h-8 px-3 text-xs"
-                >
-                  <RotateCcw className="size-3.5" />
-                  <span>Khôi phục</span>
-                </Button>
-              </Td>
-            </tr>
-          ))}
+          {filteredItems.map((item) => {
+            const rowBusy = restoringId !== null || deletingId !== null;
+            return (
+              <tr key={`${item.resourceType}:${item.id}`} className="hover:bg-muted/40">
+                <Td className="max-w-[180px] px-3 font-medium text-ink">
+                  <div className="truncate" title={item.name}>
+                    {item.name}
+                  </div>
+                </Td>
+                <Td className="whitespace-nowrap px-3">
+                  <Badge variant={item.resourceType === "PROJECT" ? "muted" : "info"}>
+                    {formatPortalResourceLabel(item.resourceType)}
+                  </Badge>
+                </Td>
+                <Td className="max-w-[120px] px-3 text-muted-foreground">
+                  <div className="truncate" title={item.parentProjectName || undefined}>
+                    {item.parentProjectName || "—"}
+                  </div>
+                </Td>
+                <Td className="max-w-[120px] px-3 text-muted-foreground">
+                  <div className="truncate" title={item.ownerName || undefined}>
+                    {item.ownerName || "—"}
+                  </div>
+                </Td>
+                <Td className="whitespace-nowrap px-3 text-xs text-muted-foreground">
+                  {formatPortalTimestamp(item.deletedAt)}
+                </Td>
+                <Td className="whitespace-nowrap px-3">
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="primary"
+                      loading={restoringId === item.id}
+                      disabled={rowBusy}
+                      onClick={() => void handleRestore(item)}
+                      className="h-8 px-2.5 text-xs"
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span>Khôi phục</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="danger"
+                      loading={deletingId === item.id}
+                      disabled={rowBusy}
+                      onClick={() => setPendingDelete(item)}
+                      className="h-8 px-2.5 text-xs"
+                    >
+                      <Trash2 className="size-3.5" />
+                      <span>Xóa vĩnh viễn</span>
+                    </Button>
+                  </div>
+                </Td>
+              </tr>
+            );
+          })}
         </DataTable>
       )}
+
+      <Dialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && deletingId === null) {
+            setPendingDelete(null);
+          }
+        }}
+        title="Xóa vĩnh viễn khỏi Thùng rác?"
+        description="Hành động này không thể hoàn tác."
+      >
+        {pendingDelete && (
+          <div className="space-y-4">
+            <p className="text-sm text-ink">
+              Bạn có chắc chắn muốn xóa vĩnh viễn{" "}
+              <span className="font-semibold">"{pendingDelete.name}"</span> (
+              {formatPortalResourceLabel(pendingDelete.resourceType)})? Dữ liệu sẽ bị xóa hoàn toàn
+              và không thể khôi phục lại.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={deletingId !== null}
+                onClick={() => setPendingDelete(null)}
+              >
+                Hủy
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={deletingId === pendingDelete.id}
+                onClick={() => void handleConfirmPermanentDelete()}
+                data-testid="confirm-permanent-delete-btn"
+              >
+                <Trash2 className="size-3.5" />
+                <span>Xóa vĩnh viễn</span>
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </>
   );
 }
