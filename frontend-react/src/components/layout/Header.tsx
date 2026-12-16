@@ -3,11 +3,13 @@ import {
   BarChart3,
   Bell,
   BookmarkPlus,
+  CheckCheck,
   ChevronDown,
   Database,
   FolderPlus,
   HelpCircle,
   LayoutDashboard,
+  LoaderCircle,
   LogOut,
   Menu,
   Plus,
@@ -84,10 +86,20 @@ function getUserInitials(displayName?: string | null, role?: Role | null): strin
   return "U";
 }
 
+function formatNotificationTime(iso?: string | null): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleTimeString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export default function Header() {
   const nav = useNavigate();
   const { role, name, logout } = useAuthStore();
-  const { items, load, readAll } = useNotificationStore();
+  const { items, loading, load, markRead, readAll } = useNotificationStore();
   const toggleMobileMenu = useUIStore((s) => s.toggleMobileMenu);
 
   const [openPopover, setOpenPopover] = useState<HeaderPopover>(null);
@@ -245,32 +257,110 @@ export default function Header() {
           <div className="relative">
             <IconButton
               label="Thông báo"
+              aria-haspopup="dialog"
+              aria-expanded={openPopover === "notice"}
               onClick={() => {
-                setOpenPopover((prev) => (prev === "notice" ? null : "notice"));
-                readAll();
+                const opening = openPopover !== "notice";
+                setOpenPopover(opening ? "notice" : null);
+                if (opening) {
+                  void load();
+                }
               }}
             >
               <Bell className="size-5" />
               {unread > 0 && (
-                <span className="absolute right-0 top-0 flex size-4 items-center justify-center rounded-full bg-primary text-[9px] text-white">
-                  {unread}
+                <span
+                  data-testid="notification-unread-badge"
+                  className="absolute right-0 top-0 flex min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold leading-4 text-white"
+                >
+                  {unread > 99 ? "99+" : unread}
                 </span>
               )}
             </IconButton>
             {openPopover === "notice" && (
-              <div className="absolute right-0 top-11 w-80 rounded-xl border bg-white p-2 shadow-lg">
-                <div className="px-3 py-2 font-semibold">Thông báo</div>
-                {items.length === 0 ? (
-                  <div className="px-3 py-4 text-center text-xs text-muted-foreground">
-                    Chưa có thông báo mới.
+              <div
+                data-testid="notification-popover"
+                className="absolute right-0 top-11 z-50 w-80 sm:w-96 rounded-xl border bg-white p-2 shadow-xl"
+              >
+                <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-ink">Thông báo</span>
+                    {unread > 0 && (
+                      <Badge variant="info">{unread} chưa đọc</Badge>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="btn-mark-all-read"
+                    disabled={unread === 0}
+                    onClick={() => void readAll()}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-primary-tint disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <CheckCheck className="size-3.5" />
+                    Đánh dấu đã đọc tất cả
+                  </button>
+                </div>
+
+                {loading && items.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 px-3 py-6 text-xs text-muted-foreground">
+                    <LoaderCircle className="size-4 animate-spin text-primary" />
+                    <span>Đang tải thông báo...</span>
+                  </div>
+                ) : items.length === 0 ? (
+                  <div
+                    data-testid="notification-empty-state"
+                    className="px-3 py-6 text-center"
+                  >
+                    <div className="text-xs font-medium text-ink">Chưa có thông báo mới.</div>
+                    <div className="mt-1 text-[11px] text-muted-foreground">
+                      Cập nhật từ Data Pipeline, AI Studio và chia sẻ sẽ xuất hiện tại đây.
+                    </div>
                   </div>
                 ) : (
-                  items.slice(0, 5).map((n) => (
-                    <div key={n.id} className="rounded-lg px-3 py-2 hover:bg-muted">
-                      <div className="text-sm font-medium">{n.title}</div>
-                      <div className="mt-0.5 text-xs text-muted-foreground">{n.detail}</div>
-                    </div>
-                  ))
+                  <div className="mt-1 max-h-80 space-y-1 overflow-y-auto">
+                    {items.slice(0, 20).map((n) => {
+                      const formattedTime = formatNotificationTime(n.createdAt);
+                      return (
+                      <button
+                        key={n.id}
+                        type="button"
+                        data-testid={`notification-item-${n.id}`}
+                        onClick={() => {
+                          if (n.unread) {
+                            void markRead(n.id);
+                          }
+                          if (n.link) {
+                            setOpenPopover(null);
+                            nav(n.link);
+                          }
+                        }}
+                        className={`flex w-full items-start gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted ${
+                          n.unread ? "bg-primary-tint/25" : ""
+                        }`}
+                      >
+                        <span
+                          data-testid={n.unread ? "notification-unread-dot" : undefined}
+                          className={`mt-1.5 size-2 shrink-0 rounded-full ${
+                            n.unread ? "bg-primary" : "bg-transparent"
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-sm font-medium text-ink">{n.title}</span>
+                            {formattedTime && (
+                              <span className="shrink-0 text-[10px] text-muted-foreground">
+                                {formattedTime}
+                              </span>
+                            )}
+                          </div>
+                          {n.detail && (
+                            <div className="mt-0.5 text-xs text-muted-foreground">{n.detail}</div>
+                          )}
+                        </div>
+                      </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             )}

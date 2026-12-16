@@ -26,9 +26,9 @@ describe("Header, Tableau New Menu & Onboarding Guide Drawer (5.1.4)", () => {
     });
   });
 
-  it("mounts without calling deprecated /notifications endpoint and shows empty state", async () => {
-    useNotificationStore.setState({ items: [], load: originalNotificationLoad });
-    const getSpy = vi.spyOn(client, "get");
+  it("fetches /v1/notifications on mount and shows clean empty state when no notifications exist", async () => {
+    useNotificationStore.setState({ items: [], loading: false, load: originalNotificationLoad });
+    const getSpy = vi.spyOn(client, "get").mockResolvedValueOnce({ data: [] } as never);
 
     render(
       <MemoryRouter>
@@ -37,9 +37,10 @@ describe("Header, Tableau New Menu & Onboarding Guide Drawer (5.1.4)", () => {
     );
 
     await waitFor(() => {
-      expect(getSpy).not.toHaveBeenCalled();
+      expect(getSpy).toHaveBeenCalledWith("/v1/notifications");
     });
 
+    getSpy.mockResolvedValueOnce({ data: [] } as never);
     fireEvent.click(screen.getByRole("button", { name: "Thông báo" }));
     expect(await screen.findByText("Chưa có thông báo mới.")).toBeInTheDocument();
   });
