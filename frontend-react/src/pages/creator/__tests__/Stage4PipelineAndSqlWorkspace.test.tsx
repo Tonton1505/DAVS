@@ -409,4 +409,52 @@ describe("Stage 4 Day 15/12 — DataPipelinePage (5-Layer Vertical) & SqlWorkspa
       expect(screen.getByTestId("sql-error-banner")).toHaveTextContent("DROP TABLE");
     });
   });
+
+  it("resets SQL editor table query when switching back from MySQL table to Workbook dataset and shows 1,000-row cap note", async () => {
+    vi.mocked(sqlWorkspaceService.getSchema).mockImplementation(async (sourceType) => {
+      if (sourceType === "MYSQL") {
+        return [
+          {
+            tableName: "mysql_sales",
+            rowCount: 25,
+            columns: [{ name: "region", dataType: "STRING", nullable: false }],
+          },
+        ];
+      }
+      return [
+        {
+          tableName: "dataset",
+          rowCount: 12,
+          columns: [{ name: "vung", dataType: "STRING", nullable: false }],
+        },
+      ];
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/sql-workspace"]}>
+        <Routes>
+          <Route path="/sql-workspace" element={<SqlWorkspacePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const editor = screen.getByTestId("sql-editor-textarea") as HTMLTextAreaElement;
+    expect(screen.getByText(/tối đa 1\.000 dòng/i)).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByTestId("schema-table-dataset")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "MySQL" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("schema-table-mysql_sales")).toBeInTheDocument();
+      expect(editor.value).toBe("SELECT * FROM mysql_sales LIMIT 50;");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Workbook" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("schema-table-dataset")).toBeInTheDocument();
+      expect(editor.value).toBe("SELECT * FROM dataset LIMIT 50;");
+    });
+  });
 });

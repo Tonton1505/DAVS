@@ -119,6 +119,7 @@ export default function DashboardViewPage() {
 
   const [dashboardView, setDashboardView] = useState<DashboardViewDto | null>(null);
   const [queriedRows, setQueriedRows] = useState<Record<string, unknown>[] | null>(null);
+  const [rlsInitialLoadedForId, setRlsInitialLoadedForId] = useState<string | null>(null);
   const [datasetState, setDatasetState] = useState<{
     workbookId: string;
     rows: Array<Record<string, unknown>>;
@@ -598,16 +599,20 @@ export default function DashboardViewPage() {
   }, [resolvedWorkbookId, isDefaultQ4SampleTarget, hasPayloadTilesOrSheets, reloadNonce]);
 
   // Query RLS-filtered data from /api/v1/dashboards/query (BUS-VIZ-15, NFR-SEC-04)
+  const hasQueryFn = typeof dashboardService.query === "function";
+  const effectiveQueryDashboardId = isDefaultQ4SampleTarget
+    ? dashboardView?.id || DEFAULT_DASHBOARD_ID
+    : "";
   useEffect(() => {
-    if (!isDefaultQ4SampleTarget) return;
-    if (typeof dashboardService.query !== "function") return;
+    if (!effectiveQueryDashboardId || !hasQueryFn) return;
     let ignore = false;
-    dashboardService
-      .query({
-        dashboardId: dashboardView?.id || DEFAULT_DASHBOARD_ID,
+    Promise.resolve(
+      dashboardService.query({
+        dashboardId: effectiveQueryDashboardId,
         filters: { region },
         parameters: { topProducts: top, top },
-      })
+      }),
+    )
       .then((res) => {
         if (!ignore && res && Array.isArray(res.data)) {
           setQueriedRows(res.data);
@@ -615,11 +620,16 @@ export default function DashboardViewPage() {
       })
       .catch(() => {
         // Keep previous or fallback data if offline/mocked without query result
+      })
+      .finally(() => {
+        if (!ignore) {
+          setRlsInitialLoadedForId(activeDashboardId);
+        }
       });
     return () => {
       ignore = true;
     };
-  }, [isDefaultQ4SampleTarget, dashboardView?.id, region, top, reloadNonce]);
+  }, [effectiveQueryDashboardId, hasQueryFn, activeDashboardId, region, top, reloadNonce]);
 
   const customTooltip = useMemo<TooltipConfigDto | null>(() => {
     const wbId = dashboardView?.workbookId || DEFAULT_WORKBOOK_ID;
@@ -940,6 +950,11 @@ export default function DashboardViewPage() {
 
   const hasAnyActiveFilter = Boolean(crossFilter) || activeGlobalFilterEntries.length > 0;
 
+  const isRlsInitialPending =
+    isDefaultQ4SampleTarget &&
+    hasQueryFn &&
+    queriedRows === null &&
+    rlsInitialLoadedForId !== activeDashboardId;
   const isViewLoading = loadedDashboardId !== activeDashboardId;
   const isCustomWorkbook =
     (Boolean(parsedDef) && !(isDefaultSampleDashboard && parsedDef?.previewType === "FILE")) ||
@@ -1950,8 +1965,12 @@ export default function DashboardViewPage() {
             <div className="grid gap-4 md:grid-cols-2">
               <ChartCard
                 title="Doanh số theo tháng"
-                subtitle={`Tổng: ${totalSales} triệu (${sales.length} bản ghi) · Nhấp vào cột để lọc`}
-                loading={loading}
+                subtitle={
+                  isRlsInitialPending
+                    ? "Đang áp dụng phân quyền dữ liệu (RLS)..."
+                    : `Tổng: ${totalSales} triệu (${sales.length} bản ghi) · Nhấp vào cột để lọc`
+                }
+                loading={loading || isRlsInitialPending}
               >
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
@@ -1998,8 +2017,12 @@ export default function DashboardViewPage() {
               </ChartCard>
               <ChartCard
                 title="Doanh số theo vùng"
-                subtitle={`Tổng hợp theo khu vực (${visibleRegions.length} vùng được phép xem)`}
-                loading={loading}
+                subtitle={
+                  isRlsInitialPending
+                    ? "Đang xác thực phạm vi khu vực được phép xem..."
+                    : `Tổng hợp theo khu vực (${visibleRegions.length} vùng được phép xem)`
+                }
+                loading={loading || isRlsInitialPending}
               >
                 <div className="flex h-full flex-col">
                   <div className="min-h-0 flex-1">
@@ -2033,11 +2056,11 @@ export default function DashboardViewPage() {
                     </ResponsiveContainer>
                   </div>
                   <div className="mt-1 text-center text-xs text-muted-foreground">
-                    {visibleRegions.join(" · ")}
+                    {!isRlsInitialPending && visibleRegions.join(" · ")}
                   </div>
                 </div>
               </ChartCard>
-              <ChartCard title={`Top ${top} sản phẩm`} loading={loading}>
+              <ChartCard title={`Top ${top} sản phẩm`} loading={loading || isRlsInitialPending}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart layout="vertical" data={productData}>
                     <XAxis type="number" hide />

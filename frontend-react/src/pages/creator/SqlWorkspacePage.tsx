@@ -168,7 +168,12 @@ export default function SqlWorkspacePage() {
       if (firstTable) {
         setExpandedTables((prev) => ({ ...prev, [firstTable]: true }));
       }
-      if (firstTable && sourceType === "MYSQL" && !sqlText.includes(firstTable)) {
+      const referencesKnownTable = schemaList.some((t) =>
+        new RegExp(`\\b${t.tableName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(
+          sqlText,
+        ),
+      );
+      if (firstTable && !referencesKnownTable) {
         setSqlText(`SELECT * FROM ${firstTable} LIMIT 50;`);
       }
     } catch (err) {
@@ -422,20 +427,31 @@ export default function SqlWorkspacePage() {
                   ))}
                 </Select>
               ) : (
-                <Select
-                  aria-label="Chọn kết nối MySQL"
-                  data-testid="sql-mysql-select"
-                  className="h-9 w-full text-xs"
-                  value={selectedMySqlId}
-                  onChange={(e) => setSelectedMySqlId(e.target.value)}
-                >
-                  {mysqlConnections.length === 0 && <option value="">Chưa có kết nối MySQL</option>}
-                  {mysqlConnections.map((conn) => (
-                    <option key={conn.id} value={conn.id}>
-                      {conn.name} ({conn.databaseName})
-                    </option>
-                  ))}
-                </Select>
+                <div className="space-y-1.5">
+                  <Select
+                    aria-label="Chọn kết nối MySQL"
+                    data-testid="sql-mysql-select"
+                    className="h-9 w-full text-xs"
+                    value={selectedMySqlId}
+                    onChange={(e) => setSelectedMySqlId(e.target.value)}
+                  >
+                    {mysqlConnections.length === 0 && <option value="">Chưa có kết nối MySQL</option>}
+                    {mysqlConnections.map((conn) => (
+                      <option key={conn.id} value={conn.id}>
+                        {conn.name} ({conn.databaseName})
+                      </option>
+                    ))}
+                  </Select>
+                  {mysqlConnections.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => nav("/pipeline")}
+                      className="text-[11px] font-medium text-primary hover:underline"
+                    >
+                      + Thêm kết nối MySQL ở Data Pipeline →
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -597,6 +613,10 @@ export default function SqlWorkspacePage() {
                 placeholder="Nhập câu lệnh SQL (SELECT, GROUP BY, UPDATE, DELETE)... Nhấn Ctrl+Enter để chạy."
                 className="w-full resize-y rounded-lg border bg-slate-950 p-3.5 font-mono text-sm leading-relaxed text-slate-100 outline-none focus:border-primary focus:ring-2 focus:ring-primary/30"
               />
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>Mẹo: Nhấn Ctrl+Enter để chạy nhanh câu lệnh đang soạn.</span>
+                <span>Giới hạn an toàn: mỗi lệnh SELECT trả về tối đa 1.000 dòng.</span>
+              </div>
 
               {sqlError && (
                 <div

@@ -380,4 +380,39 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
       expect(screen.queryByRole("button", { name: /Tải xuống/ })).not.toBeInTheDocument();
     });
   });
+
+  it("hides unfiltered totals and regions while initial RLS query is still in flight", async () => {
+    let resolveQuery: ((value: unknown) => void) | undefined;
+    vi.mocked(dashboardService.query).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveQuery = resolve as (value: unknown) => void;
+        }),
+    );
+
+    render(
+      <MemoryRouter>
+        <DashboardViewPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Đang áp dụng phân quyền dữ liệu \(RLS\)/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/1774 triệu/)).not.toBeInTheDocument();
+
+    resolveQuery?.({
+      dashboardId: "00000000-0000-0000-0000-000000000501",
+      chartId: null,
+      appliedFilters: { region: "Tất cả vùng" },
+      totalRows: 1,
+      data: [{ month: "T1", value: 120, region: "Miền Bắc", Vung: "Miền Bắc" }],
+      dataAsOf: "2026-12-16T12:00:00Z",
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText(/Tổng: 120 triệu \(1 bản ghi\)/)).toBeInTheDocument();
+      expect(screen.getByText("Miền Bắc", { selector: "div" })).toBeInTheDocument();
+    });
+  });
 });
