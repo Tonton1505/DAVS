@@ -9,6 +9,23 @@ export type ChartType =
   | "KPI_CARD";
 export type AggregationType = "SUM" | "AVG" | "COUNT" | "MIN" | "MAX";
 
+export const CHART_TOOLTIP_PROPS = {
+  contentStyle: {
+    background: "#111827",
+    border: 0,
+    borderRadius: 8,
+    color: "#FFFFFF",
+    fontSize: 12,
+  },
+  itemStyle: {
+    color: "#FFFFFF",
+  },
+  labelStyle: {
+    color: "#FFFFFF",
+    fontWeight: 600,
+  },
+} as const;
+
 export interface SheetChartConfig {
   chartType: ChartType;
   columns: string[];

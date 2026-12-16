@@ -57,6 +57,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -95,7 +96,7 @@ class RecycleBinAndRestoreWorkbookTests {
 
     @BeforeEach
     void setUp() {
-        RecycleBinServiceImpl recycleBinService = new RecycleBinServiceImpl(recycleBinDao, settingsService);
+        RecycleBinServiceImpl recycleBinService = new RecycleBinServiceImpl(recycleBinDao, settingsService, auditService);
         WorkbookServiceImpl workbookService = new WorkbookServiceImpl(
                 workbookDao,
                 projectDao,
@@ -412,6 +413,93 @@ class RecycleBinAndRestoreWorkbookTests {
         mockMvc.perform(post("/api/v1/workbooks/{id}/restore", workbookId))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ERR-PRJ-09"));
+    }
+
+    @Test
+    void adminCanPermanentlyDeleteSoftDeletedWorkbook() throws Exception {
+        IRecycleBinDao.RecycleBinRow deletedWb = new IRecycleBinDao.RecycleBinRow(
+                "WORKBOOK", workbookId, "Deleted WB", "Default", Instant.now().minusSeconds(60), creator.getId(), "Creator"
+        );
+        when(recycleBinDao.findDeletedItem("WORKBOOK", workbookId)).thenReturn(Optional.of(deletedWb));
+        when(recycleBinDao.permanentDelete("WORKBOOK", workbookId)).thenReturn(true);
+
+        currentActor = admin;
+        mockMvc.perform(delete("/api/v1/recycle-bin/{resourceType}/{id}", "WORKBOOK", workbookId))
+                .andExpect(status().isNoContent());
+
+        verify(recycleBinDao).permanentDelete("WORKBOOK", workbookId);
+        ArgumentCaptor<AuditEvent> auditCaptor = ArgumentCaptor.forClass(AuditEvent.class);
+        verify(auditService).log(auditCaptor.capture());
+        assertThat(auditCaptor.getValue().action()).isEqualTo("RECYCLE_BIN_PERMANENT_DELETE");
+        assertThat(auditCaptor.getValue().resourceType()).isEqualTo("WORKBOOK");
+        assertThat(auditCaptor.getValue().resourceId()).isEqualTo(workbookId.toString());
+    }
+
+    @Test
+    void creatorCanPermanentlyDeleteOwnProjectButNotOthersAndViewerForbidden() throws Exception {
+        IRecycleBinDao.RecycleBinRow ownProject = new IRecycleBinDao.RecycleBinRow(
+                "PROJECT", projectId, "My Project", null, Instant.now().minusSeconds(60), creator.getId(), "Creator"
+        );
+        UUID otherProjectId = UUID.randomUUID();
+        IRecycleBinDao.RecycleBinRow otherProject = new IRecycleBinDao.RecycleBinRow(
+                "PROJECT", otherProjectId, "Other Project", null, Instant.now().minusSeconds(60), admin.getId(), "Admin"
+        );
+
+        when(recycleBinDao.findDeletedItem("PROJECT", projectId)).thenReturn(Optional.of(ownProject));
+        when(recycleBinDao.permanentDelete("PROJECT", projectId)).thenReturn(true);
+        when(recycleBinDao.findDeletedItem("PROJECT", otherProjectId)).thenReturn(Optional.of(otherProject));
+
+        currentActor = creator;
+        mockMvc.perform(delete("/api/v1/recycle-bin/{resourceType}/{id}", "project", projectId))
+                .andExpect(status().isNoContent());
+        verify(recycleBinDao).permanentDelete("PROJECT", projectId);
+
+        mockMvc.perform(delete("/api/v1/recycle-bin/{resourceType}/{id}", "PROJECT", otherProjectId))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
+        verify(recycleBinDao, never()).permanentDelete("PROJECT", otherProjectId);
+
+        currentActor = viewer;
+        mockMvc.perform(delete("/api/v1/recycle-bin/{resourceType}/{id}", "PROJECT", projectId))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
+
+        currentActor = otherExplorer;
+        mockMvc.perform(delete("/api/v1/recycle-bin/{resourceType}/{id}", "PROJECT", projectId))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-03"));
+    }
+
+    @Test
+    void permanentDeleteMissingOrActiveItemReturnsNotFoundERR_PRJ_09() throws Exception {
+        when(recycleBinDao.findDeletedItem("WORKBOOK", workbookId)).thenReturn(Optional.empty());
+
+        currentActor = admin;
+        mockMvc.perform(delete("/api/v1/recycle-bin/{resourceType}/{id}", "WORKBOOK", workbookId))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("ERR-PRJ-09"));
+
+        verify(recycleBinDao, never()).permanentDelete(anyString(), any());
+    }
+
+    @Test
+    void recycleBinDaoPermanentDeleteDetachesProjectFksAndDeletesSafely() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.update(anyString(), eq(projectId))).thenReturn(1);
+        when(jdbc.update(anyString(), eq("PROJECT"), eq(projectId))).thenReturn(0);
+
+        RecycleBinDaoImpl dao = new RecycleBinDaoImpl(jdbc);
+        boolean deleted = dao.permanentDelete("PROJECT", projectId);
+
+        assertThat(deleted).isTrue();
+        ArgumentCaptor<String> projectSqls = ArgumentCaptor.forClass(String.class);
+        verify(jdbc, org.mockito.Mockito.atLeast(4)).update(projectSqls.capture(), eq(projectId));
+        assertThat(projectSqls.getAllValues()).contains(
+                "UPDATE projects SET parent_id = NULL WHERE parent_id = ?",
+                "UPDATE data_sources SET project_id = NULL WHERE project_id = ?",
+                "DELETE FROM workbooks WHERE project_id = ?",
+                "DELETE FROM projects WHERE id = ? AND deleted_at IS NOT NULL AND is_default = FALSE"
+        );
     }
 
     private IWorkbookDao.WorkbookRow workbookRow(UUID id, UUID prjId, String name, UUID ownerId) {

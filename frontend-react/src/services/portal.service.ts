@@ -118,4 +118,8 @@ export const portalService = {
     const res = await client.post<ProjectDto>(`/v1/projects/${id}/restore`);
     return res.data;
   },
+
+  async permanentDeleteRecycleBinItem(resourceType: string, id: string): Promise<void> {
+    await client.delete(`/v1/recycle-bin/${resourceType.trim().toUpperCase()}/${id}`);
+  },
 };

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.edu.davs.backend.dto.CommentDto;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -93,7 +94,8 @@ public class CommentDaoImpl implements ICommentDao {
                     id, resource_type, resource_id, parent_id, author_id, text, mentions, snapshot_url, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
                 """;
-        jdbcTemplate.update(sql, id, resourceType, resourceId, parentId, authorId, text, json, snapshotUrl, now, now);
+        Timestamp ts = Timestamp.from(now);
+        jdbcTemplate.update(sql, id, resourceType, resourceId, parentId, authorId, text, json, snapshotUrl, ts, ts);
         return new CommentDto(
                 id, resourceType, resourceId, parentId, authorId, authorName, authorEmail, text,
                 parseList(json), snapshotUrl, true, true, now, now, Collections.emptyList()

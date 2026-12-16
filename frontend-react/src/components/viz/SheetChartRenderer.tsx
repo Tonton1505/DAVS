@@ -26,6 +26,7 @@ import {
   buildHighlightTable,
   buildPieSeries,
   buildScatterPoints,
+  CHART_TOOLTIP_PROPS,
   computeOverallMeasureValue,
   filterDatasetRows,
   formatCompactNumber,
@@ -178,14 +179,6 @@ export default function SheetChartRenderer({
         })}
       </div>
     );
-  };
-
-  const tooltipStyle = {
-    background: "#111827",
-    border: 0,
-    borderRadius: 8,
-    color: "#FFFFFF",
-    fontSize: 12,
   };
 
   const showAverage = Boolean(config.analytics?.showAverageLine);
@@ -525,7 +518,7 @@ export default function SheetChartRenderer({
                 ))}
               </Pie>
               <Tooltip
-                contentStyle={tooltipStyle}
+                {...CHART_TOOLTIP_PROPS}
                 formatter={(value, _name, item) => {
                   const pct = (item?.payload as PieSliceItem | undefined)?.percent ?? 0;
                   return [`${formatFullNumber(Number(value))} (${pct}%)`, categorySeries.yField || "Giá trị"];
@@ -592,7 +585,7 @@ export default function SheetChartRenderer({
             <ZAxis type="number" dataKey="size" range={[48, 320]} />
             <Tooltip
               cursor={{ strokeDasharray: "3 3" }}
-              contentStyle={tooltipStyle}
+              {...CHART_TOOLTIP_PROPS}
               formatter={(val) => formatFullNumber(Number(val))}
             />
             {colorGroups.length > 1 && (
@@ -676,7 +669,7 @@ export default function SheetChartRenderer({
               </>
             )}
             <Tooltip
-              contentStyle={tooltipStyle}
+              {...CHART_TOOLTIP_PROPS}
               content={({ active, payload, label }) => {
                 if (!active || !payload || payload.length === 0) return null;
                 const total = payload.reduce((sum, p) => sum + Number(p.value ?? 0), 0);
@@ -782,7 +775,7 @@ export default function SheetChartRenderer({
               tickFormatter={(v) => formatCompactNumber(Number(v))}
             />
             <Tooltip
-              contentStyle={tooltipStyle}
+              {...CHART_TOOLTIP_PROPS}
               formatter={(value, name) => [
                 formatFullNumber(Number(value)),
                 name === "value" ? categorySeries.yField || "Giá trị" : String(name),
@@ -873,7 +866,7 @@ export default function SheetChartRenderer({
               tickFormatter={(v) => formatCompactNumber(Number(v))}
             />
             <Tooltip
-              contentStyle={tooltipStyle}
+              {...CHART_TOOLTIP_PROPS}
               formatter={(value, name) => [
                 formatFullNumber(Number(value)),
                 name === "value" ? categorySeries.yField || "Giá trị" : String(name),
@@ -988,7 +981,7 @@ export default function SheetChartRenderer({
             </>
           )}
           <Tooltip
-            contentStyle={tooltipStyle}
+            {...CHART_TOOLTIP_PROPS}
             formatter={(value) => [
               formatFullNumber(Number(value)),
               categorySeries.yField || "Giá trị",

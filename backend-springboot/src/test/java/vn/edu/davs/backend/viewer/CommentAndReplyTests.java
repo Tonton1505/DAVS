@@ -1,6 +1,7 @@
 package vn.edu.davs.backend.viewer;
 
 
+import vn.edu.davs.backend.dao.impl.CommentDaoImpl;
 import vn.edu.davs.backend.service.impl.CommentServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import vn.edu.davs.backend.common.exception.DavsException;
@@ -16,6 +17,7 @@ import vn.edu.davs.backend.model.ResourceRef;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.CommentService;
 import vn.edu.davs.backend.service.PermissionService;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Collections;
@@ -24,12 +26,16 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -142,5 +148,41 @@ class CommentAndReplyTests {
         commentService.deleteComment(commentId, admin);
 
         verify(commentRepository, org.mockito.Mockito.times(2)).delete(commentId);
+    }
+
+    @Test
+    void commentDaoCreateBindsSqlTimestampForPostgresCompatibility() {
+        JdbcTemplate jdbcTemplate = Mockito.mock(JdbcTemplate.class);
+        CommentDaoImpl dao = new CommentDaoImpl(jdbcTemplate, new ObjectMapper());
+        ArgumentCaptor<Object[]> argsCaptor = ArgumentCaptor.forClass(Object[].class);
+
+        CommentDto created = dao.create(
+                "DASHBOARD",
+                resourceId,
+                null,
+                author.getId(),
+                "Kiểm thử bình luận",
+                null,
+                null,
+                author.getFullName(),
+                author.getEmail()
+        );
+
+        verify(jdbcTemplate).update(anyString(), argsCaptor.capture());
+        Object[] args = argsCaptor.getValue();
+        assertThat(args).hasSize(10);
+        assertThat(args[6]).isEqualTo("[]");
+        assertThat(args[8]).isInstanceOf(Timestamp.class);
+        assertThat(args[9]).isInstanceOf(Timestamp.class);
+        assertThat(((Timestamp) args[8]).toInstant()).isEqualTo(created.createdAt());
+        assertThat(((Timestamp) args[9]).toInstant()).isEqualTo(created.updatedAt());
+
+        assertThat(created.text()).isEqualTo("Kiểm thử bình luận");
+        assertThat(created.resourceType()).isEqualTo("DASHBOARD");
+        assertThat(created.resourceId()).isEqualTo(resourceId);
+        assertThat(created.parentId()).isNull();
+        assertThat(created.mentions()).isEmpty();
+        assertThat(created.editable()).isTrue();
+        assertThat(created.deletable()).isTrue();
     }
 }

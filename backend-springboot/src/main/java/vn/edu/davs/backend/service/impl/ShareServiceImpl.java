@@ -13,6 +13,7 @@ import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.model.DavsUser;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -105,9 +106,10 @@ public class ShareServiceImpl implements ShareService {
             recordShare(resType, resId, actor.getId(), resolved.type(), resolved.id(),
                     resolved.identifier(), permLevel, request.message(), request.sendEmailNotification(), shareLink);
 
-            // Grant permission rule if user
-            if ("USER".equalsIgnoreCase(resolved.type()) && resolved.id() != null) {
-                grantPermissionRule(resType, resId, resolved.id(), permLevel);
+            // Grant permission rule if user or group
+            if (("USER".equalsIgnoreCase(resolved.type()) || "GROUP".equalsIgnoreCase(resolved.type()))
+                    && resolved.id() != null) {
+                grantPermissionRule(resType, resId, resolved.type().toUpperCase(Locale.ROOT), resolved.id(), permLevel);
             }
 
             // Send notification email
@@ -305,16 +307,31 @@ public class ShareServiceImpl implements ShareService {
 
 
     private boolean isExternalEmail(String email) {
-        if (email == null || !email.contains("@")) {
+        if (email == null) {
             return false;
         }
-        String domain = email.substring(email.indexOf('@') + 1).toLowerCase();
+        int atIdx = email.lastIndexOf('@');
+        if (atIdx < 0 || atIdx == email.length() - 1) {
+            return false;
+        }
+        String domain = email.substring(atIdx + 1).trim().toLowerCase(Locale.ROOT);
         // Disallow external consumer domains and non-internal domains
         return domain.contains("gmail.com")
                 || domain.contains("yahoo.com")
                 || domain.contains("hotmail.com")
                 || domain.contains("external.com")
-                || (!domain.endsWith(COMPANY_DOMAIN) && !domain.endsWith(".edu.vn") && !domain.equals("localhost"));
+                || !isInternalDomain(domain);
+    }
+
+    private boolean isInternalDomain(String domain) {
+        return domain.equals(COMPANY_DOMAIN)
+                || domain.endsWith("." + COMPANY_DOMAIN)
+                || domain.equals("davs.local")
+                || domain.endsWith(".davs.local")
+                || domain.equals("davs.vn")
+                || domain.endsWith(".davs.vn")
+                || domain.endsWith(".edu.vn")
+                || domain.equals("localhost");
     }
 
 
@@ -344,10 +361,16 @@ public class ShareServiceImpl implements ShareService {
     }
 
 
-    private void grantPermissionRule(String resourceType, UUID resourceId, UUID userId, String permLevel) {
+    private void grantPermissionRule(
+            String resourceType,
+            UUID resourceId,
+            String subjectType,
+            UUID subjectId,
+            String permLevel
+    ) {
         try {
             ResourceType rType = ResourceType.valueOf(resourceType);
-            Capability cap = switch (permLevel.toUpperCase()) {
+            Capability cap = switch (permLevel.toUpperCase(Locale.ROOT)) {
                 case "EDIT" -> Capability.WEB_EDIT;
                 case "INTERACT" -> Capability.INTERACT;
                 default -> Capability.VIEW;
@@ -355,12 +378,12 @@ public class ShareServiceImpl implements ShareService {
 
             jdbcTemplate.update("""
                     INSERT INTO permission_rules (
-                        id, resource_type, resource_id, principal_type, principal_id,
+                        id, subject_type, subject_id, resource_type, resource_id,
                         capability, effect, created_at
-                    ) VALUES (gen_random_uuid(), ?, ?, 'USER', ?, ?, 'ALLOW', now())
-                    ON CONFLICT DO NOTHING
+                    ) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, 'ALLOW', now())
+                    ON CONFLICT (subject_type, subject_id, resource_type, resource_id, capability) DO NOTHING
                     """,
-                    rType.name(), resourceId, userId, cap.name()
+                    subjectType, subjectId, rType.name(), resourceId, cap.name()
             );
         } catch (Exception ex) {
             log.debug("Grant rule ignored or unsupported resource type: {}", ex.getMessage());
@@ -375,7 +398,7 @@ public class ShareServiceImpl implements ShareService {
                         "SELECT name FROM workbooks WHERE id = ?", String.class, resourceId);
             } else if ("DASHBOARD".equalsIgnoreCase(resourceType)) {
                 return jdbcTemplate.queryForObject(
-                        "SELECT title FROM dashboards WHERE id = ?", String.class, resourceId);
+                        "SELECT name FROM dashboards WHERE id = ?", String.class, resourceId);
             }
         } catch (Exception ignored) {
         }

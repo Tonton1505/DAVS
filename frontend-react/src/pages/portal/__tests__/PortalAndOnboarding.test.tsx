@@ -28,6 +28,7 @@ vi.mock("../../../services/portal.service", async () => {
       listRecycleBin: vi.fn(),
       restoreWorkbook: vi.fn(),
       restoreProject: vi.fn(),
+      permanentDeleteRecycleBinItem: vi.fn(),
     },
   };
 });
@@ -479,6 +480,38 @@ describe("5.1.4 Onboarding Quickstart & 5 Portal / Recycle Bin Pages", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Khôi phục/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("ERR-PRJ-09");
+  });
+
+  it("RecycleBinPage confirms permanent deletion and removes the item cleanly (I3)", async () => {
+    vi.mocked(portalService.listRecycleBin).mockResolvedValueOnce([
+      {
+        resourceType: "WORKBOOK",
+        id: "wb-del-1",
+        name: "Online Retail",
+        parentProjectName: "Default",
+        deletedAt: "2026-12-06T11:00:00Z",
+        ownerName: "Site Administrator",
+      },
+    ]);
+    vi.mocked(portalService.permanentDeleteRecycleBinItem).mockResolvedValueOnce();
+
+    render(
+      <MemoryRouter>
+        <RecycleBinPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("Online Retail")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Xóa vĩnh viễn/i }));
+    expect(await screen.findByText("Xóa vĩnh viễn khỏi Thùng rác?")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("confirm-permanent-delete-btn"));
+
+    await waitFor(() => {
+      expect(portalService.permanentDeleteRecycleBinItem).toHaveBeenCalledWith("WORKBOOK", "wb-del-1");
+      expect(screen.queryByText("Online Retail")).not.toBeInTheDocument();
+    });
   });
 
   it("protects /recycle-bin and /projects/new routes from viewer and explorer while allowing creator and admin", () => {
