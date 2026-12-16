@@ -7,8 +7,11 @@ import {
   BrainCircuit,
   CheckCircle2,
   Database,
+  ExternalLink,
   FileSpreadsheet,
   Filter,
+  GitBranch,
+  LayoutDashboard,
   LoaderCircle,
   Play,
   Plus,
@@ -53,6 +56,8 @@ import {
   type SqlColumnSchemaDto,
   type SqlTableSchemaDto,
 } from "../../services/sql-workspace.service";
+import { aiStudioService, type AiTrainingJobDto } from "../../services/ai-studio.service";
+import { vizService, type DashboardDto } from "../../services/viz.service";
 import { workbookService } from "../../services/workbook.service";
 import { useUIStore } from "../../stores/ui.store";
 
@@ -156,6 +161,10 @@ export default function DataPipelinePage() {
   const [runResult, setRunResult] = useState<PipelineRunResponseDto | null>(null);
   const [savedCleanWorkbookId, setSavedCleanWorkbookId] = useState<string | null>(null);
   const [savingCleanOutput, setSavingCleanOutput] = useState(false);
+
+  // Data Lineage mini: downstream AI Jobs & Dashboards
+  const [relatedAiJobs, setRelatedAiJobs] = useState<AiTrainingJobDto[]>([]);
+  const [relatedDashboards, setRelatedDashboards] = useState<DashboardDto[]>([]);
 
   const activeSourceId = sourceType === "WORKBOOK" ? selectedWorkbookId : selectedMySqlId;
 
@@ -457,6 +466,38 @@ export default function DataPipelinePage() {
 
   const targetCleanWorkbookId =
     savedCleanWorkbookId || (sourceType === "WORKBOOK" ? selectedWorkbookId : "");
+  const lineageWorkbookId = targetCleanWorkbookId || activeSourceId;
+
+  // Fetch downstream AI Jobs & Dashboards for Data Lineage mini
+  useEffect(() => {
+    if (!lineageWorkbookId) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      const [jobs, dashboards] = await Promise.all([
+        aiStudioService.listJobs().catch(() => [] as AiTrainingJobDto[]),
+        targetCleanWorkbookId
+          ? vizService.getDashboards(targetCleanWorkbookId).catch(() => [] as DashboardDto[])
+          : Promise.resolve([] as DashboardDto[]),
+      ]);
+      if (cancelled) return;
+      const matchedJobs = jobs.filter(
+        (j) =>
+          j.datasetId === targetCleanWorkbookId ||
+          j.datasetId === activeSourceId ||
+          (j.outputWorkbookId && j.outputWorkbookId === targetCleanWorkbookId),
+      );
+      setRelatedAiJobs(matchedJobs);
+      setRelatedDashboards(dashboards);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [lineageWorkbookId, targetCleanWorkbookId, activeSourceId]);
+
+  const displayedAiJobs = lineageWorkbookId ? relatedAiJobs : [];
+  const displayedDashboards = lineageWorkbookId ? relatedDashboards : [];
 
   const enabledStepsCount = steps.filter((s) => s.enabled).length;
 
@@ -744,7 +785,7 @@ export default function DataPipelinePage() {
       <LayerConnector />
 
       {/* TẦNG 3: XỬ LÝ & LỌC NHIỄU */}
-      <section data-testid="pipeline-layer-3">
+      <section id="pipeline-layer-3" data-testid="pipeline-layer-3">
       <Card>
         <LayerHeader
           layerNumber={3}
@@ -947,7 +988,7 @@ export default function DataPipelinePage() {
       <LayerConnector />
 
       {/* TẦNG 5: DỮ LIỆU SẠCH ĐẦU RA */}
-      <section data-testid="pipeline-layer-5">
+      <section id="pipeline-layer-5" data-testid="pipeline-layer-5">
       <Card className="border-l-4 border-l-emerald-600">
         <LayerHeader
           layerNumber={5}
@@ -1135,6 +1176,217 @@ export default function DataPipelinePage() {
           </div>
         )}
       </Card>
+      </section>
+
+      {/* DATA LINEAGE MINI: Nguồn → Pipeline → Dữ liệu sạch → AI Jobs / Dashboards */}
+      <section
+        id="pipeline-lineage"
+        data-testid="pipeline-lineage-section"
+        aria-label="Data Lineage mini"
+        className="mt-6"
+      >
+        <Card className="border-t-4 border-t-ink">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="flex size-8 items-center justify-center rounded-lg bg-ink text-white">
+                <GitBranch className="size-4" />
+              </span>
+              <div>
+                <h2 className="text-base font-semibold text-ink">Data Lineage mini</h2>
+                <p className="text-xs text-muted-foreground">
+                  Dòng chảy dữ liệu đầu cuối — bấm vào từng khối để nhảy thẳng tới tài nguyên tương ứng.
+                </p>
+              </div>
+            </div>
+            <Badge variant="muted">Nguồn → Pipeline → Dữ liệu sạch → AI / Dashboard</Badge>
+          </div>
+
+          <div className="grid items-stretch gap-2 lg:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1.2fr]">
+            {/* Node 1: Nguồn */}
+            <button
+              type="button"
+              data-testid="lineage-node-source"
+              onClick={() => {
+                if (activeSourceId) {
+                  handleOpenSqlWorkspace();
+                } else {
+                  nav("/data-sources");
+                }
+              }}
+              className="group flex flex-col justify-between rounded-xl border bg-muted/20 p-3.5 text-left transition-all hover:border-primary hover:bg-primary-tint/20"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
+                    {sourceType === "MYSQL" ? (
+                      <Database className="size-3.5" />
+                    ) : (
+                      <FileSpreadsheet className="size-3.5" />
+                    )}
+                    Nguồn
+                  </span>
+                  <ExternalLink className="size-3.5 text-muted-foreground transition-colors group-hover:text-primary" />
+                </div>
+                <div className="mt-1.5 truncate text-sm font-semibold text-ink">
+                  {activeSourceLabel}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {rawProfile
+                    ? `${rawProfile.rawRowCount.toLocaleString("vi-VN")} dòng · ${rawProfile.columnCount} cột`
+                    : "Chọn nguồn dữ liệu thô"}
+                </div>
+              </div>
+              <div className="mt-3 text-[11px] font-medium text-primary">
+                {activeSourceId ? "Mở dữ liệu nguồn (SQL) →" : "Quản lý nguồn dữ liệu →"}
+              </div>
+            </button>
+
+            <div className="hidden items-center justify-center text-muted-foreground lg:flex" aria-hidden="true">
+              <ArrowRight className="size-4" />
+            </div>
+
+            {/* Node 2: Pipeline */}
+            <button
+              type="button"
+              data-testid="lineage-node-pipeline"
+              onClick={() => {
+                const el = document.getElementById("pipeline-layer-3");
+                if (el && typeof el.scrollIntoView === "function") {
+                  el.scrollIntoView({ behavior: "smooth", block: "start" });
+                }
+              }}
+              className="group flex flex-col justify-between rounded-xl border bg-muted/20 p-3.5 text-left transition-all hover:border-primary hover:bg-primary-tint/20"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-blue-700">
+                    <Workflow className="size-3.5" />
+                    Pipeline
+                  </span>
+                  <Badge variant={runResult ? "success" : "info"}>
+                    {runResult ? "Đã chạy" : "Sẵn sàng"}
+                  </Badge>
+                </div>
+                <div className="mt-1.5 truncate text-sm font-semibold text-ink">
+                  Làm sạch 5 tầng
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {enabledStepsCount}/{steps.length} bước lọc nhiễu đang bật
+                </div>
+              </div>
+              <div className="mt-3 text-[11px] font-medium text-blue-700">
+                Xem cấu hình bước xử lý →
+              </div>
+            </button>
+
+            <div className="hidden items-center justify-center text-muted-foreground lg:flex" aria-hidden="true">
+              <ArrowRight className="size-4" />
+            </div>
+
+            {/* Node 3: Dữ liệu sạch */}
+            <button
+              type="button"
+              data-testid="lineage-node-clean"
+              onClick={() => {
+                if (targetCleanWorkbookId) {
+                  nav(`/sheets/new/edit?workbookId=${encodeURIComponent(targetCleanWorkbookId)}`);
+                } else {
+                  const el = document.getElementById("pipeline-layer-5");
+                  if (el && typeof el.scrollIntoView === "function") {
+                    el.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }
+                }
+              }}
+              className="group flex flex-col justify-between rounded-xl border bg-emerald-50/40 p-3.5 text-left transition-all hover:border-emerald-600 hover:bg-emerald-50"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+                    <Sparkles className="size-3.5" />
+                    Dữ liệu sạch
+                  </span>
+                  <ExternalLink className="size-3.5 text-muted-foreground transition-colors group-hover:text-emerald-700" />
+                </div>
+                <div className="mt-1.5 truncate text-sm font-semibold text-ink">
+                  {runResult?.cleanWorkbookName || outputDatasetName || "Chưa xuất dữ liệu sạch"}
+                </div>
+                <div className="mt-1 text-xs text-muted-foreground">
+                  {runResult
+                    ? `${runResult.cleanRowCount.toLocaleString("vi-VN")} dòng sạch`
+                    : "Chạy Pipeline ở Tầng 5 để tạo"}
+                </div>
+              </div>
+              <div className="mt-3 text-[11px] font-medium text-emerald-700">
+                {targetCleanWorkbookId ? "Mở trong Sheet Studio →" : "Đi tới Tầng 5 →"}
+              </div>
+            </button>
+
+            <div className="hidden items-center justify-center text-muted-foreground lg:flex" aria-hidden="true">
+              <ArrowRight className="size-4" />
+            </div>
+
+            {/* Node 4: AI Jobs / Dashboards */}
+            <div
+              data-testid="lineage-node-downstream"
+              className="flex flex-col gap-2 rounded-xl border bg-muted/20 p-2.5"
+            >
+              <button
+                type="button"
+                data-testid="lineage-node-ai-jobs"
+                onClick={() => {
+                  const params = new URLSearchParams();
+                  const dsId = targetCleanWorkbookId || activeSourceId;
+                  if (dsId) params.set("datasetId", dsId);
+                  if (displayedAiJobs[0]?.id) params.set("jobId", displayedAiJobs[0].id);
+                  const query = params.toString();
+                  nav(query ? `/ai-studio?${query}` : "/ai-studio");
+                }}
+                className="group flex flex-1 items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-primary hover:bg-primary-tint/20"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <BrainCircuit className="size-3.5 shrink-0 text-primary" />
+                    <span className="truncate">
+                      AI Jobs ({displayedAiJobs.length})
+                    </span>
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    {displayedAiJobs[0]?.name || "Huấn luyện mô hình AI Studio"}
+                  </div>
+                </div>
+                <ArrowRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary" />
+              </button>
+
+              <button
+                type="button"
+                data-testid="lineage-node-dashboards"
+                onClick={() => {
+                  if (displayedDashboards[0]?.id) {
+                    nav(`/dashboards/${encodeURIComponent(displayedDashboards[0].id)}`);
+                  } else if (targetCleanWorkbookId) {
+                    nav(`/sheets/new/edit?workbookId=${encodeURIComponent(targetCleanWorkbookId)}`);
+                  } else {
+                    nav("/projects");
+                  }
+                }}
+                className="group flex flex-1 items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2 text-left transition-colors hover:border-primary hover:bg-primary-tint/20"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <LayoutDashboard className="size-3.5 shrink-0 text-blue-700" />
+                    <span className="truncate">
+                      Dashboards ({displayedDashboards.length})
+                    </span>
+                  </div>
+                  <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    {displayedDashboards[0]?.name || "Mở Studio / Dashboard"}
+                  </div>
+                </div>
+                <ArrowRight className="size-3.5 shrink-0 text-muted-foreground group-hover:text-blue-700" />
+              </button>
+            </div>
+          </div>
+        </Card>
       </section>
 
       {/* Modal "+ Kết nối MySQL" */}

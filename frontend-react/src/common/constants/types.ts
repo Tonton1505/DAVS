@@ -34,7 +34,15 @@ export type DataSource = {
   connection?: ConnectionSummaryDto | null;
   schedule?: RefreshScheduleDto | null;
 };
-export type Notification = { id: string; title: string; detail: string; unread: boolean };
+export type Notification = {
+  id: string;
+  title: string;
+  detail: string;
+  unread: boolean;
+  type?: string;
+  link?: string | null;
+  createdAt?: string | null;
+};
 export type Comment = {
   id: string;
   author: string;
