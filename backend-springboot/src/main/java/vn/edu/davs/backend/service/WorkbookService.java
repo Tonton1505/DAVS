@@ -43,6 +43,16 @@ public interface WorkbookService {
     }
 
 
+    /**
+     * Loads the full workbook dataset (up to 2,000 rows from object storage or SQL-modified JSONB)
+     * without recording a recent-view entry — intended for Data Pipeline, SQL Workspace, and AI Studio.
+     */
+    @Transactional(readOnly = true)
+    default WorkbookDatasetDto getFullWorkbookDataset(UUID workbookId, DavsUser actor) {
+        return getWorkbookDataset(workbookId, actor, false);
+    }
+
+
     @Transactional(readOnly = true)
     List<WorkbookDto> listProjectWorkbooks(UUID projectId, DavsUser actor);
 

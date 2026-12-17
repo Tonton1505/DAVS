@@ -101,7 +101,7 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
             return mySqlConnectionService.inspectSchemas(sourceId, actor);
         }
 
-        WorkbookDatasetDto dataset = workbookService.getWorkbookDataset(sourceId, actor, true);
+        WorkbookDatasetDto dataset = workbookService.getFullWorkbookDataset(sourceId, actor);
         return List.of(toWorkbookTableSchema(dataset));
     }
 
@@ -310,7 +310,7 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
             DavsUser actor,
             long startNs
     ) {
-        WorkbookDatasetDto dataset = workbookService.getWorkbookDataset(request.sourceId(), actor, true);
+        WorkbookDatasetDto dataset = workbookService.getFullWorkbookDataset(request.sourceId(), actor);
         if (validation.statementType() != SqlStatementType.SELECT) {
             requireWorkbookWritePermission(request.sourceId(), actor);
         }
@@ -367,7 +367,7 @@ public class SqlExecutionServiceImpl implements SqlExecutionService {
                     conn.commit();
 
                     persistUpdatedWorkbookRows(dataset, fullUpdated.rows());
-                    WorkbookDatasetDto refreshed = workbookService.getWorkbookDataset(request.sourceId(), actor, true);
+                    WorkbookDatasetDto refreshed = workbookService.getFullWorkbookDataset(request.sourceId(), actor);
                     long ms = elapsedMs(startNs);
                     return new SqlExecuteResponse(
                             validation.statementType().name(),

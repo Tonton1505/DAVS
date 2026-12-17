@@ -263,7 +263,7 @@ class AiStudioServiceAndRestTests {
         List<ColumnSchemaDto> schemas = cols.stream()
                 .map(c -> new ColumnSchemaDto(c, "NUMBER", "MEASURE"))
                 .toList();
-        when(workbookService.getWorkbookDataset(datasetId, creator, true))
+        when(workbookService.getFullWorkbookDataset(datasetId, creator))
                 .thenReturn(new WorkbookDatasetDto(
                         datasetId,
                         "Sales Clean",

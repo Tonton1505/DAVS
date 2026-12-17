@@ -198,7 +198,7 @@ public class AiStudioServiceImpl implements AiStudioService {
             );
         }
 
-        WorkbookDatasetDto dataset = workbookService.getWorkbookDataset(request.datasetId(), actor, true);
+        WorkbookDatasetDto dataset = workbookService.getFullWorkbookDataset(request.datasetId(), actor);
         List<Map<String, Object>> rows = dataset.rows() != null ? dataset.rows() : List.of();
         if (rows.size() < 2) {
             throw DavsException.withMessage(

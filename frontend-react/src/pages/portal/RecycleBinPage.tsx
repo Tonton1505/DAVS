@@ -74,6 +74,9 @@ export default function RecycleBinPage() {
       setItems((prev) =>
         prev.filter((x) => !(x.id === item.id && x.resourceType === item.resourceType)),
       );
+      if (upperType === "PROJECT") {
+        reload();
+      }
       toast(`Đã khôi phục "${item.name}" thành công`);
     } catch (err) {
       const msg = formatApiErrorMessage(err, `Không thể khôi phục "${item.name}".`).message;
@@ -91,10 +94,20 @@ export default function RecycleBinPage() {
     setDeletingId(item.id);
     try {
       await portalService.permanentDeleteRecycleBinItem(item.resourceType, item.id);
+      const isProject = item.resourceType.trim().toUpperCase() === "PROJECT";
       setItems((prev) =>
-        prev.filter((x) => !(x.id === item.id && x.resourceType === item.resourceType)),
+        prev.filter((x) => {
+          if (x.id === item.id && x.resourceType === item.resourceType) return false;
+          if (isProject && x.resourceType.trim().toUpperCase() === "WORKBOOK" && x.parentProjectName === item.name) {
+            return false;
+          }
+          return true;
+        }),
       );
       setPendingDelete(null);
+      if (isProject) {
+        reload();
+      }
       toast(`Đã xóa vĩnh viễn "${item.name}"`);
     } catch (err) {
       const msg = formatApiErrorMessage(err, `Không thể xóa vĩnh viễn "${item.name}".`).message;

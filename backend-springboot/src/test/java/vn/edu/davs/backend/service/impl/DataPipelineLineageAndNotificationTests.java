@@ -82,7 +82,7 @@ class DataPipelineLineageAndNotificationTests {
                 nullRow, // null value -> filled with mean
                 Map.of("vung", "Ngoai Lai", "doanh_thu", 99999.0) // IQR outlier -> removed
         );
-        when(workbookService.getWorkbookDataset(rawWbId, creator, true)).thenReturn(
+        when(workbookService.getFullWorkbookDataset(rawWbId, creator)).thenReturn(
                 new WorkbookDatasetDto(
                         rawWbId,
                         "Raw Sales",

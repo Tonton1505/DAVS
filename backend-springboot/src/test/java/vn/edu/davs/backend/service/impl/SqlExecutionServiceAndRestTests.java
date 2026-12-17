@@ -156,7 +156,7 @@ class SqlExecutionServiceAndRestTests {
 
         currentActor = creator;
         UUID wbId = UUID.randomUUID();
-        when(workbookService.getWorkbookDataset(wbId, creator, true)).thenReturn(sampleWorkbookDataset(wbId));
+        when(workbookService.getFullWorkbookDataset(wbId, creator)).thenReturn(sampleWorkbookDataset(wbId));
 
         mockMvc.perform(get("/api/v1/sql/schema")
                         .param("sourceType", "WORKBOOK")
@@ -258,8 +258,8 @@ class SqlExecutionServiceAndRestTests {
     @Test
     void executeWorkbookUpdatePersistsDefinitionJsonAndBlocksNonWriter() throws Exception {
         UUID wbId = UUID.randomUUID();
-        when(workbookService.getWorkbookDataset(wbId, creator, true)).thenReturn(sampleWorkbookDataset(wbId));
-        when(workbookService.getWorkbookDataset(wbId, otherCreator, true)).thenReturn(sampleWorkbookDataset(wbId));
+        when(workbookService.getFullWorkbookDataset(wbId, creator)).thenReturn(sampleWorkbookDataset(wbId));
+        when(workbookService.getFullWorkbookDataset(wbId, otherCreator)).thenReturn(sampleWorkbookDataset(wbId));
         when(workbookDao.findById(wbId)).thenReturn(Optional.of(new WorkbookRow(
                 wbId,
                 UUID.randomUUID(),

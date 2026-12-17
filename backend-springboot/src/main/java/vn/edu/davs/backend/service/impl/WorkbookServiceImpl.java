@@ -306,16 +306,33 @@ public class WorkbookServiceImpl implements WorkbookService {
     @Transactional(readOnly = true)
     @Override
     public WorkbookDatasetDto getWorkbookDataset(UUID workbookId, DavsUser actor) {
-        return getWorkbookDataset(workbookId, actor, false);
+        return getWorkbookDatasetInternal(workbookId, actor, false, true);
     }
 
 
     @Transactional(readOnly = true)
     @Override
     public WorkbookDatasetDto getWorkbookDataset(UUID workbookId, DavsUser actor, boolean preview) {
+        return getWorkbookDatasetInternal(workbookId, actor, preview, !preview);
+    }
+
+
+    @Transactional(readOnly = true)
+    @Override
+    public WorkbookDatasetDto getFullWorkbookDataset(UUID workbookId, DavsUser actor) {
+        return getWorkbookDatasetInternal(workbookId, actor, false, false);
+    }
+
+
+    private WorkbookDatasetDto getWorkbookDatasetInternal(
+            UUID workbookId,
+            DavsUser actor,
+            boolean preview,
+            boolean recordRecentView
+    ) {
         IWorkbookDao.WorkbookRow workbook = getWorkbookRowOrThrow(workbookId);
         requireViewPermission(actor, workbook);
-        if (!preview) {
+        if (recordRecentView) {
             recordRecentViewSafely(actor, workbook.id());
         }
 

@@ -145,7 +145,9 @@ public class DataPipelineServiceImpl implements DataPipelineService {
 
         List<Map<String, Object>> currentRows = new ArrayList<>(loaded.rows().size());
         for (Map<String, Object> r : loaded.rows()) {
-            currentRows.add(new LinkedHashMap<>(r));
+            if (r != null) {
+                currentRows.add(new LinkedHashMap<>(r));
+            }
         }
 
         int rawRowCount = currentRows.size();
@@ -165,6 +167,9 @@ public class DataPipelineServiceImpl implements DataPipelineService {
 
         int order = 1;
         for (PipelineStepConfigDto step : steps) {
+            if (step == null) {
+                continue;
+            }
             long t0 = System.nanoTime();
             int inputRows = currentRows.size();
             int modifiedCells = 0;
@@ -429,7 +434,7 @@ public class DataPipelineServiceImpl implements DataPipelineService {
             );
         }
 
-        WorkbookDatasetDto dataset = workbookService.getWorkbookDataset(sourceId, actor, true);
+        WorkbookDatasetDto dataset = workbookService.getFullWorkbookDataset(sourceId, actor);
         List<SqlColumnSchemaDto> cols = dataset.columnSchemas() != null
                 ? dataset.columnSchemas().stream()
                 .map(c -> new SqlColumnSchemaDto(c.name(), c.dataType(), true))
