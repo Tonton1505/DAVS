@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,6 +27,7 @@ import vn.edu.davs.backend.service.ShareService;
 import vn.edu.davs.backend.service.AuditService;
 import vn.edu.davs.backend.service.NotificationService;
 import vn.edu.davs.backend.service.PermissionService;
+import vn.edu.davs.backend.service.UserNotificationService;
 
 @RequiredArgsConstructor
 @Slf4j
@@ -42,6 +44,13 @@ public class ShareServiceImpl implements ShareService {
     private final NotificationService notificationService;
 
     private final AuditService auditService;
+
+    private UserNotificationService userNotificationService;
+
+    @Autowired(required = false)
+    public void setUserNotificationService(UserNotificationService userNotificationService) {
+        this.userNotificationService = userNotificationService;
+    }
 
 
     /**
@@ -133,6 +142,25 @@ public class ShareServiceImpl implements ShareService {
                 } catch (Exception ex) {
                     log.warn("Failed to enqueue share notification to {}: {}", resolved.email(), ex.getMessage());
                 }
+            }
+
+            // Emit in-app notification for direct user share
+            if (userNotificationService != null
+                    && "USER".equalsIgnoreCase(resolved.type())
+                    && resolved.id() != null) {
+                String senderName = actor.getFullName() != null ? actor.getFullName() : actor.getEmail();
+                String resourceName = getResourceName(resType, resId);
+                String targetPath = "DASHBOARD".equalsIgnoreCase(resType)
+                        ? "/dashboards/" + resId
+                        : "/shared-with-me";
+                userNotificationService.notifyUser(
+                        resolved.id(),
+                        "SHARE",
+                        senderName + " đã chia sẻ " + (resourceName != null ? resourceName : "tài nguyên"),
+                        "Quyền truy cập: " + permLevel + (request.message() != null && !request.message().isBlank()
+                                ? " · " + request.message() : ""),
+                        targetPath
+                );
             }
 
             validRecipients.add(resolved.identifier());

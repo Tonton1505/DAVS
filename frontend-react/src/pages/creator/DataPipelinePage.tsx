@@ -59,6 +59,7 @@ import {
 import { aiStudioService, type AiTrainingJobDto } from "../../services/ai-studio.service";
 import { vizService, type DashboardDto } from "../../services/viz.service";
 import { workbookService } from "../../services/workbook.service";
+import { useNotificationStore } from "../../stores/notification.store";
 import { useUIStore } from "../../stores/ui.store";
 
 function LayerConnector() {
@@ -408,14 +409,56 @@ export default function DataPipelinePage() {
     nav(`/sql-workspace?${params.toString()}`);
   };
 
-  // Layer 5: Run Pipeline & persist clean dataset
+  // Layer 5: Run Pipeline & persist clean dataset (backend-first with local fallback)
   const handleRunPipeline = async () => {
     if (rawRows.length === 0) {
       pushToast("Chưa có dữ liệu thô để chạy Pipeline.", "error");
       return;
     }
     setRunningPipeline(true);
+    const cleanName = (outputDatasetName.trim() || `${activeSourceLabel} (Clean)`).slice(0, 200);
+    const isUuidSource =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeSourceId);
+
     try {
+      if (isUuidSource && typeof pipelineService.createPipeline === "function") {
+        setSavingCleanOutput(true);
+        try {
+          const createdPipe = await pipelineService.createPipeline({
+            name: `Pipeline · ${activeSourceLabel}`.slice(0, 200),
+            description: `Làm sạch tự động 5 tầng từ ${activeSourceLabel}`,
+            sourceType,
+            sourceId: activeSourceId,
+            tableName: sourceType === "MYSQL" ? selectedMySqlTable || undefined : undefined,
+            steps,
+          });
+          if (createdPipe?.id && !createdPipe.id.startsWith("local-pipe-")) {
+            const remoteRun = await pipelineService.runPipelineRemote(createdPipe.id, {
+              sourceType,
+              sourceId: activeSourceId,
+              tableName: sourceType === "MYSQL" ? selectedMySqlTable || undefined : undefined,
+              outputDatasetName: cleanName,
+              steps,
+            });
+            if (remoteRun && remoteRun.status === "SUCCESS") {
+              setRunResult(remoteRun);
+              if (remoteRun.cleanWorkbookId) {
+                setSavedCleanWorkbookId(remoteRun.cleanWorkbookId);
+              }
+              void useNotificationStore.getState().load();
+              pushToast(
+                `Chạy Pipeline hoàn tất: ${remoteRun.rawRowCount} → ${remoteRun.cleanRowCount} dòng sạch (đã lưu DB & Workbook).`,
+              );
+              return;
+            }
+          }
+        } catch {
+          // Fall back cleanly to local execution + /v1/sql/save-as-dataset
+        } finally {
+          setSavingCleanOutput(false);
+        }
+      }
+
       const localResult = executePipelineLocally(
         `pipe-${activeSourceId || "local"}`,
         activeSourceLabel,
@@ -426,7 +469,6 @@ export default function DataPipelinePage() {
       setRunResult(localResult);
 
       // Persist clean output as a real Workbook via /v1/sql/save-as-dataset
-      const cleanName = (outputDatasetName.trim() || `${activeSourceLabel} (Clean)`).slice(0, 200);
       setSavingCleanOutput(true);
       try {
         const savedWorkbook = await sqlWorkspaceService.saveAsDataset({

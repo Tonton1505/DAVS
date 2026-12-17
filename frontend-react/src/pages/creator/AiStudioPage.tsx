@@ -51,6 +51,7 @@ import {
   workbookService,
   type WorkbookColumnSchema,
 } from "../../services/workbook.service";
+import { useNotificationStore } from "../../stores/notification.store";
 import { useUIStore } from "../../stores/ui.store";
 
 interface StudioStepDef {
@@ -398,6 +399,7 @@ export default function AiStudioPage() {
         ...prev.filter((j) => j.jobId !== createdJob.jobId),
       ]);
       setActiveStep(4);
+      void useNotificationStore.getState().load();
       toast(`Đã huấn luyện xong mô hình "${createdJob.name}"!`);
     } catch (err) {
       const parsed = extractApiError(err);

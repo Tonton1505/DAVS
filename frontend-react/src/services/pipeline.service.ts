@@ -627,6 +627,7 @@ export const pipelineService = {
       sourceType: PipelineSourceType;
       sourceId: string;
       tableName?: string;
+      outputDatasetName?: string;
       steps: PipelineStepConfig[];
     },
   ): Promise<PipelineRunResponseDto | null> {
