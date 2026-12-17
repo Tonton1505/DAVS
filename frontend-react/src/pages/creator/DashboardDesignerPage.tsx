@@ -107,6 +107,11 @@ function toSheetChartConfig(sheet: SheetDto | undefined): SheetChartConfig {
   const rawSort = String(raw.sortOrder ?? "NONE").toUpperCase();
   const sortOrder =
     rawSort === "ASC" || rawSort === "DESC" ? rawSort : "NONE";
+  const rawTableCalc = String(raw.tableCalculation ?? "NONE").toUpperCase();
+  const tableCalculation =
+    rawTableCalc === "PERCENT_OF_TOTAL" || rawTableCalc === "RUNNING_TOTAL"
+      ? rawTableCalc
+      : "NONE";
 
   const rawCols = raw.columns ?? raw.dimensions;
   const rawRows = raw.rows ?? raw.measures;
@@ -116,6 +121,7 @@ function toSheetChartConfig(sheet: SheetDto | undefined): SheetChartConfig {
     columns: Array.isArray(rawCols) ? (rawCols as string[]) : [],
     rows: Array.isArray(rawRows) ? (rawRows as string[]) : [],
     aggregation,
+    tableCalculation,
     sortOrder,
     showMarkLabels: Boolean(raw.showMarkLabels),
     marks: (raw.marks as SheetChartConfig["marks"]) ?? undefined,

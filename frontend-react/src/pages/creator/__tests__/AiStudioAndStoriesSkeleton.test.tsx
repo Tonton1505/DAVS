@@ -9,6 +9,7 @@ import {
 import { storyService } from "../../../services/story.service";
 import { workbookService } from "../../../services/workbook.service";
 import { roleCan, routeAccess } from "../../../common/permission-config/role-permissions";
+import { useAuthStore } from "../../../stores/auth.store";
 
 vi.mock("../../../services/ai-studio.service", async (importOriginal) => {
   const actual =
@@ -35,6 +36,9 @@ vi.mock("../../../services/story.service", async (importOriginal) => {
       ...actual.storyService,
       list: vi.fn(),
       getById: vi.fn(),
+      create: vi.fn(),
+      update: vi.fn(),
+      remove: vi.fn(),
     },
   };
 });
@@ -297,6 +301,52 @@ describe("Stage 4 Monday & Tuesday — AiStudioPage Low-code & StoriesPage", () 
 
     fireEvent.click(screen.getByRole("button", { name: /Slide tiếp/i }));
     expect(screen.getByText("Slide 2 / 3")).toBeInTheDocument();
+  });
+
+  it("creates a new multi-slide Story via modal and persists to /v1/stories (Stage 4)", async () => {
+    useAuthStore.getState().setSession({
+      accessToken: "test-jwt",
+      role: "creator",
+      name: "Creator",
+    });
+    vi.mocked(storyService.create).mockResolvedValueOnce({
+      id: "story-created-1",
+      name: "Báo cáo tổng kết Q4",
+      description: "Chuỗi 3 slide",
+      slides: [
+        { id: "s1", title: "Slide A", dashboardId: "00000000-0000-0000-0000-000000000501" },
+        { id: "s2", title: "Slide B", dashboardId: "00000000-0000-0000-0000-000000000501" },
+        { id: "s3", title: "Slide C", dashboardId: "00000000-0000-0000-0000-000000000501" },
+      ],
+      createdAt: "2026-12-18T00:00:00Z",
+      updatedAt: "2026-12-18T00:00:00Z",
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/stories"]}>
+        <Routes>
+          <Route path="/stories" element={<StoriesPage />} />
+          <Route path="/stories/:id" element={<StoriesPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("btn-create-story")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId("btn-create-story"));
+    fireEvent.change(screen.getByTestId("story-name-input"), {
+      target: { value: "Báo cáo tổng kết Q4" },
+    });
+    fireEvent.click(screen.getByTestId("btn-add-story-slide"));
+    fireEvent.click(screen.getByTestId("btn-save-story"));
+
+    await waitFor(() => {
+      expect(storyService.create).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Báo cáo tổng kết Q4")).toBeInTheDocument();
+      expect(screen.getByText("3 slides")).toBeInTheDocument();
+    });
   });
 
   it("blocks Viewer role from accessing /ai-studio via RBAC routeAccess", () => {

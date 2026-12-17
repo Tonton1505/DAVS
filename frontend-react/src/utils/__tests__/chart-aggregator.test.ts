@@ -225,4 +225,52 @@ describe("chart-aggregator", () => {
     const totalPct = slices.reduce((acc, s) => acc + s.percent, 0);
     expect(totalPct).toBeCloseTo(100, 0);
   });
+
+  it("computes Table Calculations PERCENT_OF_TOTAL and RUNNING_TOTAL on charts and tables (Stage 4)", () => {
+    const monthly = [
+      { Month: "T1", Revenue: 100 },
+      { Month: "T2", Revenue: 200 },
+      { Month: "T3", Revenue: 100 },
+    ];
+
+    const pctSeries = buildCategorySeries(monthly, {
+      chartType: "BAR",
+      columns: ["Month"],
+      rows: ["Revenue"],
+      aggregation: "SUM",
+      tableCalculation: "PERCENT_OF_TOTAL",
+    });
+    expect(pctSeries.data.map((d) => d.value)).toEqual([25, 50, 25]);
+
+    const runningSeries = buildCategorySeries(monthly, {
+      chartType: "LINE",
+      columns: ["Month"],
+      rows: ["Revenue"],
+      aggregation: "SUM",
+      tableCalculation: "RUNNING_TOTAL",
+    });
+    expect(runningSeries.data.map((d) => d.value)).toEqual([100, 300, 400]);
+
+    const pctTable = buildHighlightTable(monthly, {
+      chartType: "TABLE",
+      columns: ["Month"],
+      rows: ["Revenue"],
+      aggregation: "SUM",
+      tableCalculation: "PERCENT_OF_TOTAL",
+      analytics: { showTotals: true },
+    });
+    expect(pctTable.rows.map((r) => r.Revenue)).toEqual([25, 50, 25]);
+    expect(pctTable.totals.Revenue).toBe(100);
+
+    const runningTable = buildHighlightTable(monthly, {
+      chartType: "TABLE",
+      columns: ["Month"],
+      rows: ["Revenue"],
+      aggregation: "SUM",
+      tableCalculation: "RUNNING_TOTAL",
+      analytics: { showTotals: true },
+    });
+    expect(runningTable.rows.map((r) => r.Revenue)).toEqual([100, 300, 400]);
+    expect(runningTable.totals.Revenue).toBe(400);
+  });
 });

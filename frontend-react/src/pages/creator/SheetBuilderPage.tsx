@@ -48,6 +48,7 @@ import SheetChartRenderer, {
   type AggregationType,
   type ChartType,
   type SheetChartConfig,
+  type TableCalculationType,
 } from "../../components/viz/SheetChartRenderer";
 import WorkbookBottomTabs from "../../components/viz/WorkbookBottomTabs";
 import { applyApiError, extractApiError } from "../../lib/api/error";
@@ -177,6 +178,7 @@ export default function SheetBuilderPage() {
   const [overMark, setOverMark] = useState<MarkSlot | null>(null);
   const [search, setSearch] = useState("");
   const [sheetName, setSheetName] = useState("Sheet 1");
+  const [tableCalculation, setTableCalculation] = useState<TableCalculationType>("NONE");
   const [savedSheetId, setSavedSheetId] = useState<string | null>(
     routeSheetId && routeSheetId !== "new" ? routeSheetId : null,
   );
@@ -384,6 +386,15 @@ export default function SheetBuilderPage() {
           setChartType((normalized === "KPI" ? "KPI_CARD" : normalized) as ChartType);
         }
         if (cfg.aggregation) setAggregation(cfg.aggregation);
+        if (
+          cfg.tableCalculation === "PERCENT_OF_TOTAL" ||
+          cfg.tableCalculation === "RUNNING_TOTAL" ||
+          cfg.tableCalculation === "NONE"
+        ) {
+          setTableCalculation(cfg.tableCalculation);
+        } else {
+          setTableCalculation("NONE");
+        }
         if (cfg.sortOrder) setSortOrder(cfg.sortOrder);
         if (typeof cfg.showMarkLabels === "boolean") setShowMarkLabels(cfg.showMarkLabels);
         if (Array.isArray(cfg.filters)) {
@@ -541,6 +552,7 @@ export default function SheetBuilderPage() {
       columns: columns.map((c) => normalizeFieldName(c.name)),
       rows: rows.map((r) => normalizeFieldName(r.name)),
       aggregation,
+      tableCalculation,
       sortOrder,
       showMarkLabels,
       marks: {
@@ -562,6 +574,7 @@ export default function SheetBuilderPage() {
       columns,
       rows,
       aggregation,
+      tableCalculation,
       sortOrder,
       showMarkLabels,
       marks,
@@ -1278,6 +1291,22 @@ export default function SheetBuilderPage() {
                 <option value="SCATTER">Biểu đồ phân tán (Scatter Plot)</option>
                 <option value="TABLE">Bảng dữ liệu (Table)</option>
                 <option value="KPI_CARD">Thẻ chỉ số KPI (KPI Card)</option>
+              </Select>
+            </div>
+
+            <div>
+              <Label htmlFor="table-calculation-select">Phép tính bảng (Table Calc)</Label>
+              <Select
+                id="table-calculation-select"
+                data-testid="table-calculation-select"
+                aria-label="Phép tính bảng (Table Calc)"
+                className="w-full text-xs"
+                value={tableCalculation}
+                onChange={(e) => setTableCalculation(e.target.value as TableCalculationType)}
+              >
+                <option value="NONE">Giá trị gốc</option>
+                <option value="PERCENT_OF_TOTAL">Tỉ trọng (% of Total)</option>
+                <option value="RUNNING_TOTAL">Lũy kế (Running Total)</option>
               </Select>
             </div>
 

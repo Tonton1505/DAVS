@@ -8,6 +8,7 @@ export type ChartType =
   | "TABLE"
   | "KPI_CARD";
 export type AggregationType = "SUM" | "AVG" | "COUNT" | "MIN" | "MAX";
+export type TableCalculationType = "NONE" | "PERCENT_OF_TOTAL" | "RUNNING_TOTAL";
 
 export const CHART_TOOLTIP_PROPS = {
   contentStyle: {
@@ -31,6 +32,7 @@ export interface SheetChartConfig {
   columns: string[];
   rows: string[];
   aggregation: AggregationType;
+  tableCalculation?: TableCalculationType;
   sortOrder?: "NONE" | "ASC" | "DESC";
   showMarkLabels?: boolean;
   marks?: {
@@ -129,6 +131,21 @@ export function formatCompactNumber(value: number): string {
 export function formatFullNumber(value: number): string {
   if (!Number.isFinite(value)) return "0";
   return new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(value);
+}
+
+export function formatTableCalcValue(
+  value: number,
+  tableCalculation?: TableCalculationType,
+  compact = false,
+): string {
+  if (!Number.isFinite(value)) return tableCalculation === "PERCENT_OF_TOTAL" ? "0%" : "0";
+  if (tableCalculation === "PERCENT_OF_TOTAL") {
+    const formatted = compact
+      ? Number(value.toFixed(1)).toString()
+      : new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(value);
+    return `${formatted}%`;
+  }
+  return compact ? formatCompactNumber(value) : formatFullNumber(value);
 }
 
 export function aggregateValues(values: number[], aggregation: AggregationType): number {
@@ -300,6 +317,33 @@ export function buildCategorySeries(
       data.sort((a, b) => Number(a.value) - Number(b.value));
     } else if (sortOrder === "DESC") {
       data.sort((a, b) => Number(b.value) - Number(a.value));
+    }
+  }
+
+  // Stage 4 Table Calculations: PERCENT_OF_TOTAL (% of Total) & RUNNING_TOTAL (Cumulative)
+  const tableCalc: TableCalculationType = config.tableCalculation ?? "NONE";
+  if (tableCalc === "PERCENT_OF_TOTAL" && data.length > 0) {
+    const grandTotal = data.reduce((acc, d) => acc + Math.abs(Number(d.value)), 0);
+    for (const point of data) {
+      point.value = grandTotal > 0 ? Number(((Number(point.value) / grandTotal) * 100).toFixed(2)) : 0;
+      for (const sk of seriesKeys) {
+        const skVal = Number(point[sk] ?? 0);
+        point[sk] = grandTotal > 0 ? Number(((skVal / grandTotal) * 100).toFixed(2)) : 0;
+      }
+    }
+  } else if (tableCalc === "RUNNING_TOTAL" && data.length > 0) {
+    let runningValue = 0;
+    const runningSeries: Record<string, number> = {};
+    for (const sk of seriesKeys) {
+      runningSeries[sk] = 0;
+    }
+    for (const point of data) {
+      runningValue = Number((runningValue + Number(point.value)).toFixed(2));
+      point.value = runningValue;
+      for (const sk of seriesKeys) {
+        runningSeries[sk] = Number((runningSeries[sk] + Number(point[sk] ?? 0)).toFixed(2));
+        point[sk] = runningSeries[sk];
+      }
     }
   }
 
@@ -513,6 +557,24 @@ export function buildHighlightTable(
     );
   }
 
+  const tableCalc: TableCalculationType = config.tableCalculation ?? "NONE";
+  if (tableCalc === "PERCENT_OF_TOTAL" && tableRows.length > 0) {
+    for (const h of numericHeaders) {
+      const colTotal = tableRows.reduce((acc, r) => acc + Math.abs(Number(r[h] ?? 0)), 0);
+      for (const r of tableRows) {
+        r[h] = colTotal > 0 ? Number(((Number(r[h] ?? 0) / colTotal) * 100).toFixed(2)) : 0;
+      }
+    }
+  } else if (tableCalc === "RUNNING_TOTAL" && tableRows.length > 0) {
+    for (const h of numericHeaders) {
+      let running = 0;
+      for (const r of tableRows) {
+        running = Number((running + Number(r[h] ?? 0)).toFixed(2));
+        r[h] = running;
+      }
+    }
+  }
+
   const columnRanges: Record<string, { min: number; max: number }> = {};
   const totals: Record<string, string | number> = {};
   for (let i = 0; i < headers.length; i++) {
@@ -523,9 +585,15 @@ export function buildHighlightTable(
         min: vals.length > 0 ? Math.min(...vals) : 0,
         max: vals.length > 0 ? Math.max(...vals) : 0,
       };
-      // Compute Totals directly on raw ungrouped values (COUNT = total rows, AVG = true overall avg)
-      const rawVals = rawNumericValues[h] ?? vals;
-      totals[h] = aggregateValues(rawVals, config.aggregation);
+      if (tableCalc === "PERCENT_OF_TOTAL") {
+        totals[h] = vals.length > 0 ? 100 : 0;
+      } else if (tableCalc === "RUNNING_TOTAL") {
+        totals[h] = vals.length > 0 ? vals[vals.length - 1] : 0;
+      } else {
+        // Compute Totals directly on raw ungrouped values (COUNT = total rows, AVG = true overall avg)
+        const rawVals = rawNumericValues[h] ?? vals;
+        totals[h] = aggregateValues(rawVals, config.aggregation);
+      }
     } else {
       totals[h] = i === 0 ? "Tổng cộng" : "";
     }

@@ -32,6 +32,7 @@ import {
   formatCompactNumber,
   formatFullNumber,
   formatPieSliceLabel,
+  formatTableCalcValue,
   isNumericColumn,
   normalizeFieldName,
   type AggregationType,
@@ -39,9 +40,10 @@ import {
   type CrossFilterState,
   type PieSliceItem,
   type SheetChartConfig,
+  type TableCalculationType,
 } from "../../utils/chart-aggregator";
 
-export type { ChartType, AggregationType, SheetChartConfig, CrossFilterState };
+export type { ChartType, AggregationType, TableCalculationType, SheetChartConfig, CrossFilterState };
 
 export interface SheetChartRendererProps {
   rows: Array<Record<string, unknown>>;
@@ -408,7 +410,10 @@ export default function SheetChartRenderer({
                     const alpha = (0.08 + ratio * 0.28).toFixed(2);
                     bgStyle = `rgba(198, 40, 40, ${alpha})`;
                   }
-                  const cellText = typeof val === "number" ? formatFullNumber(val) : String(val ?? "");
+                  const cellText =
+                    typeof val === "number"
+                      ? formatTableCalcValue(val, config.tableCalculation)
+                      : String(val ?? "");
                   return (
                     <td
                       key={h}
@@ -440,7 +445,7 @@ export default function SheetChartRenderer({
                       className={`px-3 py-2 ${isNumeric ? "text-right font-mono tabular-nums" : ""}`}
                     >
                       {typeof totalVal === "number"
-                        ? formatFullNumber(totalVal)
+                        ? formatTableCalcValue(totalVal, config.tableCalculation)
                         : String(totalVal ?? "")}
                     </td>
                   );
@@ -983,7 +988,7 @@ export default function SheetChartRenderer({
           <Tooltip
             {...CHART_TOOLTIP_PROPS}
             formatter={(value) => [
-              formatFullNumber(Number(value)),
+              formatTableCalcValue(Number(value), config.tableCalculation),
               categorySeries.yField || "Giá trị",
             ]}
           />

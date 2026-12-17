@@ -86,12 +86,20 @@ export function parseSheetConfig(sheet?: DashboardViewSheetDto | null): SheetCha
     .toUpperCase();
   const sortOrder =
     rawSort === "ASC" || rawSort === "DESC" || rawSort === "NONE" ? rawSort : "NONE";
+  const rawTableCalc = String(raw.tableCalculation ?? "NONE")
+    .trim()
+    .toUpperCase();
+  const tableCalculation =
+    rawTableCalc === "PERCENT_OF_TOTAL" || rawTableCalc === "RUNNING_TOTAL"
+      ? rawTableCalc
+      : "NONE";
 
   return {
     chartType,
     columns: toStringArray(raw.columns ?? raw.dimensions),
     rows: toStringArray(raw.rows ?? raw.measures),
     aggregation,
+    tableCalculation,
     sortOrder,
     showMarkLabels: Boolean(raw.showMarkLabels),
     marks:
