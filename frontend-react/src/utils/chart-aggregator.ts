@@ -379,6 +379,7 @@ export function buildPieSeries(
     ...config,
     columns: effectiveCols,
     sortOrder: "DESC",
+    tableCalculation: "NONE",
   });
 
   const positive = base.data

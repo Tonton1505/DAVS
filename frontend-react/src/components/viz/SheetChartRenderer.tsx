@@ -780,7 +780,10 @@ export default function SheetChartRenderer({
       <div data-testid="chart-container-LINE" className="w-full min-w-0">
         <div className="w-full min-w-0" style={{ height: chartHeight }}>
           <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
-          <LineChart data={categorySeries.data} margin={{ top: 16, right: 16, left: 4, bottom: 8 }}>
+          <LineChart
+            data={categorySeries.data}
+            margin={{ top: config.showMarkLabels ? 28 : 16, right: 22, left: 4, bottom: 8 }}
+          >
             <CartesianGrid stroke="#E5E7EB" vertical={false} />
             <XAxis
               dataKey="name"
@@ -875,7 +878,10 @@ export default function SheetChartRenderer({
       <div data-testid="chart-container-AREA" className="w-full min-w-0">
         <div className="w-full min-w-0" style={{ height: chartHeight }}>
           <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
-          <AreaChart data={categorySeries.data} margin={{ top: 16, right: 16, left: 4, bottom: 8 }}>
+          <AreaChart
+            data={categorySeries.data}
+            margin={{ top: config.showMarkLabels ? 28 : 16, right: 22, left: 4, bottom: 8 }}
+          >
             <CartesianGrid stroke="#E5E7EB" vertical={false} />
             <XAxis
               dataKey="name"
@@ -974,7 +980,12 @@ export default function SheetChartRenderer({
         <BarChart
           layout={isHoriz ? "vertical" : "horizontal"}
           data={categorySeries.data}
-          margin={{ top: 18, right: 24, left: 4, bottom: 8 }}
+          margin={{
+            top: !isHoriz && config.showMarkLabels ? 28 : 18,
+            right: isHoriz && config.showMarkLabels ? 48 : 24,
+            left: 4,
+            bottom: 8,
+          }}
         >
           <CartesianGrid stroke="#E5E7EB" horizontal={!isHoriz} vertical={isHoriz} />
           {isHoriz ? (
