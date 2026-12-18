@@ -1,6 +1,10 @@
 import { create } from "zustand";
 import type { Field } from "../common/constants/types";
-import type { AggregationType, ChartType } from "../utils/chart-aggregator";
+import type {
+  AggregationType,
+  ChartType,
+  TableCalculationType,
+} from "../utils/chart-aggregator";
 
 export type MarkSlot = "color" | "size" | "label" | "detail" | "tooltip";
 export type MarksState = Record<MarkSlot, Field | null>;
@@ -17,6 +21,7 @@ type Snap = {
   marks: MarksState;
   chartType: ChartType | null;
   aggregation: AggregationType;
+  tableCalculation: TableCalculationType;
   sortOrder: "NONE" | "ASC" | "DESC";
   showMarkLabels: boolean;
   analytics: AnalyticsOptions;
@@ -33,6 +38,7 @@ type State = Snap & {
   removeMark: (slot: MarkSlot) => void;
   setChartType: (chartType: ChartType | null) => void;
   setAggregation: (aggregation: AggregationType) => void;
+  setTableCalculation: (tableCalculation: TableCalculationType) => void;
   setSortOrder: (sortOrder: "NONE" | "ASC" | "DESC") => void;
   setShowMarkLabels: (show: boolean) => void;
   setAnalytics: (patch: Partial<AnalyticsOptions>) => void;
@@ -61,6 +67,7 @@ const initial: Snap = {
   marks: { ...emptyMarks },
   chartType: null,
   aggregation: "SUM",
+  tableCalculation: "NONE",
   sortOrder: "NONE",
   showMarkLabels: false,
   analytics: { ...defaultAnalytics },
@@ -73,6 +80,7 @@ function snapshotOf(x: State): Snap {
     marks: { ...x.marks },
     chartType: x.chartType,
     aggregation: x.aggregation,
+    tableCalculation: x.tableCalculation,
     sortOrder: x.sortOrder,
     showMarkLabels: x.showMarkLabels,
     analytics: { ...x.analytics },
@@ -154,6 +162,15 @@ export const useBuilderStore = create<State>((set, get) => ({
       past: [...x.past, snapshotOf(x)],
       future: [],
       aggregation,
+    });
+  },
+  setTableCalculation: (tableCalculation) => {
+    const x = get();
+    if (x.tableCalculation === tableCalculation) return;
+    set({
+      past: [...x.past, snapshotOf(x)],
+      future: [],
+      tableCalculation,
     });
   },
   setSortOrder: (sortOrder) => {

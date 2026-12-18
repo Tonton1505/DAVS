@@ -6,9 +6,12 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Edit2,
   ExternalLink,
   LayoutDashboard,
+  Maximize2,
+  Minimize2,
   Plus,
   Presentation,
   Save,
@@ -27,15 +30,31 @@ import {
   Select,
   Textarea,
 } from "../../components/ui";
+import SheetChartRenderer, { type CrossFilterState } from "../../components/viz/SheetChartRenderer";
 import { applyApiError } from "../../lib/api/error";
+import {
+  dashboardService,
+  type DashboardViewDto,
+} from "../../services/dashboard.service";
 import {
   storyService,
   type StoryDto,
   type StorySlideDto,
 } from "../../services/story.service";
+import { vizService } from "../../services/viz.service";
 import { workbookService } from "../../services/workbook.service";
 import { useAuthStore } from "../../stores/auth.store";
 import { useUIStore } from "../../stores/ui.store";
+import {
+  computeOverallMeasureValue,
+  formatFullNumber,
+  type AggregationType,
+} from "../../utils/chart-aggregator";
+import {
+  getTileColSpanClass,
+  parseSheetConfig,
+  sortTilesByLayout,
+} from "../viewer/dashboard-view-utils";
 
 const DEFAULT_Q4_DASHBOARD_ID = "00000000-0000-0000-0000-000000000501";
 
@@ -89,6 +108,10 @@ export default function StoriesPage() {
   const [activeStory, setActiveStory] = useState<StoryDto | null>(null);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [focusMode, setFocusMode] = useState(false);
+  const [slideDashboardView, setSlideDashboardView] = useState<DashboardViewDto | null>(null);
+  const [slideDatasetRows, setSlideDatasetRows] = useState<Array<Record<string, unknown>>>([]);
+  const [slideCrossFilter, setSlideCrossFilter] = useState<CrossFilterState | null>(null);
 
   // Story Authoring Modal state
   const [editorOpen, setEditorOpen] = useState(false);
@@ -134,15 +157,57 @@ export default function StoriesPage() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.resolve(workbookService.list?.())
-      .then((items) => {
-        if (!cancelled && Array.isArray(items)) {
-          setAvailableDashboards(items);
+    async function loadDashboardOptions() {
+      try {
+        const wbItems = (await workbookService.list?.()) ?? [];
+        if (!Array.isArray(wbItems)) return;
+        const collected: DashboardItem[] = [];
+        const seenIds = new Set<string>();
+
+        if (typeof vizService.getDashboards === "function") {
+          const perWb = await Promise.all(
+            wbItems.slice(0, 12).map(async (wb) => {
+              try {
+                const dashboards = await vizService.getDashboards(wb.id);
+                return Array.isArray(dashboards)
+                  ? dashboards.map((d) => ({
+                      id: d.id,
+                      name: `${d.name} (${wb.name})`,
+                      project: wb.project,
+                      owner: wb.owner,
+                      updated: wb.updated,
+                    }))
+                  : [];
+              } catch {
+                return [];
+              }
+            }),
+          );
+          for (const group of perWb) {
+            for (const d of group) {
+              if (!seenIds.has(d.id)) {
+                seenIds.add(d.id);
+                collected.push(d);
+              }
+            }
+          }
         }
-      })
-      .catch(() => {
+
+        for (const wb of wbItems) {
+          if (!seenIds.has(wb.id)) {
+            seenIds.add(wb.id);
+            collected.push(wb);
+          }
+        }
+
+        if (!cancelled) {
+          setAvailableDashboards(collected);
+        }
+      } catch {
         if (!cancelled) setAvailableDashboards([]);
-      });
+      }
+    }
+    void loadDashboardOptions();
     return () => {
       cancelled = true;
     };
@@ -223,6 +288,21 @@ export default function StoriesPage() {
     });
   };
 
+  const handleDuplicateSlide = (index: number) => {
+    setDraftSlides((prev) => {
+      const source = prev[index];
+      if (!source) return prev;
+      const copy: StorySlideDto = {
+        ...source,
+        id: `slide-${Date.now()}-${prev.length + 1}`,
+        title: `${source.title} (Bản sao)`,
+      };
+      const next = [...prev];
+      next.splice(index + 1, 0, copy);
+      return next.map((s, i) => ({ ...s, order: i }));
+    });
+  };
+
   const handleRemoveSlide = (index: number) => {
     setDraftSlides((prev) => {
       if (prev.length <= 1) return prev;
@@ -294,6 +374,60 @@ export default function StoriesPage() {
       ? activeStory.slides
       : SAMPLE_SKELETON_SLIDES;
   const currentSlide = slides[Math.min(activeSlideIndex, slides.length - 1)] ?? slides[0];
+  const activeLinkedDashboardId = currentSlide?.dashboardId || DEFAULT_Q4_DASHBOARD_ID;
+
+  // Keyboard navigation (ArrowLeft / ArrowRight) in Story Presentation Mode
+  useEffect(() => {
+    if (!isPresentationView || editorOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "ArrowRight") {
+        setActiveSlideIndex((i) => Math.min(slides.length - 1, i + 1));
+      } else if (e.key === "ArrowLeft") {
+        setActiveSlideIndex((i) => Math.max(0, i - 1));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isPresentationView, editorOpen, slides.length]);
+
+  // Load live interactive Dashboard preview inside the active Story Slide when available
+  useEffect(() => {
+    if (!isPresentationView || !activeLinkedDashboardId) return;
+    let cancelled = false;
+    async function loadSlidePreview() {
+      if (typeof dashboardService.getView !== "function") return;
+      try {
+        const view = await dashboardService.getView(activeLinkedDashboardId);
+        if (cancelled || !view) return;
+        let rows: Array<Record<string, unknown>> = [];
+        if (view.workbookId && typeof workbookService.getDataset === "function") {
+          try {
+            const ds = await workbookService.getDataset(view.workbookId);
+            rows = Array.isArray(ds?.rows) ? ds.rows : [];
+          } catch {
+            rows = [];
+          }
+        }
+        if (!cancelled) {
+          setSlideDashboardView(view);
+          setSlideDatasetRows(rows);
+          setSlideCrossFilter(null);
+        }
+      } catch {
+        if (!cancelled) {
+          setSlideDashboardView(null);
+          setSlideDatasetRows([]);
+          setSlideCrossFilter(null);
+        }
+      }
+    }
+    void loadSlidePreview();
+    return () => {
+      cancelled = true;
+    };
+  }, [isPresentationView, activeLinkedDashboardId]);
 
   const renderStoryEditorDialog = () => (
     <Dialog
@@ -384,6 +518,15 @@ export default function StoriesPage() {
                   </button>
                   <button
                     type="button"
+                    aria-label={`Nhân bản Slide ${idx + 1}`}
+                    onClick={() => handleDuplicateSlide(idx)}
+                    className="rounded border bg-white p-1 text-muted-foreground hover:text-ink"
+                    title="Nhân bản slide"
+                  >
+                    <Copy className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     aria-label={`Xóa Slide ${idx + 1}`}
                     disabled={draftSlides.length <= 1}
                     onClick={() => handleRemoveSlide(idx)}
@@ -465,14 +608,37 @@ export default function StoriesPage() {
   );
 
   if (isPresentationView) {
-    const linkedDashboardId = currentSlide?.dashboardId || DEFAULT_Q4_DASHBOARD_ID;
+    const linkedDashboardId = activeLinkedDashboardId;
+    const previewTiles = sortTilesByLayout(slideDashboardView?.tiles ?? []).filter(
+      (t) => (t.tileType ?? t.type) !== "FILTER",
+    );
+    const hasLiveSlideTiles =
+      slideDashboardView !== null && previewTiles.length > 0 && slideDatasetRows.length > 0;
+
     return (
       <div className="space-y-4" data-testid="story-player-view">
         <PageHeader
           title={activeStory?.name ?? "Khung trình chiếu Tableau Story"}
           eyebrow="Data & AI › Tableau Story › Trình chiếu"
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                data-testid="btn-story-focus-mode"
+                onClick={() => setFocusMode((v) => !v)}
+              >
+                {focusMode ? (
+                  <>
+                    <Minimize2 className="size-4" />
+                    Hiện ghi chú
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="size-4" />
+                    Chế độ tập trung
+                  </>
+                )}
+              </Button>
               {canAuthorStory && activeStory && (
                 <Button variant="secondary" onClick={() => openEditModal(activeStory)}>
                   <Edit2 className="size-4" />
@@ -518,7 +684,11 @@ export default function StoriesPage() {
         </div>
 
         {/* Slide Stage + Speaker Notes optimized for 1280x800 */}
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div
+          className={
+            focusMode ? "grid gap-4" : "grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]"
+          }
+        >
           <Card className="flex min-h-[430px] flex-col justify-between">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
               <div>
@@ -527,30 +697,105 @@ export default function StoriesPage() {
                   <p className="text-xs text-muted-foreground">{currentSlide.caption}</p>
                 )}
               </div>
-              <Badge variant="info">
-                Slide {activeSlideIndex + 1} / {slides.length}
-              </Badge>
-            </div>
-
-            <div className="my-4 flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 p-6 text-center">
-              <LayoutDashboard className="mb-3 size-10 text-primary/80" />
-              <div className="text-base font-semibold text-ink">
-                {currentSlide?.dashboardName ?? "Dashboard gắn kèm trong Slide"}
-              </div>
-              <p className="mt-1.5 max-w-md text-xs text-muted-foreground">
-                {currentSlide?.caption ||
-                  "Nhấn mở trực tiếp để tương tác đầy đủ bộ lọc chéo, biểu đồ RLS và tải xuất báo cáo của slide này."}
-              </p>
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <div className="flex items-center gap-2">
                 <Button
-                  variant="primary"
+                  variant="secondary"
+                  className="h-7 px-2.5 text-xs"
                   onClick={() => nav(`/dashboards/${encodeURIComponent(linkedDashboardId)}`)}
                 >
-                  <ExternalLink className="size-4" />
+                  <ExternalLink className="size-3.5" />
                   Mở Dashboard tương tác →
                 </Button>
+                <Badge variant="info">
+                  Slide {activeSlideIndex + 1} / {slides.length}
+                </Badge>
               </div>
             </div>
+
+            {hasLiveSlideTiles ? (
+              <div
+                data-testid="story-live-dashboard-canvas"
+                className="my-4 grid flex-1 grid-cols-1 gap-3 md:grid-cols-12"
+              >
+                {previewTiles.slice(0, 4).map((tile) => {
+                  const kind = (tile.tileType ?? tile.type ?? "SHEET").toUpperCase();
+                  const colSpan = getTileColSpanClass(tile.width ?? tile.w ?? 6);
+                  if (kind === "KPI") {
+                    const measure = String(tile.config?.measure ?? "");
+                    const rawAgg = String(tile.config?.aggregation ?? "SUM").toUpperCase();
+                    const agg: AggregationType =
+                      rawAgg === "AVG" || rawAgg === "COUNT" || rawAgg === "MIN" || rawAgg === "MAX"
+                        ? rawAgg
+                        : "SUM";
+                    const val = measure
+                      ? computeOverallMeasureValue(slideDatasetRows, measure, agg)
+                      : 0;
+                    return (
+                      <div
+                        key={tile.id}
+                        className={`${colSpan} rounded-xl border bg-slate-50/70 p-3.5`}
+                      >
+                        <div className="text-[11px] font-semibold uppercase text-muted-foreground">
+                          {tile.title || `${agg}(${measure || "KPI"})`}
+                        </div>
+                        <div className="mt-1 text-2xl font-extrabold text-ink">
+                          {measure ? formatFullNumber(val) : "—"}
+                        </div>
+                      </div>
+                    );
+                  }
+                  if (kind === "TEXT") {
+                    return (
+                      <div
+                        key={tile.id}
+                        className={`${colSpan} rounded-xl border bg-muted/20 p-3.5 text-xs text-muted-foreground`}
+                      >
+                        {tile.content || tile.title}
+                      </div>
+                    );
+                  }
+                  const sheet = (slideDashboardView?.sheets ?? []).find(
+                    (s) => s.id === tile.sheetId,
+                  );
+                  const sheetCfg = parseSheetConfig(sheet);
+                  return (
+                    <div
+                      key={tile.id}
+                      className={`${colSpan} rounded-xl border bg-white p-3`}
+                    >
+                      <div className="mb-1.5 truncate text-xs font-semibold text-ink">
+                        {tile.title || sheet?.name || "Biểu đồ phân tích"}
+                      </div>
+                      <SheetChartRenderer
+                        rows={slideDatasetRows}
+                        config={sheetCfg}
+                        compact
+                        height={200}
+                        crossFilter={slideCrossFilter}
+                        onMarkClick={(field, value) =>
+                          setSlideCrossFilter((prev) =>
+                            prev?.field === field && prev?.value === value
+                              ? null
+                              : { sourceTileId: tile.id, field, value },
+                          )
+                        }
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="my-4 flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 p-6 text-center">
+                <LayoutDashboard className="mb-3 size-10 text-primary/80" />
+                <div className="text-base font-semibold text-ink">
+                  {currentSlide?.dashboardName ?? "Dashboard gắn kèm trong Slide"}
+                </div>
+                <p className="mt-1.5 max-w-md text-xs text-muted-foreground">
+                  {currentSlide?.caption ||
+                    "Nhấn mở trực tiếp để tương tác đầy đủ bộ lọc chéo, biểu đồ RLS và tải xuất báo cáo của slide này."}
+                </p>
+              </div>
+            )}
 
             <div className="flex items-center justify-between border-t pt-3">
               <Button
@@ -561,6 +806,9 @@ export default function StoriesPage() {
                 <ChevronLeft className="size-4" />
                 Slide trước
               </Button>
+              <span className="text-[11px] text-muted-foreground">
+                Mẹo: Dùng phím mũi tên ← / → để chuyển slide nhanh
+              </span>
               <Button
                 variant="primary"
                 disabled={activeSlideIndex >= slides.length - 1}
@@ -574,15 +822,17 @@ export default function StoriesPage() {
             </div>
           </Card>
 
-          <Card className="h-fit space-y-3">
-            <div className="flex items-center gap-2 border-b pb-2.5">
-              <BookOpen className="size-4 text-primary" />
-              <span className="text-sm font-semibold text-ink">Ghi chú thuyết trình</span>
-            </div>
-            <p className="whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
-              {currentSlide?.notes || "Chưa có ghi chú cho slide này."}
-            </p>
-          </Card>
+          {!focusMode && (
+            <Card className="h-fit space-y-3">
+              <div className="flex items-center gap-2 border-b pb-2.5">
+                <BookOpen className="size-4 text-primary" />
+                <span className="text-sm font-semibold text-ink">Ghi chú thuyết trình</span>
+              </div>
+              <p className="whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+                {currentSlide?.notes || "Chưa có ghi chú cho slide này."}
+              </p>
+            </Card>
+          )}
         </div>
 
         {renderStoryEditorDialog()}

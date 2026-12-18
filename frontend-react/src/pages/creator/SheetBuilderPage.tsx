@@ -143,6 +143,7 @@ export default function SheetBuilderPage() {
     marks,
     chartType: userSelectedChartType,
     aggregation,
+    tableCalculation,
     sortOrder,
     showMarkLabels,
     analytics,
@@ -156,6 +157,7 @@ export default function SheetBuilderPage() {
     removeMark,
     setChartType,
     setAggregation,
+    setTableCalculation,
     setSortOrder,
     setShowMarkLabels,
     setAnalytics,
@@ -178,7 +180,6 @@ export default function SheetBuilderPage() {
   const [overMark, setOverMark] = useState<MarkSlot | null>(null);
   const [search, setSearch] = useState("");
   const [sheetName, setSheetName] = useState("Sheet 1");
-  const [tableCalculation, setTableCalculation] = useState<TableCalculationType>("NONE");
   const [savedSheetId, setSavedSheetId] = useState<string | null>(
     routeSheetId && routeSheetId !== "new" ? routeSheetId : null,
   );
@@ -453,6 +454,7 @@ export default function SheetBuilderPage() {
     setShelves,
     setChartType,
     setAggregation,
+    setTableCalculation,
     setSortOrder,
     setShowMarkLabels,
     setAnalytics,
@@ -1055,6 +1057,32 @@ export default function SheetBuilderPage() {
                     className="accent-primary"
                   />
                 </label>
+
+                <div className="rounded-lg border p-3 space-y-2">
+                  <div className="font-medium text-ink">Phép tính bảng nhanh (Table Calc)</div>
+                  <div className="grid grid-cols-1 gap-1.5">
+                    {(
+                      [
+                        { id: "NONE", label: "Giá trị gốc" },
+                        { id: "PERCENT_OF_TOTAL", label: "Tỉ trọng (% of Total)" },
+                        { id: "RUNNING_TOTAL", label: "Lũy kế (Running Total)" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setTableCalculation(opt.id)}
+                        className={`rounded-md border px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                          tableCalculation === opt.id
+                            ? "border-primary bg-primary-tint text-primary font-semibold"
+                            : "border-border bg-white text-ink hover:border-primary/60"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1223,6 +1251,11 @@ export default function SheetBuilderPage() {
                   Hiển thị: {selectedChartType}
                   {dataset ? ` · Nguồn: ${dataset.fileName}` : ""}
                   {rows.length > 0 ? ` · Hàm: ${aggregation}` : ""}
+                  {tableCalculation === "PERCENT_OF_TOTAL"
+                    ? " · Tỉ trọng (% of Total)"
+                    : tableCalculation === "RUNNING_TOTAL"
+                      ? " · Lũy kế (Running Total)"
+                      : ""}
                 </p>
               </div>
               {selectedChartType === "PIE" && (

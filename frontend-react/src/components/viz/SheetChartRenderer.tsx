@@ -309,7 +309,7 @@ export default function SheetChartRenderer({
                     <div className="flex items-center justify-between text-xs">
                       <span className="truncate font-medium text-ink">{label}</span>
                       <span className="ml-2 shrink-0 font-semibold text-ink">
-                        {formatFullNumber(val)}
+                        {formatTableCalcValue(val, config.tableCalculation)}
                       </span>
                     </div>
                     <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70">
@@ -650,7 +650,9 @@ export default function SheetChartRenderer({
                 <XAxis
                   type="number"
                   tick={{ fontSize: 11, fill: "#6B7280" }}
-                  tickFormatter={(v) => formatCompactNumber(Number(v))}
+                  tickFormatter={(v) =>
+                    formatTableCalcValue(Number(v), config.tableCalculation, true)
+                  }
                 />
                 <YAxis
                   type="category"
@@ -669,7 +671,9 @@ export default function SheetChartRenderer({
                 />
                 <YAxis
                   tick={{ fontSize: 11, fill: "#6B7280" }}
-                  tickFormatter={(v) => formatCompactNumber(Number(v))}
+                  tickFormatter={(v) =>
+                    formatTableCalcValue(Number(v), config.tableCalculation, true)
+                  }
                 />
               </>
             )}
@@ -684,12 +688,16 @@ export default function SheetChartRenderer({
                     {payload.map((entry) => (
                       <div key={String(entry.name)} className="flex items-center justify-between gap-4">
                         <span style={{ color: entry.color }}>{String(entry.name)}</span>
-                        <span className="font-mono">{formatFullNumber(Number(entry.value ?? 0))}</span>
+                        <span className="font-mono">
+                          {formatTableCalcValue(Number(entry.value ?? 0), config.tableCalculation)}
+                        </span>
                       </div>
                     ))}
                     <div className="mt-1 border-t border-white/20 pt-1 flex items-center justify-between gap-4 font-semibold">
                       <span>Tổng cộng</span>
-                      <span className="font-mono">{formatFullNumber(total)}</span>
+                      <span className="font-mono">
+                        {formatTableCalcValue(total, config.tableCalculation)}
+                      </span>
                     </div>
                   </div>
                 );
@@ -703,7 +711,7 @@ export default function SheetChartRenderer({
                 stroke="#2563EB"
                 strokeDasharray="4 4"
                 label={{
-                  value: `TB: ${formatCompactNumber(categorySeries.averageValue)}`,
+                  value: `TB: ${formatTableCalcValue(categorySeries.averageValue, config.tableCalculation, true)}`,
                   position: "insideTopRight",
                   fill: "#2563EB",
                   fontSize: 11,
@@ -717,7 +725,7 @@ export default function SheetChartRenderer({
                 stroke="#D97706"
                 strokeDasharray="4 4"
                 label={{
-                  value: `Ngưỡng: ${formatCompactNumber(constantLineVal)}`,
+                  value: `Ngưỡng: ${formatTableCalcValue(constantLineVal, config.tableCalculation, true)}`,
                   position: "insideBottomRight",
                   fill: "#D97706",
                   fontSize: 11,
@@ -743,7 +751,11 @@ export default function SheetChartRenderer({
                   <LabelList
                     dataKey={sk}
                     position="center"
-                    formatter={(v) => (Number(v) > 0 ? formatCompactNumber(Number(v)) : "")}
+                    formatter={(v) =>
+                      Number(v) > 0
+                        ? formatTableCalcValue(Number(v), config.tableCalculation, true)
+                        : ""
+                    }
                     style={{ fontSize: 10, fill: "#FFFFFF", fontWeight: 600 }}
                   />
                 )}
@@ -777,12 +789,14 @@ export default function SheetChartRenderer({
             />
             <YAxis
               tick={{ fontSize: 11, fill: "#6B7280" }}
-              tickFormatter={(v) => formatCompactNumber(Number(v))}
+              tickFormatter={(v) =>
+                formatTableCalcValue(Number(v), config.tableCalculation, true)
+              }
             />
             <Tooltip
               {...CHART_TOOLTIP_PROPS}
               formatter={(value, name) => [
-                formatFullNumber(Number(value)),
+                formatTableCalcValue(Number(value), config.tableCalculation),
                 name === "value" ? categorySeries.yField || "Giá trị" : String(name),
               ]}
             />
@@ -793,7 +807,7 @@ export default function SheetChartRenderer({
                 stroke="#2563EB"
                 strokeDasharray="4 4"
                 label={{
-                  value: `TB: ${formatCompactNumber(categorySeries.averageValue)}`,
+                  value: `TB: ${formatTableCalcValue(categorySeries.averageValue, config.tableCalculation, true)}`,
                   position: "insideTopRight",
                   fill: "#2563EB",
                   fontSize: 11,
@@ -806,7 +820,7 @@ export default function SheetChartRenderer({
                 stroke="#D97706"
                 strokeDasharray="4 4"
                 label={{
-                  value: `Ngưỡng: ${formatCompactNumber(constantLineVal)}`,
+                  value: `Ngưỡng: ${formatTableCalcValue(constantLineVal, config.tableCalculation, true)}`,
                   position: "insideBottomRight",
                   fill: "#D97706",
                   fontSize: 11,
@@ -834,7 +848,9 @@ export default function SheetChartRenderer({
                   <LabelList
                     dataKey={k}
                     position="top"
-                    formatter={(v) => formatCompactNumber(Number(v))}
+                    formatter={(v) =>
+                      formatTableCalcValue(Number(v), config.tableCalculation, true)
+                    }
                     style={{ fontSize: 10, fill: "#374151" }}
                   />
                 )}
@@ -868,12 +884,14 @@ export default function SheetChartRenderer({
             />
             <YAxis
               tick={{ fontSize: 11, fill: "#6B7280" }}
-              tickFormatter={(v) => formatCompactNumber(Number(v))}
+              tickFormatter={(v) =>
+                formatTableCalcValue(Number(v), config.tableCalculation, true)
+              }
             />
             <Tooltip
               {...CHART_TOOLTIP_PROPS}
               formatter={(value, name) => [
-                formatFullNumber(Number(value)),
+                formatTableCalcValue(Number(value), config.tableCalculation),
                 name === "value" ? categorySeries.yField || "Giá trị" : String(name),
               ]}
             />
@@ -884,7 +902,7 @@ export default function SheetChartRenderer({
                 stroke="#2563EB"
                 strokeDasharray="4 4"
                 label={{
-                  value: `TB: ${formatCompactNumber(categorySeries.averageValue)}`,
+                  value: `TB: ${formatTableCalcValue(categorySeries.averageValue, config.tableCalculation, true)}`,
                   position: "insideTopRight",
                   fill: "#2563EB",
                   fontSize: 11,
@@ -897,7 +915,7 @@ export default function SheetChartRenderer({
                 stroke="#D97706"
                 strokeDasharray="4 4"
                 label={{
-                  value: `Ngưỡng: ${formatCompactNumber(constantLineVal)}`,
+                  value: `Ngưỡng: ${formatTableCalcValue(constantLineVal, config.tableCalculation, true)}`,
                   position: "insideBottomRight",
                   fill: "#D97706",
                   fontSize: 11,
@@ -927,7 +945,9 @@ export default function SheetChartRenderer({
                   <LabelList
                     dataKey={k}
                     position="top"
-                    formatter={(v) => formatCompactNumber(Number(v))}
+                    formatter={(v) =>
+                      formatTableCalcValue(Number(v), config.tableCalculation, true)
+                    }
                     style={{ fontSize: 10, fill: "#374151" }}
                   />
                 )}
@@ -962,7 +982,9 @@ export default function SheetChartRenderer({
               <XAxis
                 type="number"
                 tick={{ fontSize: 11, fill: "#6B7280" }}
-                tickFormatter={(v) => formatCompactNumber(Number(v))}
+                tickFormatter={(v) =>
+                  formatTableCalcValue(Number(v), config.tableCalculation, true)
+                }
               />
               <YAxis
                 type="category"
@@ -981,7 +1003,9 @@ export default function SheetChartRenderer({
               />
               <YAxis
                 tick={{ fontSize: 11, fill: "#6B7280" }}
-                tickFormatter={(v) => formatCompactNumber(Number(v))}
+                tickFormatter={(v) =>
+                  formatTableCalcValue(Number(v), config.tableCalculation, true)
+                }
               />
             </>
           )}
@@ -999,7 +1023,7 @@ export default function SheetChartRenderer({
               stroke="#2563EB"
               strokeDasharray="4 4"
               label={{
-                value: `TB: ${formatCompactNumber(categorySeries.averageValue)}`,
+                value: `TB: ${formatTableCalcValue(categorySeries.averageValue, config.tableCalculation, true)}`,
                 position: "insideTopRight",
                 fill: "#2563EB",
                 fontSize: 11,
@@ -1013,7 +1037,7 @@ export default function SheetChartRenderer({
               stroke="#D97706"
               strokeDasharray="4 4"
               label={{
-                value: `Ngưỡng: ${formatCompactNumber(constantLineVal)}`,
+                value: `Ngưỡng: ${formatTableCalcValue(constantLineVal, config.tableCalculation, true)}`,
                 position: "insideBottomRight",
                 fill: "#D97706",
                 fontSize: 11,
@@ -1036,7 +1060,9 @@ export default function SheetChartRenderer({
               <LabelList
                 dataKey="value"
                 position={isHoriz ? "right" : "top"}
-                formatter={(v) => formatCompactNumber(Number(v))}
+                formatter={(v) =>
+                  formatTableCalcValue(Number(v), config.tableCalculation, true)
+                }
                 style={{ fontSize: 10, fill: "#111827", fontWeight: 600 }}
               />
             ) : null}
