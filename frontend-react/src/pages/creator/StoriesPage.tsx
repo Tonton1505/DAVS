@@ -355,6 +355,63 @@ export default function StoriesPage() {
     }
   };
 
+  const handleSeedPresentationStory = async () => {
+    setSavingStory(true);
+    setFormError(null);
+    const primaryDash = availableDashboards[0];
+    const demoSlides: StorySlideDto[] = [
+      {
+        id: `slide-demo-1-${Date.now()}`,
+        title: "Tổng quan kinh doanh",
+        caption: "Toàn cảnh doanh thu theo khu vực & kiểm soát phân quyền dòng (RLS)",
+        notes:
+          "Trình bày bức tranh tổng thể doanh thu Q4 theo 3 miền và cơ chế RLS tự động giới hạn dữ liệu Miền Bắc cho tài khoản Demo Viewer.",
+        dashboardId: DEFAULT_Q4_DASHBOARD_ID,
+        dashboardName: "Tổng quan kinh doanh (Báo cáo bán hàng Q4)",
+        order: 0,
+      },
+      {
+        id: `slide-demo-2-${Date.now()}`,
+        title: "Phân tích chi tiết",
+        caption: "Cơ cấu tỉ trọng (% of Total), Lũy kế (Running Total) & Thẻ KPI",
+        notes:
+          "Đi sâu vào hiệu quả từng nhóm danh mục sau khi dữ liệu thô được lọc Null/Trùng/Outlier qua Data Pipeline và truy vấn kiểm chứng trên SQL Workspace.",
+        dashboardId: primaryDash?.id ?? DEFAULT_Q4_DASHBOARD_ID,
+        dashboardName: primaryDash?.name ?? "Báo cáo bán hàng Q4",
+        order: 1,
+      },
+      {
+        id: `slide-demo-3-${Date.now()}`,
+        title: "Kết quả dự báo AI",
+        caption: "Mô hình Linear Regression từ Low-code AI Studio & khuyến nghị điều hành",
+        notes:
+          "Đối chiếu đường Thực tế vs Dự đoán, tỷ trọng Feature Importance (Số lượng, Đơn giá, Chi phí quảng cáo) và kế hoạch phân bổ nguồn lực quý tiếp theo.",
+        dashboardId: availableDashboards[1]?.id ?? primaryDash?.id ?? DEFAULT_Q4_DASHBOARD_ID,
+        dashboardName:
+          availableDashboards[1]?.name ?? primaryDash?.name ?? "Dự báo doanh thu AI Studio",
+        order: 2,
+      },
+    ];
+
+    try {
+      const created = await storyService.create({
+        name: "Báo cáo Điều hành & Dự báo AI Quý 4",
+        description:
+          "Chuỗi 3 slide báo cáo chuẩn kết nối Data Pipeline, SQL Workspace, Low-code AI Studio và Tableau BI.",
+        slides: demoSlides,
+      });
+      setStories((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+      toast(`Đã khởi tạo Story 3 slide "${created.name}" sẵn sàng trình chiếu!`);
+    } catch (err) {
+      toast(
+        applyApiError(err, { fallbackMessage: "Không thể khởi tạo Story mẫu báo cáo." }),
+        "error",
+      );
+    } finally {
+      setSavingStory(false);
+    }
+  };
+
   const handleDeleteStory = async (story: StoryDto) => {
     try {
       await storyService.remove(story.id);
@@ -851,6 +908,17 @@ export default function StoriesPage() {
               <Presentation className="size-4" />
               Xem khung trình chiếu mẫu
             </Button>
+            {canAuthorStory && (
+              <Button
+                variant="secondary"
+                loading={savingStory}
+                data-testid="btn-seed-demo-story"
+                onClick={() => void handleSeedPresentationStory()}
+              >
+                <BookOpen className="size-4" />
+                Khởi tạo Story 3 Slide báo cáo
+              </Button>
+            )}
             {canAuthorStory && (
               <Button
                 variant="primary"
