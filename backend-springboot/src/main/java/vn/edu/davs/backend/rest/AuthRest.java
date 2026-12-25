@@ -15,6 +15,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -34,6 +35,13 @@ public interface AuthRest {
     @PostMapping("/login")
     ResponseEntity<AuthTokenResponse> login(
             @Valid @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    );
+
+
+    @GetMapping("/csrf")
+    ResponseEntity<Map<String, String>> csrfToken(
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse
     );

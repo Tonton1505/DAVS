@@ -143,6 +143,7 @@ export default function SheetBuilderPage() {
     marks,
     chartType: userSelectedChartType,
     aggregation,
+    tableCalculation,
     sortOrder,
     showMarkLabels,
     analytics,
@@ -156,6 +157,7 @@ export default function SheetBuilderPage() {
     removeMark,
     setChartType,
     setAggregation,
+    setTableCalculation,
     setSortOrder,
     setShowMarkLabels,
     setAnalytics,
@@ -178,7 +180,6 @@ export default function SheetBuilderPage() {
   const [overMark, setOverMark] = useState<MarkSlot | null>(null);
   const [search, setSearch] = useState("");
   const [sheetName, setSheetName] = useState("Sheet 1");
-  const [tableCalculation, setTableCalculation] = useState<TableCalculationType>("NONE");
   const [savedSheetId, setSavedSheetId] = useState<string | null>(
     routeSheetId && routeSheetId !== "new" ? routeSheetId : null,
   );
@@ -453,6 +454,7 @@ export default function SheetBuilderPage() {
     setShelves,
     setChartType,
     setAggregation,
+    setTableCalculation,
     setSortOrder,
     setShowMarkLabels,
     setAnalytics,
@@ -1223,6 +1225,11 @@ export default function SheetBuilderPage() {
                   Hiển thị: {selectedChartType}
                   {dataset ? ` · Nguồn: ${dataset.fileName}` : ""}
                   {rows.length > 0 ? ` · Hàm: ${aggregation}` : ""}
+                  {tableCalculation === "PERCENT_OF_TOTAL"
+                    ? " · Tỉ trọng (% of Total)"
+                    : tableCalculation === "RUNNING_TOTAL"
+                      ? " · Lũy kế (Running Total)"
+                      : ""}
                 </p>
               </div>
               {selectedChartType === "PIE" && (

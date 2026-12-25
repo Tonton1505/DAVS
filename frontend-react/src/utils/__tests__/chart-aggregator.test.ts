@@ -273,4 +273,37 @@ describe("chart-aggregator", () => {
     expect(runningTable.rows.map((r) => r.Revenue)).toEqual([100, 300, 400]);
     expect(runningTable.totals.Revenue).toBe(400);
   });
+
+  it("ignores RUNNING_TOTAL and PERCENT_OF_TOTAL when computing PIE slice proportions", () => {
+    const regional = [
+      { Region: "Miền Nam", Revenue: 2018.7 },
+      { Region: "Miền Trung", Revenue: 1251 },
+      { Region: "Miền Bắc", Revenue: 1220.4 },
+    ];
+    const basePie = buildPieSeries(regional, {
+      chartType: "PIE",
+      columns: ["Region"],
+      rows: ["Revenue"],
+      aggregation: "SUM",
+      tableCalculation: "NONE",
+    });
+    const runningPie = buildPieSeries(regional, {
+      chartType: "PIE",
+      columns: ["Region"],
+      rows: ["Revenue"],
+      aggregation: "SUM",
+      tableCalculation: "RUNNING_TOTAL",
+    });
+    const pctPie = buildPieSeries(regional, {
+      chartType: "PIE",
+      columns: ["Region"],
+      rows: ["Revenue"],
+      aggregation: "SUM",
+      tableCalculation: "PERCENT_OF_TOTAL",
+    });
+
+    expect(runningPie).toEqual(basePie);
+    expect(pctPie).toEqual(basePie);
+    expect(basePie.map((s) => s.percent)).toEqual([45, 27.9, 27.2]);
+  });
 });

@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import vn.edu.davs.backend.common.exception.DavsException;
@@ -20,14 +20,18 @@ import vn.edu.davs.backend.dto.DashboardDto;
 import vn.edu.davs.backend.dto.LineageGraphDto;
 import vn.edu.davs.backend.dto.LineageGraphDto.LineageEdgeDto;
 import vn.edu.davs.backend.dto.LineageGraphDto.LineageNodeDto;
+import vn.edu.davs.backend.enu.Capability;
 import vn.edu.davs.backend.enu.ErrorCode;
+import vn.edu.davs.backend.enu.SiteRole;
 import vn.edu.davs.backend.model.DavsUser;
+import vn.edu.davs.backend.model.ResourceRef;
 import vn.edu.davs.backend.service.LineageService;
+import vn.edu.davs.backend.service.PermissionService;
 
 /**
- * Resolves upstream & downstream lineage across Source -> Data Pipeline -> Clean Dataset -> AI Jobs / Dashboards.
+ * Resolves upstream & downstream lineage across Source -> Data Pipeline -> Clean Dataset -> AI Jobs / Dashboards
+ * while strictly enforcing ownership and view permissions (no cross-user IDOR leaks).
  */
-@RequiredArgsConstructor
 @Service
 public class LineageServiceImpl implements LineageService {
 
@@ -35,6 +39,31 @@ public class LineageServiceImpl implements LineageService {
     private final IAiTrainingJobDao aiJobDao;
     private final IWorkbookDao workbookDao;
     private final IDashboardDao dashboardDao;
+    private final PermissionService permissionService;
+
+    @Autowired
+    public LineageServiceImpl(
+            IDataPipelineDao pipelineDao,
+            IAiTrainingJobDao aiJobDao,
+            IWorkbookDao workbookDao,
+            IDashboardDao dashboardDao,
+            PermissionService permissionService
+    ) {
+        this.pipelineDao = pipelineDao;
+        this.aiJobDao = aiJobDao;
+        this.workbookDao = workbookDao;
+        this.dashboardDao = dashboardDao;
+        this.permissionService = permissionService;
+    }
+
+    public LineageServiceImpl(
+            IDataPipelineDao pipelineDao,
+            IAiTrainingJobDao aiJobDao,
+            IWorkbookDao workbookDao,
+            IDashboardDao dashboardDao
+    ) {
+        this(pipelineDao, aiJobDao, workbookDao, dashboardDao, null);
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -42,54 +71,105 @@ public class LineageServiceImpl implements LineageService {
         if (actor == null || actor.getId() == null) {
             throw new DavsException(ErrorCode.ERR_AUTH_05);
         }
+        if (resourceId == null) {
+            throw new DavsException(ErrorCode.ERR_PRJ_01);
+        }
+        boolean isAdmin = actor.getSiteRole() == SiteRole.SITE_ADMIN;
         String type = resourceType != null ? resourceType.trim().toUpperCase(Locale.ROOT) : "WORKBOOK";
         Map<String, LineageNodeDto> nodeMap = new LinkedHashMap<>();
         List<LineageEdgeDto> edges = new ArrayList<>();
 
         if ("PIPELINE".equals(type)) {
-            pipelineDao.findById(resourceId).ifPresent(pipe -> appendPipelineLineage(pipe, nodeMap, edges));
+            DataPipelineRow pipe = pipelineDao.findById(resourceId)
+                    .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_01));
+            if (!isAdmin && !actor.getId().equals(pipe.ownerId())) {
+                throw new DavsException(ErrorCode.ERR_PRJ_03);
+            }
+            appendPipelineLineage(pipe, actor, isAdmin, nodeMap, edges);
         } else if ("AI_JOB".equals(type)) {
-            aiJobDao.findById(resourceId).ifPresent(job -> {
-                addWorkbookNode(job.datasetId(), nodeMap);
-                String jobNodeId = "ai:" + job.id();
-                nodeMap.putIfAbsent(jobNodeId, new LineageNodeDto(jobNodeId, "AI_JOB", job.name(), "/ai-studio"));
-                edges.add(new LineageEdgeDto("wb:" + job.datasetId(), jobNodeId, "Huấn luyện " + job.algorithm()));
-                if (job.outputWorkbookId() != null) {
-                    addWorkbookNode(job.outputWorkbookId(), nodeMap);
-                    edges.add(new LineageEdgeDto(jobNodeId, "wb:" + job.outputWorkbookId(), "Xuất kết quả dự đoán"));
-                    appendDashboardsForWorkbook(job.outputWorkbookId(), nodeMap, edges);
-                }
-            });
+            AiTrainingJobRow job = aiJobDao.findById(resourceId)
+                    .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_01));
+            if (!isAdmin && !actor.getId().equals(job.ownerId())) {
+                throw new DavsException(ErrorCode.ERR_PRJ_03);
+            }
+            addWorkbookNode(job.datasetId(), nodeMap);
+            String jobNodeId = "ai:" + job.id();
+            nodeMap.putIfAbsent(jobNodeId, new LineageNodeDto(jobNodeId, "AI_JOB", job.name(), "/ai-studio"));
+            edges.add(new LineageEdgeDto("wb:" + job.datasetId(), jobNodeId, "Huấn luyện " + job.algorithm()));
+            if (job.outputWorkbookId() != null) {
+                addWorkbookNode(job.outputWorkbookId(), nodeMap);
+                edges.add(new LineageEdgeDto(jobNodeId, "wb:" + job.outputWorkbookId(), "Xuất kết quả dự đoán"));
+                appendDashboardsForWorkbook(job.outputWorkbookId(), actor, isAdmin, nodeMap, edges);
+            }
         } else {
             // WORKBOOK or DASHBOARD
             UUID workbookId = resourceId;
             if ("DASHBOARD".equals(type)) {
-                DashboardDto dash = dashboardDao.findById(resourceId).orElse(null);
-                if (dash != null && dash.workbookId() != null) {
+                DashboardDto dash = dashboardDao.findById(resourceId)
+                        .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_01));
+                if (!canViewDashboard(actor, isAdmin, dash)) {
+                    throw new DavsException(ErrorCode.ERR_PRJ_03);
+                }
+                if (dash.workbookId() != null) {
                     workbookId = dash.workbookId();
                 }
-            }
-            addWorkbookNode(workbookId, nodeMap);
-            for (DataPipelineRow pipe : pipelineDao.findBySourceOrCleanWorkbook(workbookId)) {
-                appendPipelineLineage(pipe, nodeMap, edges);
-            }
-            for (AiTrainingJobRow job : aiJobDao.findByDatasetOrOutputWorkbook(workbookId)) {
-                String jobNodeId = "ai:" + job.id();
-                nodeMap.putIfAbsent(jobNodeId, new LineageNodeDto(jobNodeId, "AI_JOB", job.name(), "/ai-studio"));
-                edges.add(new LineageEdgeDto("wb:" + job.datasetId(), jobNodeId, "Huấn luyện " + job.algorithm()));
-                if (job.outputWorkbookId() != null) {
-                    addWorkbookNode(job.outputWorkbookId(), nodeMap);
-                    edges.add(new LineageEdgeDto(jobNodeId, "wb:" + job.outputWorkbookId(), "Xuất kết quả"));
+            } else {
+                IWorkbookDao.WorkbookRow wb = workbookDao.findById(workbookId)
+                        .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_01));
+                if (!canViewWorkbook(actor, isAdmin, wb)) {
+                    throw new DavsException(ErrorCode.ERR_PRJ_03);
                 }
             }
-            appendDashboardsForWorkbook(workbookId, nodeMap, edges);
+
+            addWorkbookNode(workbookId, nodeMap);
+            for (DataPipelineRow pipe : pipelineDao.findBySourceOrCleanWorkbook(workbookId)) {
+                if (isAdmin || actor.getId().equals(pipe.ownerId())) {
+                    appendPipelineLineage(pipe, actor, isAdmin, nodeMap, edges);
+                }
+            }
+            for (AiTrainingJobRow job : aiJobDao.findByDatasetOrOutputWorkbook(workbookId)) {
+                if (isAdmin || actor.getId().equals(job.ownerId())) {
+                    String jobNodeId = "ai:" + job.id();
+                    nodeMap.putIfAbsent(jobNodeId, new LineageNodeDto(jobNodeId, "AI_JOB", job.name(), "/ai-studio"));
+                    edges.add(new LineageEdgeDto("wb:" + job.datasetId(), jobNodeId, "Huấn luyện " + job.algorithm()));
+                    if (job.outputWorkbookId() != null) {
+                        addWorkbookNode(job.outputWorkbookId(), nodeMap);
+                        edges.add(new LineageEdgeDto(jobNodeId, "wb:" + job.outputWorkbookId(), "Xuất kết quả"));
+                    }
+                }
+            }
+            appendDashboardsForWorkbook(workbookId, actor, isAdmin, nodeMap, edges);
         }
 
         return new LineageGraphDto(new ArrayList<>(nodeMap.values()), edges);
     }
 
+    private boolean canViewWorkbook(DavsUser actor, boolean isAdmin, IWorkbookDao.WorkbookRow wb) {
+        if (isAdmin || actor.getId().equals(wb.ownerId())) {
+            return true;
+        }
+        return permissionService != null
+                && permissionService.can(actor, Capability.VIEW, ResourceRef.workbook(wb.id()));
+    }
+
+    private boolean canViewDashboard(DavsUser actor, boolean isAdmin, DashboardDto dash) {
+        if (isAdmin || actor.getId().equals(dash.createdBy())) {
+            return true;
+        }
+        if (permissionService == null) {
+            return false;
+        }
+        if (permissionService.can(actor, Capability.VIEW, ResourceRef.dashboard(dash.id()))) {
+            return true;
+        }
+        return dash.workbookId() != null
+                && permissionService.can(actor, Capability.VIEW, ResourceRef.workbook(dash.workbookId()));
+    }
+
     private void appendPipelineLineage(
             DataPipelineRow pipe,
+            DavsUser actor,
+            boolean isAdmin,
             Map<String, LineageNodeDto> nodeMap,
             List<LineageEdgeDto> edges
     ) {
@@ -113,7 +193,7 @@ public class LineageServiceImpl implements LineageService {
         if (pipe.cleanWorkbookId() != null) {
             addWorkbookNode(pipe.cleanWorkbookId(), nodeMap);
             edges.add(new LineageEdgeDto(pipeNodeId, "wb:" + pipe.cleanWorkbookId(), "Dữ liệu sạch"));
-            appendDashboardsForWorkbook(pipe.cleanWorkbookId(), nodeMap, edges);
+            appendDashboardsForWorkbook(pipe.cleanWorkbookId(), actor, isAdmin, nodeMap, edges);
         }
     }
 
@@ -133,6 +213,8 @@ public class LineageServiceImpl implements LineageService {
 
     private void appendDashboardsForWorkbook(
             UUID workbookId,
+            DavsUser actor,
+            boolean isAdmin,
             Map<String, LineageNodeDto> nodeMap,
             List<LineageEdgeDto> edges
     ) {
@@ -144,6 +226,9 @@ public class LineageServiceImpl implements LineageService {
             return;
         }
         for (DashboardDto dash : dashboards) {
+            if (!canViewDashboard(actor, isAdmin, dash)) {
+                continue;
+            }
             String dashId = "dash:" + dash.id();
             nodeMap.putIfAbsent(dashId, new LineageNodeDto(dashId, "DASHBOARD", dash.name(), "/dashboards/" + dash.id()));
             edges.add(new LineageEdgeDto("wb:" + workbookId, dashId, "Trực quan hóa"));

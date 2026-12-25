@@ -1,6 +1,8 @@
 package vn.edu.davs.backend.service;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -46,13 +48,47 @@ public class SqlSafetyValidator {
             "KILL",
             "VACUUM",
             "REINDEX",
-            "CLUSTER",
-            "LOCK",
             "UNLOCK",
             "ATTACH",
             "DETACH",
-            "MERGE",
             "RENAME"
+    );
+
+    private static final Set<String> DUAL_USE_DDL_KEYWORDS = Set.of(
+            "CLUSTER",
+            "MERGE",
+            "LOCK"
+    );
+
+    private static final Set<String> TABLE_INTRODUCER_KEYWORDS = Set.of(
+            "FROM",
+            "JOIN",
+            "INTO",
+            "UPDATE",
+            "USING",
+            "TABLE"
+    );
+
+    private static final Set<String> TABLE_CLAUSE_TERMINATORS = Set.of(
+            "WHERE",
+            "SET",
+            "VALUES",
+            "SELECT",
+            "GROUP",
+            "ORDER",
+            "HAVING",
+            "LIMIT",
+            "OFFSET",
+            "ON",
+            "UNION",
+            "INTERSECT",
+            "EXCEPT",
+            "WINDOW",
+            "FETCH",
+            "FOR",
+            "RETURNING",
+            "DEFAULT",
+            "WITH"
     );
 
     private static final Set<String> FORBIDDEN_FUNCTIONS = Set.of(
@@ -183,6 +219,7 @@ public class SqlSafetyValidator {
             case "INSERT" -> SqlStatementType.INSERT;
             default -> {
                 if (FORBIDDEN_KEYWORDS.contains(firstKeyword)
+                        || DUAL_USE_DDL_KEYWORDS.contains(firstKeyword)
                         || FORBIDDEN_TOP_LEVEL_KEYWORDS.contains(firstKeyword)) {
                     throw blockedSql("Không được phép thực thi lệnh `" + firstKeyword + "` trong SQL Workspace.");
                 }
@@ -190,10 +227,38 @@ public class SqlSafetyValidator {
             }
         };
 
-        for (Token token : tokens) {
+        boolean inTableRefClause = false;
+        boolean afterAsAlias = false;
+        Deque<Boolean> tableRefStack = new ArrayDeque<>();
+        for (int i = 0; i < tokens.size(); i++) {
+            Token token = tokens.get(i);
             String upper = token.upperUnquoted();
+
+            if (token.punctuation()) {
+                if ("(".equals(token.rawUnquoted())) {
+                    tableRefStack.push(inTableRefClause);
+                    afterAsAlias = false;
+                } else if (")".equals(token.rawUnquoted())) {
+                    inTableRefClause = !tableRefStack.isEmpty() && tableRefStack.pop();
+                    afterAsAlias = false;
+                } else if (",".equals(token.rawUnquoted())) {
+                    afterAsAlias = false;
+                }
+                continue;
+            }
+
             if (!token.quotedIdentifier() && FORBIDDEN_KEYWORDS.contains(upper)) {
                 throw blockedSql("Câu lệnh chứa từ khóa bị cấm vì lý do an toàn: `" + upper + "`.");
+            }
+            if (!token.quotedIdentifier() && DUAL_USE_DDL_KEYWORDS.contains(upper)) {
+                String nextUpper = nextNonPunctuationUpper(tokens, i);
+                boolean isDdlForm = ("LOCK".equals(upper)
+                        && ("TABLE".equals(nextUpper) || "TABLES".equals(nextUpper) || "IN".equals(nextUpper)))
+                        || ("MERGE".equals(upper) && "INTO".equals(nextUpper))
+                        || ("CLUSTER".equals(upper) && ("USING".equals(nextUpper) || "VERBOSE".equals(nextUpper)));
+                if (isDdlForm) {
+                    throw blockedSql("Câu lệnh chứa từ khóa bị cấm vì lý do an toàn: `" + upper + "`.");
+                }
             }
             if (!token.quotedIdentifier() && FORBIDDEN_FUNCTIONS.contains(upper)) {
                 throw blockedSql("Không được phép gọi hàm hệ thống: `" + upper + "`.");
@@ -201,9 +266,28 @@ public class SqlSafetyValidator {
             if (upper.startsWith("PG_") || PROTECTED_SYSTEM_SCHEMAS.contains(upper)) {
                 throw blockedSql("Không được phép truy cập schema hoặc đối tượng hệ thống: `" + token.rawUnquoted() + "`.");
             }
-            if (enforceDavsTableBlock && PROTECTED_DAVS_TABLES.contains(upper)) {
+
+            if (!token.quotedIdentifier() && "AS".equals(upper)) {
+                afterAsAlias = true;
+                continue;
+            }
+
+            if (!token.quotedIdentifier() && TABLE_INTRODUCER_KEYWORDS.contains(upper)) {
+                inTableRefClause = true;
+                afterAsAlias = false;
+                continue;
+            }
+
+            if (!token.quotedIdentifier() && TABLE_CLAUSE_TERMINATORS.contains(upper)) {
+                inTableRefClause = false;
+                afterAsAlias = false;
+                continue;
+            }
+
+            if (enforceDavsTableBlock && inTableRefClause && !afterAsAlias && PROTECTED_DAVS_TABLES.contains(upper)) {
                 throw blockedSql("Không được phép truy cập bảng hệ thống DAVS: `" + token.rawUnquoted() + "`.");
             }
+            afterAsAlias = false;
         }
 
         if ("WITH".equals(firstKeyword) && !containsTopLevelSelect(tokens)) {
@@ -211,6 +295,16 @@ public class SqlSafetyValidator {
         }
 
         return new SqlValidationResult(statementType, trimmed);
+    }
+
+    private static String nextNonPunctuationUpper(List<Token> tokens, int currentIndex) {
+        for (int j = currentIndex + 1; j < tokens.size(); j++) {
+            Token t = tokens.get(j);
+            if (!t.punctuation()) {
+                return t.quotedIdentifier() ? "" : t.upperUnquoted();
+            }
+        }
+        return "";
     }
 
     /**
@@ -359,7 +453,7 @@ public class SqlSafetyValidator {
             if (c == '"' || c == '`') {
                 int end = findClosingQuote(sql, i, c);
                 String inner = sql.substring(i + 1, end);
-                tokens.add(new Token(inner, true));
+                tokens.add(new Token(inner, true, false));
                 i = end + 1;
                 continue;
             }
@@ -373,8 +467,11 @@ public class SqlSafetyValidator {
                         break;
                     }
                 }
-                tokens.add(new Token(sql.substring(start, i), false));
+                tokens.add(new Token(sql.substring(start, i), false, false));
                 continue;
+            }
+            if (c == ',' || c == '.' || c == '(' || c == ')') {
+                tokens.add(new Token(String.valueOf(c), false, true));
             }
             i++;
         }
@@ -437,7 +534,7 @@ public class SqlSafetyValidator {
         );
     }
 
-    private record Token(String rawUnquoted, boolean quotedIdentifier) {
+    private record Token(String rawUnquoted, boolean quotedIdentifier, boolean punctuation) {
         String upperUnquoted() {
             return rawUnquoted.toUpperCase(Locale.ROOT);
         }

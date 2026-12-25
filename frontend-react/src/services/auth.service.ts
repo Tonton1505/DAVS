@@ -1,5 +1,5 @@
 import type { Role } from "../common/constants/types";
-import client from "../lib/axios/client";
+import client, { ensureCsrfToken } from "../lib/axios/client";
 
 export type BackendSiteRole = "SITE_ADMIN" | "CREATOR" | "EXPLORER" | "VIEWER";
 
@@ -86,8 +86,16 @@ export const authApi = {
     const { data } = await client.post<AuthTokenResponse>("/v1/auth/refresh", {});
     return data;
   },
-  async logout(): Promise<void> {
-    await client.post("/v1/auth/logout", {});
+  async logout(accessToken?: string | null): Promise<void> {
+    const xsrfToken = await ensureCsrfToken();
+    const headers: Record<string, string> = {};
+    if (xsrfToken) {
+      headers["X-XSRF-TOKEN"] = xsrfToken;
+    }
+    if (accessToken) {
+      headers.Authorization = `Bearer ${accessToken}`;
+    }
+    await client.post("/v1/auth/logout", {}, { headers });
   },
   async me(): Promise<AuthUserDto> {
     const { data } = await client.get<AuthUserDto>("/v1/auth/me");

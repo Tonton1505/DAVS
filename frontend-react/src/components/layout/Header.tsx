@@ -19,6 +19,7 @@ import {
 import { useNavigate } from "react-router";
 import { ROLE_LABELS } from "../../common/constants/app-constants";
 import type { Role } from "../../common/constants/types";
+import { authApi } from "../../services/auth.service";
 import { useAuthStore } from "../../stores/auth.store";
 import { useNotificationStore } from "../../stores/notification.store";
 import { useUIStore } from "../../stores/ui.store";
@@ -414,6 +415,8 @@ export default function Header() {
                   type="button"
                   onClick={() => {
                     setOpenPopover(null);
+                    const currentToken = useAuthStore.getState().accessToken;
+                    void authApi.logout(currentToken).catch(() => undefined);
                     logout();
                     nav("/login");
                   }}

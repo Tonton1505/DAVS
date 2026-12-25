@@ -19,18 +19,20 @@ import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
-import lombok.RequiredArgsConstructor;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.security.web.csrf.CsrfTokenRepository;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RequestMapping;
 import vn.edu.davs.backend.rest.AuthRest;
 
-@RequiredArgsConstructor
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthRestImpl implements AuthRest {
@@ -39,6 +41,23 @@ public class AuthRestImpl implements AuthRest {
     private final AuthService authService;
 
     private final OidcMfaService oidcMfaService;
+
+    private final CsrfTokenRepository csrfTokenRepository;
+
+    @Autowired
+    public AuthRestImpl(
+            AuthService authService,
+            OidcMfaService oidcMfaService,
+            CsrfTokenRepository csrfTokenRepository
+    ) {
+        this.authService = authService;
+        this.oidcMfaService = oidcMfaService;
+        this.csrfTokenRepository = csrfTokenRepository;
+    }
+
+    public AuthRestImpl(AuthService authService, OidcMfaService oidcMfaService) {
+        this(authService, oidcMfaService, null);
+    }
 
     @Override
     public ResponseEntity<AuthTokenResponse> login(
@@ -49,9 +68,19 @@ public class AuthRestImpl implements AuthRest {
         String clientIp = resolveClientIp(httpRequest);
         AuthService.AuthSessionResult result = authService.login(request, clientIp);
         if (!result.response().mfaRequired() && result.rawRefreshToken() != null) {
-            addRefreshCookie(httpResponse, result.rawRefreshToken(), result.refreshTtlSeconds(), httpRequest.isSecure());
+            addRefreshCookie(httpResponse, result.rawRefreshToken(), result.refreshTtlSeconds(), isSecureRequest(httpRequest));
+            issueCsrfCookie(httpRequest, httpResponse);
         }
         return ResponseEntity.ok(result.response());
+    }
+
+    @Override
+    public ResponseEntity<Map<String, String>> csrfToken(
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse
+    ) {
+        String token = issueCsrfCookie(httpRequest, httpResponse);
+        return ResponseEntity.ok(Map.of("token", token));
     }
 
     @Override
@@ -80,7 +109,8 @@ public class AuthRestImpl implements AuthRest {
                 clientIp
         );
         if (!result.response().mfaRequired() && result.rawRefreshToken() != null) {
-            addRefreshCookie(httpResponse, result.rawRefreshToken(), result.refreshTtlSeconds(), httpRequest.isSecure());
+            addRefreshCookie(httpResponse, result.rawRefreshToken(), result.refreshTtlSeconds(), isSecureRequest(httpRequest));
+            issueCsrfCookie(httpRequest, httpResponse);
         }
         return ResponseEntity.ok(result.response());
     }
@@ -97,7 +127,8 @@ public class AuthRestImpl implements AuthRest {
                 request.code(),
                 clientIp
         );
-        addRefreshCookie(httpResponse, result.rawRefreshToken(), result.refreshTtlSeconds(), httpRequest.isSecure());
+        addRefreshCookie(httpResponse, result.rawRefreshToken(), result.refreshTtlSeconds(), isSecureRequest(httpRequest));
+        issueCsrfCookie(httpRequest, httpResponse);
         return ResponseEntity.ok(result.response());
     }
 
@@ -159,7 +190,8 @@ public class AuthRestImpl implements AuthRest {
     ) {
         String rawRefreshToken = resolveRefreshToken(request, httpRequest);
         AuthService.AuthSessionResult result = authService.refresh(rawRefreshToken);
-        addRefreshCookie(httpResponse, result.rawRefreshToken(), result.refreshTtlSeconds(), httpRequest.isSecure());
+        addRefreshCookie(httpResponse, result.rawRefreshToken(), result.refreshTtlSeconds(), isSecureRequest(httpRequest));
+        issueCsrfCookie(httpRequest, httpResponse);
         return ResponseEntity.ok(result.response());
     }
 
@@ -172,7 +204,7 @@ public class AuthRestImpl implements AuthRest {
     ) {
         String rawRefreshToken = resolveRefreshToken(request, httpRequest);
         authService.logout(rawRefreshToken, principal);
-        clearRefreshCookie(httpResponse, httpRequest.isSecure());
+        clearRefreshCookie(httpResponse, isSecureRequest(httpRequest));
         return ResponseEntity.noContent().build();
     }
 
@@ -187,6 +219,29 @@ public class AuthRestImpl implements AuthRest {
             throw new DavsException(ErrorCode.ERR_AUTH_05);
         }
         return ResponseEntity.ok(authService.getCurrentUser(principal.getId()));
+    }
+
+
+    private String issueCsrfCookie(HttpServletRequest request, HttpServletResponse response) {
+        if (csrfTokenRepository == null) {
+            return "";
+        }
+        CsrfToken existing = csrfTokenRepository.loadToken(request);
+        if (existing != null && existing.getToken() != null && !existing.getToken().isBlank()) {
+            return existing.getToken();
+        }
+        CsrfToken generated = csrfTokenRepository.generateToken(request);
+        csrfTokenRepository.saveToken(generated, request, response);
+        return generated.getToken();
+    }
+
+
+    private static boolean isSecureRequest(HttpServletRequest request) {
+        if (request.isSecure()) {
+            return true;
+        }
+        String forwardedProto = request.getHeader("X-Forwarded-Proto");
+        return forwardedProto != null && "https".equalsIgnoreCase(forwardedProto.split(",")[0].trim());
     }
 
 

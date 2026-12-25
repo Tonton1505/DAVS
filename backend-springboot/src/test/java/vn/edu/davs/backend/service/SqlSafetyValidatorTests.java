@@ -138,4 +138,34 @@ class SqlSafetyValidatorTests {
                 .extracting(e -> ((DavsException) e).getErrorCode())
                 .isEqualTo(ErrorCode.ERR_PRJ_08);
     }
+
+    @Test
+    void allowsAnalyticsAliasesAndColumnsNamedClusterOrProtectedTableNamesOutsideFromClause() {
+        assertThat(validator.validateAndClassify("SELECT COUNT(*) AS cluster FROM dataset;").statementType())
+                .isEqualTo(SqlStatementType.SELECT);
+        assertThat(validator.validateAndClassify("SELECT cluster, comments, labels FROM dataset GROUP BY cluster;")
+                .statementType()).isEqualTo(SqlStatementType.SELECT);
+        assertThat(validator.validateAndClassify("SELECT COUNT(*) AS users FROM dataset WHERE labels = 'VIP'")
+                .statementType()).isEqualTo(SqlStatementType.SELECT);
+    }
+
+    @Test
+    void blocksDualUseDdlCommandsAndSubqueryOrCommaJoinProtectedTables() {
+        for (String dangerous : new String[]{
+                "CLUSTER dataset USING idx_a",
+                "SELECT * FROM dataset WHERE id IN (SELECT id FROM users); -- ok",
+                "LOCK TABLE dataset",
+                "MERGE INTO dataset USING other ON dataset.id = other.id WHEN MATCHED THEN DELETE",
+                "SELECT * FROM dataset, users",
+                "SELECT * FROM (SELECT * FROM dataset) AS d, users",
+                "DELETE FROM dataset USING users WHERE dataset.id = users.id",
+                "SELECT * FROM dataset JOIN public.\"users\" ON dataset.id = users.id"
+        }) {
+            assertThatThrownBy(() -> validator.validateAndClassify(dangerous))
+                    .as("Expected block for: %s", dangerous)
+                    .isInstanceOf(DavsException.class)
+                    .extracting(e -> ((DavsException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ERR_PRJ_08);
+        }
+    }
 }

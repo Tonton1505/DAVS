@@ -205,6 +205,11 @@ class SecurityCoreWebTests {
 
         mockMvc.perform(post("/api/v1/auth/refresh"))
                 .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/auth/refresh")
+                        .cookie(new jakarta.servlet.http.Cookie("XSRF-TOKEN", "tok-123"))
+                        .header("X-XSRF-TOKEN", "tok-123"))
+                .andExpect(status().isOk());
     }
 
     @Test

@@ -217,4 +217,77 @@ class DataPipelineLineageAndNotificationTests {
                 creator
         )).isInstanceOf(DavsException.class);
     }
+
+    @Test
+    void lineageServiceBlocksCrossUserIdorAndFiltersPrivateNodesOnSharedWorkbook() {
+        IDataPipelineDao pipelineDao = mock(IDataPipelineDao.class);
+        IAiTrainingJobDao aiJobDao = mock(IAiTrainingJobDao.class);
+        IWorkbookDao workbookDao = mock(IWorkbookDao.class);
+        IDashboardDao dashboardDao = mock(IDashboardDao.class);
+        vn.edu.davs.backend.service.PermissionService permissionService =
+                mock(vn.edu.davs.backend.service.PermissionService.class);
+
+        LineageServiceImpl service = new LineageServiceImpl(
+                pipelineDao, aiJobDao, workbookDao, dashboardDao, permissionService
+        );
+
+        UUID adminId = UUID.randomUUID();
+        UUID creatorId = UUID.randomUUID();
+        DavsUser creator = DavsUser.of(creatorId, "creator@davs.local", "Creator", SiteRole.CREATOR);
+        UUID adminPipeId = UUID.randomUUID();
+        UUID adminJobId = UUID.randomUUID();
+        UUID sharedWbId = UUID.randomUUID();
+        UUID creatorPipeId = UUID.randomUUID();
+
+        when(pipelineDao.findById(adminPipeId)).thenReturn(Optional.of(new DataPipelineRow(
+                adminPipeId, "Admin Private Pipe", "", "WORKBOOK", sharedWbId, null, "[]", null,
+                adminId, Instant.now(), Instant.now()
+        )));
+        when(aiJobDao.findById(adminJobId)).thenReturn(Optional.of(new AiTrainingJobRow(
+                adminJobId, "Admin Secret AI", adminPipeId, sharedWbId, "LINEAR_REGRESSION", "sales",
+                "[]", "{}", "{}", "COMPLETED", "{}", "[]", "[]", "[]", null,
+                adminId, Instant.now(), Instant.now()
+        )));
+        when(workbookDao.findById(sharedWbId)).thenReturn(Optional.of(new IWorkbookDao.WorkbookRow(
+                sharedWbId, UUID.randomUUID(), "Default", "Shared WB", "", 1, adminId, "Admin",
+                "IMPORTED", false, 100L, "shared.csv", Instant.now(), Instant.now()
+        )));
+        when(permissionService.can(
+                eq(creator),
+                eq(vn.edu.davs.backend.enu.Capability.VIEW),
+                eq(vn.edu.davs.backend.model.ResourceRef.workbook(sharedWbId))
+        )).thenReturn(true);
+        when(pipelineDao.findBySourceOrCleanWorkbook(sharedWbId)).thenReturn(List.of(
+                new DataPipelineRow(
+                        adminPipeId, "Admin Private Pipe", "", "WORKBOOK", sharedWbId, null, "[]", null,
+                        adminId, Instant.now(), Instant.now()
+                ),
+                new DataPipelineRow(
+                        creatorPipeId, "Creator Own Pipe", "", "WORKBOOK", sharedWbId, null, "[]", null,
+                        creatorId, Instant.now(), Instant.now()
+                )
+        ));
+        when(aiJobDao.findByDatasetOrOutputWorkbook(sharedWbId)).thenReturn(List.of(new AiTrainingJobRow(
+                adminJobId, "Admin Secret AI", adminPipeId, sharedWbId, "LINEAR_REGRESSION", "sales",
+                "[]", "{}", "{}", "COMPLETED", "{}", "[]", "[]", "[]", null,
+                adminId, Instant.now(), Instant.now()
+        )));
+
+        // Direct IDOR access to another user's pipeline or AI job must throw ERR_PRJ_03
+        assertThatThrownBy(() -> service.getLineage("PIPELINE", adminPipeId, creator))
+                .isInstanceOf(DavsException.class)
+                .extracting(e -> ((DavsException) e).getErrorCode())
+                .isEqualTo(vn.edu.davs.backend.enu.ErrorCode.ERR_PRJ_03);
+
+        assertThatThrownBy(() -> service.getLineage("AI_JOB", adminJobId, creator))
+                .isInstanceOf(DavsException.class)
+                .extracting(e -> ((DavsException) e).getErrorCode())
+                .isEqualTo(vn.edu.davs.backend.enu.ErrorCode.ERR_PRJ_03);
+
+        // Shared workbook lineage hides Admin's private pipeline and AI job from Creator
+        LineageGraphDto graph = service.getLineage("WORKBOOK", sharedWbId, creator);
+        assertThat(graph.nodes()).extracting(LineageGraphDto.LineageNodeDto::name)
+                .contains("Shared WB", "Creator Own Pipe")
+                .doesNotContain("Admin Private Pipe", "Admin Secret AI");
+    }
 }

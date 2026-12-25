@@ -55,4 +55,23 @@ describe("HTTP client and applyApiError", () => {
     expect(useAuthStore.getState().accessToken).toBeNull();
     expect(toLoginSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("attaches X-XSRF-TOKEN header from cookie on auth refresh/logout requests", async () => {
+    document.cookie = "XSRF-TOKEN=xsrf-abc-123; path=/";
+    let seenXsrf: string | undefined;
+    client.defaults.adapter = async (config) => {
+      seenXsrf = String(config.headers?.["X-XSRF-TOKEN"] ?? "");
+      return {
+        status: 204,
+        statusText: "No Content",
+        headers: new AxiosHeaders(),
+        config,
+        data: undefined,
+      } as AxiosResponse;
+    };
+
+    await client.post("/v1/auth/logout", {});
+    expect(seenXsrf).toBe("xsrf-abc-123");
+    document.cookie = "XSRF-TOKEN=; max-age=0; path=/";
+  });
 });
