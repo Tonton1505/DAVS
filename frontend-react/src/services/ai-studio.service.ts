@@ -426,11 +426,17 @@ function normalizePredictions(rawInput: unknown): AiPredictionPoint[] {
       actual: actualNum,
       predicted: predNum,
       actualClass:
-        rec.actual !== undefined && rec.actual !== null ? (rec.actual as string | number) : null,
+        rec.actualClass !== undefined && rec.actualClass !== null
+          ? (rec.actualClass as string | number)
+          : rec.actual !== undefined && rec.actual !== null
+            ? (rec.actual as string | number)
+            : null,
       predictedClass:
-        rec.predicted !== undefined && rec.predicted !== null
-          ? (rec.predicted as string | number)
-          : null,
+        rec.predictedClass !== undefined && rec.predictedClass !== null
+          ? (rec.predictedClass as string | number)
+          : rec.predicted !== undefined && rec.predicted !== null
+            ? (rec.predicted as string | number)
+            : null,
       cluster: clusterText,
       x: toFinite(rec.x ?? rec.pc1 ?? rec.feature1),
       y: toFinite(rec.y ?? rec.pc2 ?? rec.feature2),
