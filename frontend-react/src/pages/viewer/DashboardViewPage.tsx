@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  BellRing,
   Bookmark,
   Copy,
   Download,
@@ -46,6 +47,7 @@ import ShareDialog from "./dialogs/ShareDialog";
 import CommentsPanel from "./dialogs/CommentsPanel";
 import CustomViewsModal from "./dialogs/CustomViewsModal";
 import SaveAsWorkbookModal from "./dialogs/SaveAsWorkbookModal";
+import KpiAlertsDialog from "./dialogs/KpiAlertsDialog";
 import {
   dashboardService,
   type DashboardViewDto,
@@ -306,6 +308,7 @@ export default function DashboardViewPage() {
   const [comments, setComments] = useState(false);
   const [customViewsOpen, setCustomViewsOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
 
   const applyCustomView = useCallback(
     (cv: CustomViewDto) => {
@@ -815,6 +818,16 @@ export default function DashboardViewPage() {
     }
     return [];
   }, [datasetState, resolvedWorkbookId, parsedDef]);
+
+  const alertSuggestedFields = useMemo<string[]>(() => {
+    if (isDefaultSampleDashboard) return ["value"];
+    const first = effectiveRows[0];
+    if (!first) return [];
+    return Object.keys(first).filter((k) => {
+      const v = first[k];
+      return typeof v === "number" || (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v.replace(/,/g, ""))));
+    });
+  }, [isDefaultSampleDashboard, effectiveRows]);
 
   const sheetById = useMemo(() => {
     const map = new Map<string, DashboardViewSheetDto>();
@@ -1497,6 +1510,12 @@ export default function DashboardViewPage() {
                 </>
               )}
             </Button>
+            {role !== "viewer" && (
+              <Button onClick={() => setAlertsOpen(true)} title="Quản lý cảnh báo KPI">
+                <BellRing className="size-4" />
+                Cảnh báo KPI
+              </Button>
+            )}
             {role !== "viewer" && (
               <Button onClick={() => setShare(true)}>
                 <Share2 className="size-4" />
@@ -2291,6 +2310,13 @@ export default function DashboardViewPage() {
         onOpenChange={setSaveAsOpen}
         sourceWorkbookId={dashboardView?.workbookId || "00000000-0000-0000-0000-000000000201"}
         defaultName={`${dashboardView?.workbookName || "Workbook"} (Bản sao)`}
+      />
+      <KpiAlertsDialog
+        open={alertsOpen}
+        onOpenChange={setAlertsOpen}
+        dashboardId={dashboardView?.id || activeDashboardId}
+        dashboardName={dashboardView?.name || "Tổng quan kinh doanh"}
+        suggestedFields={alertSuggestedFields}
       />
     </div>
   );

@@ -140,6 +140,11 @@ public class AiTrainingJobDaoImpl implements IAiTrainingJobDao {
         );
     }
 
+    @Override
+    public int deleteById(UUID jobId) {
+        return jdbcTemplate.update("DELETE FROM ai_training_jobs WHERE id = ?", jobId);
+    }
+
     private static AiTrainingJobRow mapRow(ResultSet rs) throws SQLException {
         Timestamp createdTs = rs.getTimestamp("created_at");
         Timestamp finishedTs = rs.getTimestamp("finished_at");

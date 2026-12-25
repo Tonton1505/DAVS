@@ -182,7 +182,12 @@ class DataPipelineLineageAndNotificationTests {
         IKpiAlertDao alertDao = mock(IKpiAlertDao.class);
 
         UserNotificationServiceImpl notifService = new UserNotificationServiceImpl(notifDao);
-        KpiAlertServiceImpl alertService = new KpiAlertServiceImpl(alertDao, notifService);
+        KpiAlertServiceImpl alertService = new KpiAlertServiceImpl(
+                alertDao,
+                notifService,
+                mock(vn.edu.davs.backend.service.DashboardService.class),
+                mock(vn.edu.davs.backend.service.WorkbookService.class)
+        );
         DavsUser creator = DavsUser.of(UUID.randomUUID(), "creator@davs.local", "Creator", SiteRole.CREATOR);
         UUID notifId = UUID.randomUUID();
         UUID dashId = UUID.randomUUID();

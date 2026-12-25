@@ -19,6 +19,7 @@ import vn.edu.davs.backend.enu.Bucket;
 import vn.edu.davs.backend.enu.EmailTemplate;
 import vn.edu.davs.backend.enu.ErrorCode;
 import vn.edu.davs.backend.enu.SettingKey;
+import vn.edu.davs.backend.enu.SiteRole;
 import vn.edu.davs.backend.common.exception.DavsException;
 import vn.edu.davs.backend.common.exception.FieldErrorItem;
 import vn.edu.davs.backend.model.DavsUser;
@@ -692,6 +693,37 @@ public class DatasourceAndModelServiceImpl implements DatasourceAndModelService 
     public List<DependentWorkbookDto> listDependents(UUID datasourceId) {
         getDatasource(datasourceId);
         return repository.listDependentWorkbooks(datasourceId);
+    }
+
+
+    @Transactional
+    @Override
+    public void deleteDatasource(UUID datasourceId, DavsUser actor) {
+        if (actor == null || actor.getId() == null) {
+            throw new DavsException(ErrorCode.ERR_AUTH_05);
+        }
+        DatasourceDto ds = getDatasource(datasourceId);
+        boolean isAdmin = actor.getSiteRole() == SiteRole.SITE_ADMIN;
+        if (!isAdmin && !actor.getId().equals(ds.ownerId())) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
+        List<DependentWorkbookDto> dependents = repository.listDependentWorkbooks(datasourceId);
+        if (dependents != null && !dependents.isEmpty()) {
+            throw DavsException.withMessage(
+                    ErrorCode.ERR_PRJ_01,
+                    "Không thể xóa nguồn dữ liệu vì đang có " + dependents.size() + " workbook phụ thuộc.",
+                    List.of()
+            );
+        }
+        repository.deleteById(datasourceId);
+        auditService.log(AuditEvent.of(
+                        "DATASOURCE_DELETE",
+                        actor.getId(),
+                        actor.getEmail(),
+                        "DATASOURCE",
+                        datasourceId.toString()
+                )
+                .withStates(Map.of("name", ds.name(), "connectorType", ds.connectorType()), null));
     }
 
 

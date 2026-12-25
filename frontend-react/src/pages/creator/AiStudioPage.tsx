@@ -15,6 +15,7 @@ import {
   Play,
   Sliders,
   Sparkles,
+  Trash2,
 } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router";
 import {
@@ -33,7 +34,7 @@ import {
   YAxis,
 } from "recharts";
 import type { DashboardItem } from "../../common/constants/types";
-import { Badge, Button, Card, Input, Label, PageHeader, Select } from "../../components/ui";
+import { Badge, Button, Card, Dialog, Input, Label, PageHeader, Select } from "../../components/ui";
 import { extractApiError } from "../../lib/api/error";
 import {
   aiStudioService,
@@ -241,6 +242,8 @@ export default function AiStudioPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [activeJob, setActiveJob] = useState<AiTrainingJobDto | null>(null);
   const [recentJobs, setRecentJobs] = useState<AiTrainingJobDto[]>([]);
+  const [deleteJobTarget, setDeleteJobTarget] = useState<AiTrainingJobDto | null>(null);
+  const [deletingJob, setDeletingJob] = useState<boolean>(false);
 
   useEffect(() => {
     if (role === "viewer") return;
@@ -502,6 +505,28 @@ export default function AiStudioPage() {
     },
     [],
   );
+
+  const handleConfirmDeleteJob = async () => {
+    if (!deleteJobTarget) return;
+    setDeletingJob(true);
+    try {
+      await aiStudioService.deleteJob(deleteJobTarget.jobId);
+      setRecentJobs((prev) => {
+        const remaining = prev.filter((j) => j.jobId !== deleteJobTarget.jobId);
+        if (activeJob?.jobId === deleteJobTarget.jobId) {
+          setActiveJob(remaining[0] ?? null);
+        }
+        return remaining;
+      });
+      toast(`Đã xóa phiên huấn luyện "${deleteJobTarget.name}".`);
+      setDeleteJobTarget(null);
+    } catch (err) {
+      const parsed = extractApiError(err);
+      toast(parsed?.message || "Không thể xóa phiên huấn luyện AI.", "error");
+    } finally {
+      setDeletingJob(false);
+    }
+  };
 
   const handleExportToAnalytics = async (destination: "studio" | "dashboard") => {
     if (!activeJob) return;
@@ -1650,38 +1675,54 @@ export default function AiStudioPage() {
                 {recentJobs.map((job) => {
                   const isSelected = activeJob?.jobId === job.jobId;
                   return (
-                    <button
+                    <div
                       key={job.jobId || job.name}
-                      type="button"
-                      onClick={() => void handleLoadHistoryJob(job)}
-                      data-testid={`ai-history-item-${job.jobId}`}
-                      className={`w-full rounded-xl border p-2.5 text-left text-xs transition-all ${
+                      className={`group flex items-start gap-1.5 rounded-xl border p-2.5 text-left text-xs transition-all ${
                         isSelected
                           ? "border-primary bg-primary-tint/40"
                           : "border-border bg-white hover:bg-muted/50"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-semibold text-ink">{job.name}</span>
-                        <Badge
-                          variant={
-                            job.status === "FAILED"
-                              ? "danger"
-                              : job.status === "RUNNING"
-                                ? "info"
-                                : "success"
-                          }
-                        >
-                          {formatJobStatusVi(job.status)}
-                        </Badge>
-                      </div>
-                      <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>{job.algorithm}</span>
-                        <span>
-                          {job.computeResource.type} {job.computeResource.spec}
-                        </span>
-                      </div>
-                    </button>
+                      <button
+                        type="button"
+                        data-testid={`ai-history-item-${job.jobId}`}
+                        onClick={() => void handleLoadHistoryJob(job)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-semibold text-ink">{job.name}</span>
+                          <Badge
+                            variant={
+                              job.status === "FAILED"
+                                ? "danger"
+                                : job.status === "RUNNING"
+                                  ? "info"
+                                  : "success"
+                            }
+                          >
+                            {formatJobStatusVi(job.status)}
+                          </Badge>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
+                          <span>{job.algorithm}</span>
+                          <span>
+                            {job.computeResource.type} {job.computeResource.spec}
+                          </span>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Xóa phiên ${job.name}`}
+                        title="Xóa phiên huấn luyện"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteJobTarget(job);
+                        }}
+                        className="shrink-0 rounded p-1 text-muted-foreground hover:bg-primary-tint hover:text-primary"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
                   );
                 })}
               </div>
@@ -1689,6 +1730,33 @@ export default function AiStudioPage() {
           </Card>
         </div>
       </div>
+
+      <Dialog
+        open={Boolean(deleteJobTarget)}
+        onOpenChange={(open) => !open && !deletingJob && setDeleteJobTarget(null)}
+        title={`Xóa phiên huấn luyện · ${deleteJobTarget?.name ?? ""}`}
+        className="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Bạn có chắc chắn muốn xóa vĩnh viễn phiên huấn luyện{" "}
+            <b className="text-ink">{deleteJobTarget?.name}</b>? Workbook đã xuất (nếu có) sẽ vẫn
+            được giữ lại.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button disabled={deletingJob} onClick={() => setDeleteJobTarget(null)}>
+              Hủy
+            </Button>
+            <Button
+              variant="primary"
+              loading={deletingJob}
+              onClick={() => void handleConfirmDeleteJob()}
+            >
+              Xác nhận xóa
+            </Button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

@@ -211,4 +211,14 @@ public class DatasourceRestImpl implements DatasourceRest {
         permissionService.requireRole(actor, SiteRole.CREATOR);
         return ResponseEntity.ok(datasourceService.listDependents(id));
     }
+
+    @Override
+    public ResponseEntity<Void> deleteDatasource(
+            @AuthenticationPrincipal DavsUser actor,
+            @PathVariable UUID id
+    ) {
+        permissionService.requireRole(actor, SiteRole.CREATOR);
+        datasourceService.deleteDatasource(id, actor);
+        return ResponseEntity.noContent().build();
+    }
 }

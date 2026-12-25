@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Settings2,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import type { DataSource } from "../../common/constants/types";
@@ -86,6 +87,11 @@ export default function DataSourcesPage() {
   const [connDb, setConnDb] = useState("");
   const [connUser, setConnUser] = useState("");
   const [connPassword, setConnPassword] = useState("");
+
+  // Delete datasource confirmation state
+  const [deleteTarget, setDeleteTarget] = useState<DataSource | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     void load();
@@ -313,6 +319,24 @@ export default function DataSourcesPage() {
     }
   }
 
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setDeleteError(null);
+    setDeleting(true);
+    try {
+      await datasourceService.delete(deleteTarget.id);
+      toast(`Đã xóa nguồn dữ liệu ${deleteTarget.name}`);
+      setDeleteTarget(null);
+      await load();
+    } catch (err) {
+      const msg = formatApiErrorMessage(err, `Không thể xóa nguồn dữ liệu ${deleteTarget.name}`).message;
+      setDeleteError(msg);
+      toast(msg, "error");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const displayedPageError = storeError ?? actionError;
 
   return (
@@ -469,6 +493,23 @@ export default function DataSourcesPage() {
                   >
                     <CalendarClock className="size-3" />
                     <span>Đặt lịch</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Xóa nguồn dữ liệu ${x.name}`}
+                    title={
+                      x.workbooks > 0
+                        ? `Đang có ${x.workbooks} workbook phụ thuộc, không thể xóa`
+                        : "Xóa nguồn dữ liệu"
+                    }
+                    disabled={x.workbooks > 0}
+                    className="rounded p-1.5 text-primary hover:bg-primary-tint disabled:cursor-not-allowed disabled:opacity-40"
+                    onClick={() => {
+                      setDeleteError(null);
+                      setDeleteTarget(x);
+                    }}
+                  >
+                    <Trash2 className="size-3.5" />
                   </button>
                 </div>
               </Td>
@@ -745,6 +786,34 @@ export default function DataSourcesPage() {
             <Button onClick={() => setConnectionTarget(null)}>Hủy</Button>
             <Button variant="primary" onClick={() => void handleSaveConnection()}>
               Xác nhận cập nhật
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={!!deleteTarget}
+        onOpenChange={(v) => !v && !deleting && setDeleteTarget(null)}
+        title={`Xóa nguồn dữ liệu · ${deleteTarget?.name ?? ""}`}
+        className="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Bạn có chắc chắn muốn xóa vĩnh viễn nguồn dữ liệu{" "}
+            <b className="text-ink">{deleteTarget?.name}</b>? Hành động này sẽ xóa cấu hình kết nối,
+            mô hình dữ liệu và lịch làm mới liên quan.
+          </p>
+          {deleteError && <Alert role="alert">{deleteError}</Alert>}
+          <div className="flex justify-end gap-2">
+            <Button disabled={deleting} onClick={() => setDeleteTarget(null)}>
+              Hủy
+            </Button>
+            <Button
+              variant="primary"
+              loading={deleting}
+              onClick={() => void handleConfirmDelete()}
+            >
+              Xác nhận xóa
             </Button>
           </div>
         </div>

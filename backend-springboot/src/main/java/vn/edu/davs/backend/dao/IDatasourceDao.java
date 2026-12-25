@@ -133,6 +133,9 @@ public interface IDatasourceDao {
     List<DependentWorkbookDto> listDependentWorkbooks(UUID datasourceId);
 
 
+    int deleteById(UUID datasourceId);
+
+
     public record StoredModelRecord(
             List<DataModelDto.ModelTableDto> tables,
             List<DataModelDto.ModelRelationshipDto> relationships,

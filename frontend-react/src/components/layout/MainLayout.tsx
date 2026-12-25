@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { Outlet, useLocation } from "react-router";
 import Header from "./Header";
 import Sidebar from "./Sidebar";
@@ -27,7 +28,18 @@ export default function MainLayout() {
               isFullBleedStudio ? "w-full min-w-0" : "mx-auto max-w-[1328px] p-4 sm:p-6"
             }
           >
-            <Outlet />
+            <Suspense
+              fallback={
+                <div
+                  className="flex min-h-[45vh] items-center justify-center text-sm text-muted-foreground"
+                  role="status"
+                >
+                  Đang tải trang…
+                </div>
+              }
+            >
+              <Outlet />
+            </Suspense>
           </div>
         </main>
       </div>

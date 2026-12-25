@@ -532,6 +532,11 @@ public class DatasourceDaoImpl implements IDatasourceDao {
         }, datasourceId);
     }
 
+    @Override
+    public int deleteById(UUID datasourceId) {
+        return jdbcTemplate.update("DELETE FROM data_sources WHERE id = ?", datasourceId);
+    }
+
 
     private static DatasourceDto mapDatasourceDto(ResultSet rs) throws SQLException {
         long rowCount = rs.getLong("row_count");

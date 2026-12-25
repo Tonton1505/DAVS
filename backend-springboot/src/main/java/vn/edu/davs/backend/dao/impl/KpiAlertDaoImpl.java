@@ -80,6 +80,16 @@ public class KpiAlertDaoImpl implements IKpiAlertDao {
         return jdbcTemplate.update("DELETE FROM kpi_alerts WHERE id = ?", id);
     }
 
+    @Override
+    public int updateLastTriggeredAt(UUID id, Instant triggeredAt) {
+        Timestamp ts = triggeredAt != null ? Timestamp.from(triggeredAt) : Timestamp.from(Instant.now());
+        return jdbcTemplate.update(
+                "UPDATE kpi_alerts SET last_triggered_at = ? WHERE id = ?",
+                ts,
+                id
+        );
+    }
+
     private static KpiAlertRow mapRow(ResultSet rs) throws SQLException {
         Timestamp triggeredTs = rs.getTimestamp("last_triggered_at");
         Timestamp createdTs = rs.getTimestamp("created_at");

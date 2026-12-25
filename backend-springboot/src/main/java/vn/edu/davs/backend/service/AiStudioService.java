@@ -22,4 +22,6 @@ public interface AiStudioService {
     AiTrainingJobDto createAndRunJob(CreateAiJobRequest request, DavsUser actor);
 
     ExportAiWorkbookResponse exportWorkbook(UUID jobId, String customName, DavsUser actor);
+
+    void deleteJob(UUID jobId, DavsUser actor);
 }

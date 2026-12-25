@@ -74,4 +74,14 @@ public class AiStudioRestImpl implements AiStudioRest {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(aiStudioService.exportWorkbook(id, customName, actor));
     }
+
+    @Override
+    public ResponseEntity<Void> deleteJob(
+            @AuthenticationPrincipal DavsUser actor,
+            @PathVariable UUID id
+    ) {
+        permissionService.requireRole(actor, SiteRole.CREATOR);
+        aiStudioService.deleteJob(id, actor);
+        return ResponseEntity.noContent().build();
+    }
 }

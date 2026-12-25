@@ -646,4 +646,8 @@ export const aiStudioService = {
       message: data.message ? String(data.message) : undefined,
     };
   },
+
+  async deleteJob(jobId: string): Promise<void> {
+    await client.delete(`/v1/ai-studio/jobs/${encodeURIComponent(jobId)}`);
+  },
 };

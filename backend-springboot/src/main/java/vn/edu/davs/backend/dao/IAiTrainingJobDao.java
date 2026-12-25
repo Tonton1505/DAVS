@@ -57,4 +57,6 @@ public interface IAiTrainingJobDao {
     );
 
     void updateOutputWorkbook(UUID jobId, UUID outputWorkbookId);
+
+    int deleteById(UUID jobId);
 }

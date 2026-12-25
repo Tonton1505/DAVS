@@ -10,8 +10,10 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import vn.edu.davs.backend.dto.CreateKpiAlertRequest;
 import vn.edu.davs.backend.dto.KpiAlertDto;
+import vn.edu.davs.backend.dto.KpiAlertEvaluationResultDto;
 import vn.edu.davs.backend.model.DavsUser;
 
 /**
@@ -32,5 +34,11 @@ public interface KpiAlertRest {
     ResponseEntity<Void> deleteAlert(
             @AuthenticationPrincipal DavsUser actor,
             @PathVariable UUID id
+    );
+
+    @PostMapping("/alerts/evaluate")
+    ResponseEntity<List<KpiAlertEvaluationResultDto>> evaluateAlerts(
+            @AuthenticationPrincipal DavsUser actor,
+            @RequestParam(value = "dashboardId", required = false) UUID dashboardId
     );
 }

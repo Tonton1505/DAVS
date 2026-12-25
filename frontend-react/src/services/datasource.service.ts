@@ -309,4 +309,8 @@ export const datasourceService = {
     const { data } = await client.get<DependentWorkbookDto[]>(`/v1/datasources/${id}/dependents`);
     return data;
   },
+
+  async delete(id: string): Promise<void> {
+    await client.delete(`/v1/datasources/${encodeURIComponent(id)}`);
+  },
 };

@@ -329,6 +329,37 @@ class DatasourcePrepAndModelTests {
                 .isEqualTo(ErrorCode.ERR_PRJ_02);
     }
 
+    @Test
+    void deleteDatasourceEnforcesOwnershipAndDependentWorkbookGuard() {
+        UUID dsId = UUID.randomUUID();
+        DatasourceDto ownedDs = new DatasourceDto(
+                dsId, "TEST_Source", null, "CSV", "LIVE", "LIVE", "ACTIVE",
+                actor.getId(), null, null, 100L, false, null, null, 0,
+                null, null, null, Instant.now(), Instant.now()
+        );
+        when(datasourceDao.findById(dsId)).thenReturn(Optional.of(ownedDs));
+
+        DavsUser otherCreator = DavsUser.of(UUID.randomUUID(), "other@davs.local", "Other", SiteRole.CREATOR);
+        assertThatThrownBy(() -> modelService.deleteDatasource(dsId, otherCreator))
+                .isInstanceOf(DavsException.class)
+                .extracting(ex -> ((DavsException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_03);
+
+        when(datasourceDao.listDependentWorkbooks(dsId)).thenReturn(List.of(
+                new vn.edu.davs.backend.dto.DependentWorkbookDto(
+                        UUID.randomUUID(), "WB1", null, actor.getId(), "ACTIVE", Instant.now()
+                )
+        ));
+        assertThatThrownBy(() -> modelService.deleteDatasource(dsId, actor))
+                .isInstanceOf(DavsException.class)
+                .extracting(ex -> ((DavsException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_01);
+
+        when(datasourceDao.listDependentWorkbooks(dsId)).thenReturn(List.of());
+        modelService.deleteDatasource(dsId, actor);
+        verify(datasourceDao).deleteById(dsId);
+    }
+
     private static DatasourceDto sampleDatasource(UUID id, String name, String connectorType) {
         return new DatasourceDto(
                 id,

@@ -1,3 +1,4 @@
+import { lazy } from "react";
 import {
   createBrowserRouter,
   Navigate,
@@ -13,38 +14,39 @@ import { roleCan, routeAccess } from "./common/permission-config/role-permission
 import { MESSAGES } from "./common/constants/messages";
 import LoginPage from "./pages/auth/LoginPage";
 import ActivateAccountPage from "./pages/auth/ActivateAccountPage";
-import HomePage from "./pages/viewer/HomePage";
-import DashboardViewPage from "./pages/viewer/DashboardViewPage";
-import FavoritesPage from "./pages/portal/FavoritesPage";
-import RecentsPage from "./pages/portal/RecentsPage";
-import SharedWithMePage from "./pages/portal/SharedWithMePage";
-import CollectionsPage from "./pages/portal/CollectionsPage";
-import RecycleBinPage from "./pages/portal/RecycleBinPage";
-import ExplorePage from "./pages/explorer/ExplorePage";
-import AdHocAnalysisPage from "./pages/explorer/AdHocAnalysisPage";
-import ProjectsPage from "./pages/creator/ProjectsPage";
-import CreateProjectPage from "./pages/creator/projects/CreateProjectPage";
-import ProjectPermissionsPage from "./pages/creator/ProjectPermissionsPage";
-import WorkbookUploadPage from "./pages/creator/WorkbookUploadPage";
-import LabelsPage from "./pages/creator/LabelsPage";
-import VersionHistoryPage from "./pages/creator/VersionHistoryPage";
-import DataSourcesPage from "./pages/creator/DataSourcesPage";
-import ConnectDataPage from "./pages/creator/ConnectDataPage";
-import DataPrepPage from "./pages/creator/DataPrepPage";
-import DataModelPage from "./pages/creator/DataModelPage";
-import SheetBuilderPage from "./pages/creator/SheetBuilderPage";
-import DashboardDesignerPage from "./pages/creator/DashboardDesignerPage";
-import PublishWorkbookPage from "./pages/creator/PublishWorkbookPage";
-import DataPipelinePage from "./pages/creator/DataPipelinePage";
-import SqlWorkspacePage from "./pages/creator/SqlWorkspacePage";
-import AiStudioPage from "./pages/creator/AiStudioPage";
-import StoriesPage from "./pages/creator/StoriesPage";
-import UsersPage from "./pages/admin/UsersPage";
-import AddUsersPage from "./pages/admin/AddUsersPage";
-import GroupsPage from "./pages/admin/GroupsPage";
-import SettingsPage from "./pages/admin/SettingsPage";
-import CanvasDemoPage from "./pages/dev/CanvasDemoPage";
-import ComponentsDemoPage from "./pages/dev/ComponentsDemoPage";
+
+const HomePage = lazy(() => import("./pages/viewer/HomePage"));
+const DashboardViewPage = lazy(() => import("./pages/viewer/DashboardViewPage"));
+const FavoritesPage = lazy(() => import("./pages/portal/FavoritesPage"));
+const RecentsPage = lazy(() => import("./pages/portal/RecentsPage"));
+const SharedWithMePage = lazy(() => import("./pages/portal/SharedWithMePage"));
+const CollectionsPage = lazy(() => import("./pages/portal/CollectionsPage"));
+const RecycleBinPage = lazy(() => import("./pages/portal/RecycleBinPage"));
+const ExplorePage = lazy(() => import("./pages/explorer/ExplorePage"));
+const AdHocAnalysisPage = lazy(() => import("./pages/explorer/AdHocAnalysisPage"));
+const ProjectsPage = lazy(() => import("./pages/creator/ProjectsPage"));
+const CreateProjectPage = lazy(() => import("./pages/creator/projects/CreateProjectPage"));
+const ProjectPermissionsPage = lazy(() => import("./pages/creator/ProjectPermissionsPage"));
+const WorkbookUploadPage = lazy(() => import("./pages/creator/WorkbookUploadPage"));
+const LabelsPage = lazy(() => import("./pages/creator/LabelsPage"));
+const VersionHistoryPage = lazy(() => import("./pages/creator/VersionHistoryPage"));
+const DataSourcesPage = lazy(() => import("./pages/creator/DataSourcesPage"));
+const ConnectDataPage = lazy(() => import("./pages/creator/ConnectDataPage"));
+const DataPrepPage = lazy(() => import("./pages/creator/DataPrepPage"));
+const DataModelPage = lazy(() => import("./pages/creator/DataModelPage"));
+const SheetBuilderPage = lazy(() => import("./pages/creator/SheetBuilderPage"));
+const DashboardDesignerPage = lazy(() => import("./pages/creator/DashboardDesignerPage"));
+const PublishWorkbookPage = lazy(() => import("./pages/creator/PublishWorkbookPage"));
+const DataPipelinePage = lazy(() => import("./pages/creator/DataPipelinePage"));
+const SqlWorkspacePage = lazy(() => import("./pages/creator/SqlWorkspacePage"));
+const AiStudioPage = lazy(() => import("./pages/creator/AiStudioPage"));
+const StoriesPage = lazy(() => import("./pages/creator/StoriesPage"));
+const UsersPage = lazy(() => import("./pages/admin/UsersPage"));
+const AddUsersPage = lazy(() => import("./pages/admin/AddUsersPage"));
+const GroupsPage = lazy(() => import("./pages/admin/GroupsPage"));
+const SettingsPage = lazy(() => import("./pages/admin/SettingsPage"));
+const CanvasDemoPage = lazy(() => import("./pages/dev/CanvasDemoPage"));
+const ComponentsDemoPage = lazy(() => import("./pages/dev/ComponentsDemoPage"));
 
 function Guard() {
   const role = useAuthStore((s) => s.role),

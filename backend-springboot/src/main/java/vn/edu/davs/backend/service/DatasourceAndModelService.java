@@ -112,6 +112,10 @@ public interface DatasourceAndModelService {
     List<DependentWorkbookDto> listDependents(UUID datasourceId);
 
 
+    @Transactional
+    void deleteDatasource(UUID datasourceId, DavsUser actor);
+
+
     @Transactional(readOnly = true)
     IDatasourceDao.ExtractSnapshotRecord getExtractSnapshot(UUID datasourceId);
 

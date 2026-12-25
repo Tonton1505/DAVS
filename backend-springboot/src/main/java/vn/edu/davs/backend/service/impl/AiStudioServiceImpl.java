@@ -344,6 +344,22 @@ public class AiStudioServiceImpl implements AiStudioService {
         );
     }
 
+    @Override
+    @Transactional
+    public void deleteJob(UUID jobId, DavsUser actor) {
+        if (actor == null || actor.getId() == null) {
+            throw new DavsException(ErrorCode.ERR_AUTH_05);
+        }
+        AiTrainingJobRow row = jobDao.findById(jobId)
+                .orElseThrow(() -> DavsException.withMessage(
+                        ErrorCode.ERR_SHR_01,
+                        "Không tìm thấy phiên huấn luyện AI.",
+                        List.of()
+                ));
+        assertCanAccess(row, actor);
+        jobDao.deleteById(jobId);
+    }
+
     private void assertCanAccess(AiTrainingJobRow row, DavsUser actor) {
         boolean isAdmin = actor.getSiteRole() == SiteRole.SITE_ADMIN;
         if (!isAdmin && !actor.getId().equals(row.ownerId())) {

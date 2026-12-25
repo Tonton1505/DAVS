@@ -259,6 +259,30 @@ class AiStudioServiceAndRestTests {
                 .isInstanceOf(DavsException.class);
     }
 
+    @Test
+    void deleteJobEnforcesOwnershipAndRemovesJob() {
+        UUID jobId = UUID.randomUUID();
+        AiTrainingJobRow row = new AiTrainingJobRow(
+                jobId, "Dup job", null, datasetId, "LINEAR_REGRESSION", "doanh_thu",
+                "[\"so_luong\"]", "{}", "{}", "COMPLETED", "{}", "[]", "[]", "[]",
+                null, creator.getId(), Instant.now(), Instant.now()
+        );
+        when(jobDao.findById(jobId)).thenReturn(Optional.of(row));
+
+        DavsUser other = DavsUser.of(UUID.randomUUID(), "other@davs.local", "Other", SiteRole.CREATOR);
+        assertThatThrownBy(() -> service.deleteJob(jobId, other))
+                .isInstanceOf(DavsException.class)
+                .extracting(e -> ((DavsException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_03);
+
+        service.deleteJob(jobId, creator);
+        verify(jobDao).deleteById(jobId);
+
+        DavsUser admin = DavsUser.of(UUID.randomUUID(), "admin@davs.local", "Admin", SiteRole.SITE_ADMIN);
+        service.deleteJob(jobId, admin);
+        verify(jobDao, org.mockito.Mockito.times(2)).deleteById(jobId);
+    }
+
     private void stubDataset(List<Map<String, Object>> rows, List<String> cols) {
         List<ColumnSchemaDto> schemas = cols.stream()
                 .map(c -> new ColumnSchemaDto(c, "NUMBER", "MEASURE"))

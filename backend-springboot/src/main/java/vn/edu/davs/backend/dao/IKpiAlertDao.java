@@ -38,4 +38,6 @@ public interface IKpiAlertDao {
     );
 
     int deleteById(UUID id);
+
+    int updateLastTriggeredAt(UUID id, Instant triggeredAt);
 }
