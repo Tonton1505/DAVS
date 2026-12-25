@@ -234,6 +234,17 @@ class MySqlConnectionServiceAndRestTests {
                 .isInstanceOf(DavsException.class)
                 .extracting(e -> ((DavsException) e).getErrorCode())
                 .isEqualTo(ErrorCode.ERR_PRJ_02);
+
+        for (String ssrfHost : new String[]{"169.254.169.254", "metadata.google.internal", "0.0.0.0", "fe80::1"}) {
+            TestMySqlConnectionRequest ssrfReq = new TestMySqlConnectionRequest(
+                    null, ssrfHost, 3306, "retail_db", "root", "pass"
+            );
+            assertThatThrownBy(() -> service.testConnection(ssrfReq, creator))
+                    .as("Expected SSRF metadata block for: %s", ssrfHost)
+                    .isInstanceOf(DavsException.class)
+                    .extracting(e -> ((DavsException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.ERR_PRJ_08);
+        }
     }
 
     @Test

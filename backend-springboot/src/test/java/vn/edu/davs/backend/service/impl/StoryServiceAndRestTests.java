@@ -104,6 +104,11 @@ class StoryServiceAndRestTests {
 
         assertThatThrownBy(() -> service.deleteStory(storyId, otherCreator))
                 .isInstanceOf(DavsException.class);
+        assertThatThrownBy(() -> service.getStory(storyId, otherCreator))
+                .isInstanceOf(DavsException.class)
+                .extracting(e -> ((DavsException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ERR_PRJ_03);
+        assertThat(service.listStories(otherCreator)).isEmpty();
 
         PermissionService perm = mock(PermissionService.class);
         DavsUser viewer = DavsUser.of(UUID.randomUUID(), "viewer@davs.local", "Viewer", SiteRole.VIEWER);

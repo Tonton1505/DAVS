@@ -119,6 +119,10 @@ export default function DashboardViewPage() {
 
   const [dashboardView, setDashboardView] = useState<DashboardViewDto | null>(null);
   const [queriedRows, setQueriedRows] = useState<Record<string, unknown>[] | null>(null);
+  const [allowedRegionsState, setAllowedRegionsState] = useState<{
+    dashboardId: string;
+    regions: string[];
+  } | null>(null);
   const [rlsInitialLoadedForId, setRlsInitialLoadedForId] = useState<string | null>(null);
   const [datasetState, setDatasetState] = useState<{
     workbookId: string;
@@ -439,6 +443,7 @@ export default function DashboardViewPage() {
       } catch {
         // fallback overlay still works in headless / JSDOM environments
       }
+      window.setTimeout(() => window.dispatchEvent(new Event("resize")), 80);
       return next;
     });
   }, []);
@@ -447,11 +452,13 @@ export default function DashboardViewPage() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && isFullScreen) {
         setIsFullScreen(false);
+        window.setTimeout(() => window.dispatchEvent(new Event("resize")), 80);
       }
     };
     const onFullScreenChange = () => {
       if (!document.fullscreenElement) {
         setIsFullScreen(false);
+        window.setTimeout(() => window.dispatchEvent(new Event("resize")), 80);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -616,6 +623,16 @@ export default function DashboardViewPage() {
       .then((res) => {
         if (!ignore && res && Array.isArray(res.data)) {
           setQueriedRows(res.data);
+          if (region === "Tất cả vùng") {
+            const regs = Array.from(
+              new Set(
+                res.data
+                  .map((r) => String(r.region ?? r.Vung ?? ""))
+                  .filter((r) => Boolean(r) && r !== "Tất cả vùng"),
+              ),
+            );
+            setAllowedRegionsState({ dashboardId: activeDashboardId, regions: regs });
+          }
         }
       })
       .catch(() => {
@@ -898,8 +915,19 @@ export default function DashboardViewPage() {
 
   const visibleRegions = useMemo(() => {
     const uniq = Array.from(new Set(sales.map((r) => r.region).filter(Boolean)));
-    return uniq.length > 0 ? uniq : ["Miền Bắc", "Miền Trung", "Miền Nam", "Tây Nguyên"];
+    return uniq.length > 0 ? uniq : ["Miền Bắc", "Miền Trung", "Miền Nam"];
   }, [sales]);
+
+  const filterRegionOptions = useMemo(() => {
+    if (
+      allowedRegionsState &&
+      allowedRegionsState.dashboardId === activeDashboardId &&
+      allowedRegionsState.regions.length > 0
+    ) {
+      return allowedRegionsState.regions;
+    }
+    return visibleRegions;
+  }, [allowedRegionsState, activeDashboardId, visibleRegions]);
 
   const regionChartData = useMemo(() => {
     const totals = new Map<string, number>();
@@ -1429,7 +1457,7 @@ export default function DashboardViewPage() {
           <>
             <Button onClick={() => setCustomViewsOpen(true)} title="Góc nhìn tùy chỉnh">
               <Bookmark className="size-4" />
-              {activeCustomView ? `View: ${activeCustomView.name}` : "Custom Views"}
+              {activeCustomView ? `Góc nhìn: ${activeCustomView.name}` : "Góc nhìn tùy chỉnh"}
             </Button>
             <Button onClick={() => setSaveAsOpen(true)} title="Lưu thành workbook riêng">
               <Copy className="size-4" />
@@ -2027,7 +2055,10 @@ export default function DashboardViewPage() {
                 <div className="flex h-full flex-col">
                   <div className="min-h-0 flex-1">
                     <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={regionChartData}>
+                      <BarChart
+                        data={regionChartData}
+                        margin={{ top: 10, right: 16, left: 0, bottom: 4 }}
+                      >
                         <CartesianGrid stroke="#E5E7EB" vertical={false} />
                         <XAxis dataKey="name" tick={{ fill: "#6B7280", fontSize: 11 }} />
                         <YAxis tick={{ fill: "#6B7280", fontSize: 11 }} />
@@ -2044,7 +2075,11 @@ export default function DashboardViewPage() {
                             formatter={(v) => formatChartTooltip(v)}
                           />
                         )}
-                        <Bar dataKey="value" radius={[4, 4, 0, 0]}>
+                        <Bar
+                          dataKey="value"
+                          radius={[4, 4, 0, 0]}
+                          maxBarSize={regionChartData.length === 1 ? 84 : 56}
+                        >
                           {regionChartData.map((entry) => (
                             <Cell
                               key={entry.name}
@@ -2137,10 +2172,9 @@ export default function DashboardViewPage() {
                   onChange={(e) => update(() => setRegion(e.target.value))}
                 >
                   <option>Tất cả vùng</option>
-                  <option>Miền Bắc</option>
-                  <option>Miền Trung</option>
-                  <option>Miền Nam</option>
-                  <option>Tây Nguyên</option>
+                  {filterRegionOptions.map((reg) => (
+                    <option key={reg}>{reg}</option>
+                  ))}
                 </Select>
               </div>
               <div>

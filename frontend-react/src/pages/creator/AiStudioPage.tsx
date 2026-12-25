@@ -51,6 +51,7 @@ import {
   workbookService,
   type WorkbookColumnSchema,
 } from "../../services/workbook.service";
+import { useAuthStore } from "../../stores/auth.store";
 import { useNotificationStore } from "../../stores/notification.store";
 import { useUIStore } from "../../stores/ui.store";
 
@@ -121,8 +122,76 @@ function formatMetricNumber(val: number | undefined, isPercent = false): string 
   return val.toFixed(4).replace(/\.?0+$/, (m) => (m === "." ? "" : ""));
 }
 
+function formatAlgorithmCategoryVi(category: string): string {
+  switch (String(category ?? "").trim().toUpperCase()) {
+    case "REGRESSION":
+      return "Hồi quy";
+    case "CLASSIFICATION":
+      return "Phân loại";
+    case "CLUSTERING":
+      return "Phân cụm";
+    default:
+      return category || "Học máy";
+  }
+}
+
+function formatJobStatusVi(status: string): string {
+  switch (String(status ?? "").trim().toUpperCase()) {
+    case "COMPLETED":
+    case "SUCCEEDED":
+      return "Hoàn tất";
+    case "RUNNING":
+      return "Đang chạy";
+    case "PENDING":
+      return "Chờ xử lý";
+    case "FAILED":
+      return "Thất bại";
+    default:
+      return status || "Hoàn tất";
+  }
+}
+
+function formatSafeDateTime(iso?: string | null): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleString("vi-VN");
+}
+
+function sanitizeHyperparams(
+  algo: AiAlgorithmMetaDto,
+  draft: Record<string, number | string>,
+): Record<string, number | string> {
+  const clean: Record<string, number | string> = {};
+  for (const param of algo.hyperparamSchema) {
+    const rawVal = draft[param.key];
+    const isBlank =
+      rawVal === undefined ||
+      rawVal === null ||
+      (typeof rawVal === "string" && rawVal.trim() === "");
+    const parsed = isBlank
+      ? Number.NaN
+      : typeof rawVal === "number"
+        ? rawVal
+        : Number(rawVal);
+    let safeNum = Number.isFinite(parsed) ? parsed : Number(param.defaultValue);
+    if (!Number.isFinite(safeNum)) {
+      safeNum = 0;
+    }
+    if (typeof param.min === "number" && safeNum < param.min) {
+      safeNum = param.min;
+    }
+    if (typeof param.max === "number" && safeNum > param.max) {
+      safeNum = param.max;
+    }
+    clean[param.key] = safeNum;
+  }
+  return clean;
+}
+
 export default function AiStudioPage() {
   const nav = useNavigate();
+  const role = useAuthStore((s) => s.role);
   const toast = useUIStore((s) => s.toast);
   const [searchParams] = useSearchParams();
   const initialDatasetId =
@@ -174,6 +243,7 @@ export default function AiStudioPage() {
   const [recentJobs, setRecentJobs] = useState<AiTrainingJobDto[]>([]);
 
   useEffect(() => {
+    if (role === "viewer") return;
     let cancelled = false;
 
     Promise.resolve(aiStudioService.getAlgorithms?.())
@@ -224,10 +294,10 @@ export default function AiStudioPage() {
     return () => {
       cancelled = true;
     };
-  }, [initialDatasetId]);
+  }, [initialDatasetId, role]);
 
   useEffect(() => {
-    if (!selectedDatasetId || typeof workbookService.getDataset !== "function") {
+    if (role === "viewer" || !selectedDatasetId || typeof workbookService.getDataset !== "function") {
       return;
     }
     let cancelled = false;
@@ -277,7 +347,7 @@ export default function AiStudioPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedDatasetId]);
+  }, [selectedDatasetId, role]);
 
   const currentAlgorithm = useMemo(
     () =>
@@ -382,6 +452,8 @@ export default function AiStudioPage() {
 
     setTraining(true);
     try {
+      const safeHyperparams = sanitizeHyperparams(currentAlgorithm, hyperparams);
+      setHyperparams(safeHyperparams);
       const createdJob = await aiStudioService.createJob({
         name: trimmedName,
         pipelineId: selectedPipelineId || undefined,
@@ -389,7 +461,7 @@ export default function AiStudioPage() {
         algorithm: selectedAlgorithmId,
         targetColumn: currentAlgorithm.requiresTarget ? targetColumn : undefined,
         featureColumns: effectiveFeatures,
-        hyperparams,
+        hyperparams: safeHyperparams,
         computeResource,
       });
 
@@ -537,6 +609,7 @@ export default function AiStudioPage() {
 
   const supervisedChartData = useMemo(() => {
     if (!activeJob || activeJob.algorithm === "K_MEANS") return [];
+    if (activeJob.algorithm === "LOGISTIC_REGRESSION") return [];
     return activeJob.predictions
       .filter((p) => p.actual !== null && p.actual !== undefined && p.predicted !== null && p.predicted !== undefined)
       .slice(0, 60)
@@ -545,6 +618,28 @@ export default function AiStudioPage() {
         actual: Number(p.actual),
         predicted: Number(p.predicted),
       }));
+  }, [activeJob]);
+
+  const classificationSummaryData = useMemo(() => {
+    if (!activeJob || activeJob.algorithm !== "LOGISTIC_REGRESSION") return [];
+    const buckets = new Map<string, { label: string; actualCount: number; predictedCount: number }>();
+    for (const p of activeJob.predictions) {
+      const actualRaw = p.actualClass ?? p.actual;
+      const predRaw = p.predictedClass ?? p.predicted;
+      if (actualRaw !== null && actualRaw !== undefined) {
+        const key = String(actualRaw);
+        const entry = buckets.get(key) ?? { label: `Nhãn ${key}`, actualCount: 0, predictedCount: 0 };
+        entry.actualCount += 1;
+        buckets.set(key, entry);
+      }
+      if (predRaw !== null && predRaw !== undefined) {
+        const key = String(predRaw);
+        const entry = buckets.get(key) ?? { label: `Nhãn ${key}`, actualCount: 0, predictedCount: 0 };
+        entry.predictedCount += 1;
+        buckets.set(key, entry);
+      }
+    }
+    return Array.from(buckets.values());
   }, [activeJob]);
 
   const clusterScatterGroups = useMemo(() => {
@@ -859,7 +954,7 @@ export default function AiStudioPage() {
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-ink">{algo.name}</span>
                         <Badge variant={selected ? "danger" : "muted"}>
-                          {algo.category}
+                          {formatAlgorithmCategoryVi(algo.category)}
                         </Badge>
                       </div>
                       <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
@@ -1001,12 +1096,22 @@ export default function AiStudioPage() {
                           min={param.min}
                           max={param.max}
                           value={String(hyperparams[param.key] ?? param.defaultValue)}
-                          onChange={(e) =>
-                            setHyperparams((prev) => ({
-                              ...prev,
-                              [param.key]: Number(e.target.value),
-                            }))
-                          }
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            if (raw === "") {
+                              setHyperparams((prev) => ({ ...prev, [param.key]: "" }));
+                              return;
+                            }
+                            const num = Number(raw);
+                            if (Number.isFinite(num)) {
+                              setHyperparams((prev) => ({ ...prev, [param.key]: num }));
+                            }
+                          }}
+                          onBlur={() => {
+                            setHyperparams((prev) =>
+                              sanitizeHyperparams(currentAlgorithm, prev),
+                            );
+                          }}
                         />
                       )}
                     </div>
@@ -1205,8 +1310,10 @@ export default function AiStudioPage() {
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-xs font-semibold text-ink">
                       {(activeJob?.algorithm ?? selectedAlgorithmId) === "K_MEANS"
-                        ? "Biểu đồ Phân cụm K-Means (Clusters)"
-                        : "Biểu đồ Thực tế vs Dự đoán (Actual vs Predicted)"}
+                        ? "Biểu đồ Phân cụm K-Means"
+                        : activeJob?.algorithm === "LOGISTIC_REGRESSION"
+                          ? "Phân bố Nhãn Thực tế vs Dự đoán"
+                          : "Biểu đồ Thực tế vs Dự đoán"}
                     </span>
                     {activeJob && (
                       <Badge variant="info">{activeJob.algorithm}</Badge>
@@ -1306,6 +1413,35 @@ export default function AiStudioPage() {
                         </LineChart>
                       </ResponsiveContainer>
                     </div>
+                  ) : classificationSummaryData.length > 0 ? (
+                    <div className="h-56 w-full" data-testid="ai-classification-bar-chart">
+                      <ResponsiveContainer width="100%" height={224} minWidth={0}>
+                        <BarChart
+                          data={classificationSummaryData}
+                          margin={{ top: 10, right: 16, bottom: 8, left: 0 }}
+                        >
+                          <CartesianGrid stroke="#E5E7EB" vertical={false} />
+                          <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                          <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+                          <Tooltip />
+                          <Legend wrapperStyle={{ fontSize: 11 }} />
+                          <Bar
+                            dataKey="actualCount"
+                            name="Thực tế"
+                            fill="#1E293B"
+                            radius={[4, 4, 0, 0]}
+                            isAnimationActive={false}
+                          />
+                          <Bar
+                            dataKey="predictedCount"
+                            name="Dự đoán"
+                            fill="#C62828"
+                            radius={[4, 4, 0, 0]}
+                            isAnimationActive={false}
+                          />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
                   ) : (
                     <div className="flex h-56 items-center justify-center text-xs text-muted-foreground">
                       Mô hình đã hoàn tất tính toán chỉ số đánh giá.
@@ -1320,7 +1456,7 @@ export default function AiStudioPage() {
                 >
                   <div className="mb-2 flex items-center justify-between">
                     <span className="text-xs font-semibold text-ink">
-                      Mức độ quan trọng đặc trưng (Feature Importance %)
+                      Mức độ quan trọng đặc trưng (%)
                     </span>
                     <span className="text-[11px] text-muted-foreground">
                       {featureImportanceData.length > 0
@@ -1383,16 +1519,16 @@ export default function AiStudioPage() {
               >
                 <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-emerald-400">
                   <span>
-                    [Execution Console ·{" "}
+                    [Nhật ký thực thi ·{" "}
                     {(activeJob?.computeResource ?? computeResource).type}{" "}
                     {(activeJob?.computeResource ?? computeResource).spec} ·{" "}
                     {(activeJob?.computeResource ?? computeResource).cores} cores ·{" "}
                     {(activeJob?.computeResource ?? computeResource).memoryGb} GB RAM]
                   </span>
-                  {activeJob?.finishedAt && (
+                  {formatSafeDateTime(activeJob?.finishedAt) && (
                     <span className="inline-flex items-center gap-1 text-slate-400">
                       <Clock className="size-3" />
-                      {new Date(activeJob.finishedAt).toLocaleString("vi-VN")}
+                      {formatSafeDateTime(activeJob?.finishedAt)}
                     </span>
                   )}
                 </div>
@@ -1536,7 +1672,7 @@ export default function AiStudioPage() {
                                 : "success"
                           }
                         >
-                          {job.status}
+                          {formatJobStatusVi(job.status)}
                         </Badge>
                       </div>
                       <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">

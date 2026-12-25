@@ -409,6 +409,20 @@ public class MySqlConnectionServiceImpl implements MySqlConnectionService {
         if (!SAFE_HOST_PATTERN.matcher(trimmed).matches()) {
             throw new DavsException(ErrorCode.ERR_PRJ_02);
         }
+        String lower = trimmed.toLowerCase(java.util.Locale.ROOT);
+        if (lower.equals("0.0.0.0")
+                || lower.equals("::")
+                || lower.equals("[::]")
+                || lower.startsWith("169.254.")
+                || lower.startsWith("fe80:")
+                || lower.equals("metadata.google.internal")
+                || lower.equals("metadata.internal")) {
+            throw DavsException.withMessage(
+                    ErrorCode.ERR_PRJ_08,
+                    "Không cho phép kết nối tới địa chỉ metadata hoặc địa chỉ không hợp lệ.",
+                    List.of()
+            );
+        }
         return trimmed;
     }
 

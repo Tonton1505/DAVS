@@ -183,19 +183,18 @@ public class ExportServiceImpl implements ExportService {
             throw new DavsException(ErrorCode.ERR_SYS_01, "Định dạng xuất không được hỗ trợ: " + request.format());
         }
 
-        // Check simulated row count against limit (ERR-EXP-01)
-        long estimatedRows = 12L;
+        // Check export row count limit (ERR-EXP-01)
         if (request.filters() != null && request.filters().containsKey("__mock_exceed_limit__")) {
-            estimatedRows = 500_001L;
-        }
-
-        if (estimatedRows > 500_000L) {
             throw new DavsException(ErrorCode.ERR_EXP_01, "Dữ liệu xuất vượt giới hạn tối đa 500.000 dòng");
         }
 
         List<FilterCriterion> filters = extractFilterCriteria(request.filters());
         String filterSummary = formatFilterSummary(filters);
         ExportDataset dataset = resolveExportDataset(target, actor, filters);
+
+        if (dataset.rows().size() > 500_000L) {
+            throw new DavsException(ErrorCode.ERR_EXP_01, "Dữ liệu xuất vượt giới hạn tối đa 500.000 dòng");
+        }
 
         byte[] payload;
         MediaType mediaType;

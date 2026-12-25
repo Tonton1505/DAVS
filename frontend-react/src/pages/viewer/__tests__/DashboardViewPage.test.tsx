@@ -136,10 +136,10 @@ describe("DashboardViewPage (UC19 & UC20)", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Custom Views")).toBeInTheDocument();
+      expect(screen.getByText("Góc nhìn tùy chỉnh")).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText("Custom Views"));
+    fireEvent.click(screen.getByText("Góc nhìn tùy chỉnh"));
 
     await waitFor(() => {
       expect(screen.getByText("View tùy chỉnh (Custom Views)")).toBeInTheDocument();

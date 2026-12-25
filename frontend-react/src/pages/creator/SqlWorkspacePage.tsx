@@ -308,7 +308,7 @@ export default function SqlWorkspacePage() {
   return (
     <div data-testid="sql-workspace-page" className="flex flex-col gap-4">
       <PageHeader
-        eyebrow="Data & AI · Database Client"
+        eyebrow="Data & AI · Trình truy vấn SQL"
         title="SQL Query Workspace"
         actions={
           <div className="flex flex-wrap items-center gap-2">
@@ -458,7 +458,7 @@ export default function SqlWorkspacePage() {
             {/* Tables & Columns Tree */}
             <div className="flex-1 overflow-y-auto p-3" data-testid="sql-schema-tree">
               <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                <span>Tables &amp; Columns</span>
+                <span>Bảng &amp; Cột</span>
                 <span>{tables.length} bảng</span>
               </div>
 
@@ -890,7 +890,13 @@ export default function SqlWorkspacePage() {
                                     : "muted"
                               }
                             >
-                              {item.status}
+                              {item.status === "SUCCESS"
+                                ? "Thành công"
+                                : item.status === "BLOCKED"
+                                  ? "Bị chặn"
+                                  : item.status === "FAILED"
+                                    ? "Thất bại"
+                                    : item.status}
                             </Badge>
                             <Badge variant="info">{item.statementType}</Badge>
                             <span className="text-[11px] text-muted-foreground">

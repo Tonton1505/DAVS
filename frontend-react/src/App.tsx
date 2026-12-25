@@ -77,8 +77,12 @@ function ErrorPage({ code }: { code: "403" | "404" }) {
 const router = createBrowserRouter([
   { path: "/login", Component: LoginPage },
   { path: "/activate", Component: ActivateAccountPage },
-  { path: "/dev/components", Component: ComponentsDemoPage },
-  { path: "/dev/canvas", Component: CanvasDemoPage },
+  ...(import.meta.env.DEV
+    ? [
+        { path: "/dev/components", Component: ComponentsDemoPage },
+        { path: "/dev/canvas", Component: CanvasDemoPage },
+      ]
+    : []),
   {
     Component: Guard,
     children: [

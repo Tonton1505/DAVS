@@ -12,7 +12,7 @@ const FALLBACK_GROUPS: GroupDto[] = [
   {
     id: "00000000-0000-0000-0000-000000000010",
     name: "All Users",
-    description: "System default group containing all active users",
+    description: "Nhóm mặc định hệ thống chứa tất cả người dùng đang hoạt động",
     minRole: null,
     isSystem: true,
     memberCount: 5,
@@ -180,7 +180,12 @@ export default function GroupsPage() {
                   )}
                 </div>
               </Td>
-              <Td>{x.description || "Nhóm người dùng Công ty ABC"}</Td>
+              <Td>
+                {x.description === "Default system group containing all active users" ||
+                x.description === "System default group containing all active users"
+                  ? "Nhóm mặc định hệ thống chứa tất cả người dùng đang hoạt động"
+                  : x.description || "Nhóm người dùng Công ty ABC"}
+              </Td>
               <Td>{x.minRole ? formatSiteRoleLabel(x.minRole) : "Không áp dụng"}</Td>
               <Td>{x.memberCount}</Td>
               <Td>{x.updatedAt ? new Date(x.updatedAt).toLocaleDateString("vi-VN") : "Hôm nay"}</Td>

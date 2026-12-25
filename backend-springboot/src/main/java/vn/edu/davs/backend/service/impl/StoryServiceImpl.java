@@ -35,7 +35,11 @@ public class StoryServiceImpl implements StoryService {
         if (actor == null || actor.getId() == null) {
             throw new DavsException(ErrorCode.ERR_AUTH_05);
         }
-        return storyDao.listAll().stream().map(StoryServiceImpl::toDto).toList();
+        boolean isAdmin = actor.getSiteRole() == SiteRole.SITE_ADMIN;
+        return storyDao.listAll().stream()
+                .filter(row -> isAdmin || actor.getId().equals(row.ownerId()))
+                .map(StoryServiceImpl::toDto)
+                .toList();
     }
 
     @Override
@@ -46,6 +50,10 @@ public class StoryServiceImpl implements StoryService {
         }
         StoryRow row = storyDao.findById(id)
                 .orElseThrow(() -> new DavsException(ErrorCode.ERR_PRJ_01));
+        boolean isAdmin = actor.getSiteRole() == SiteRole.SITE_ADMIN;
+        if (!isAdmin && !actor.getId().equals(row.ownerId())) {
+            throw new DavsException(ErrorCode.ERR_PRJ_03);
+        }
         return toDto(row);
     }
 

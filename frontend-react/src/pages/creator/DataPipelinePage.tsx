@@ -626,7 +626,7 @@ export default function DataPipelinePage() {
             }}
           >
             <Plus className="size-4" />
-            + Kết nối MySQL
+            Kết nối MySQL
           </Button>
         </div>
 
@@ -675,7 +675,7 @@ export default function DataPipelinePage() {
                   onChange={(e) => setSelectedMySqlId(e.target.value)}
                 >
                   {mysqlConnections.length === 0 && (
-                    <option value="">Chưa có kết nối MySQL — bấm "+ Kết nối MySQL"</option>
+                    <option value="">Chưa có kết nối MySQL — bấm "Kết nối MySQL"</option>
                   )}
                   {mysqlConnections.map((conn) => (
                     <option key={conn.id} value={conn.id}>

@@ -87,6 +87,14 @@ function getUserInitials(displayName?: string | null, role?: Role | null): strin
   return "U";
 }
 
+function formatNotificationText(text: string): string {
+  return text
+    .replace(/LINEAR_REGRESSION/g, "Hồi quy tuyến tính")
+    .replace(/LOGISTIC_REGRESSION/g, "Hồi quy Logistic")
+    .replace(/DECISION_TREE/g, "Cây quyết định")
+    .replace(/K_MEANS/g, "Phân cụm K-Means");
+}
+
 function formatNotificationTime(iso?: string | null): string | null {
   if (!iso) return null;
   const parsed = new Date(iso);
@@ -347,7 +355,9 @@ export default function Header() {
                         />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-start justify-between gap-2">
-                            <span className="text-sm font-medium text-ink">{n.title}</span>
+                            <span className="text-sm font-medium text-ink">
+                              {formatNotificationText(n.title)}
+                            </span>
                             {formattedTime && (
                               <span className="shrink-0 text-[10px] text-muted-foreground">
                                 {formattedTime}
@@ -355,7 +365,9 @@ export default function Header() {
                             )}
                           </div>
                           {n.detail && (
-                            <div className="mt-0.5 text-xs text-muted-foreground">{n.detail}</div>
+                            <div className="mt-0.5 text-xs text-muted-foreground">
+                              {formatNotificationText(n.detail)}
+                            </div>
                           )}
                         </div>
                       </button>

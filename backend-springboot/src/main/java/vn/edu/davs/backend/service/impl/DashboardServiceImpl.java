@@ -582,15 +582,6 @@ public class DashboardServiceImpl implements DashboardService {
             }
         }
 
-        double multiplier = 1.0;
-        if ("Miền Nam".equalsIgnoreCase(region)) {
-            multiplier = 0.72;
-        } else if ("Miền Bắc".equalsIgnoreCase(region)) {
-            multiplier = 0.63;
-        } else if ("Miền Trung".equalsIgnoreCase(region)) {
-            multiplier = 0.85;
-        }
-
         List<Map<String, Object>> data = new ArrayList<>();
         int[] baseMonthly = {82, 96, 105, 118, 126, 138, 148, 156, 172, 188, 205, 240};
         String[] months = {"T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12"};
@@ -600,12 +591,19 @@ public class DashboardServiceImpl implements DashboardService {
             "Miền Bắc", "Miền Trung", "Miền Nam", "Miền Bắc"
         };
 
+        boolean filterByRegion = region != null
+                && !region.isBlank()
+                && !"Tất cả vùng".equalsIgnoreCase(region)
+                && !"ALL".equalsIgnoreCase(region);
         for (int i = 0; i < months.length; i++) {
+            if (filterByRegion && !sampleRegions[i].equalsIgnoreCase(region)) {
+                continue;
+            }
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("month", months[i]);
-            row.put("value", Math.round(baseMonthly[i] * multiplier));
-            row.put("region", "Tất cả vùng".equalsIgnoreCase(region) ? sampleRegions[i] : region);
-            row.put("Vung", "Tất cả vùng".equalsIgnoreCase(region) ? sampleRegions[i] : region);
+            row.put("value", baseMonthly[i]);
+            row.put("region", sampleRegions[i]);
+            row.put("Vung", sampleRegions[i]);
             data.add(row);
         }
 

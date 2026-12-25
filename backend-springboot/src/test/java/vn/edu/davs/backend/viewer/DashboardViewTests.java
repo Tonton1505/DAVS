@@ -139,7 +139,10 @@ class DashboardViewTests {
         QueryResultDto result = dashboardService.executeQuery(req, viewer);
 
         assertThat(result).isNotNull();
-        assertThat(result.totalRows()).isEqualTo(12);
+        assertThat(result.totalRows()).isEqualTo(5);
+        assertThat(result.data()).allSatisfy(row -> assertThat(row.get("region")).isEqualTo("Miền Bắc"));
+        int totalValue = result.data().stream().mapToInt(row -> ((Number) row.get("value")).intValue()).sum();
+        assertThat(totalValue).isEqualTo(760);
         assertThat(result.appliedFilters()).containsEntry("region", "Miền Bắc");
         assertThat(result.dataAsOf()).isNotNull();
     }

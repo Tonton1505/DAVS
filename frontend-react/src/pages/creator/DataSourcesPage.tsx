@@ -372,14 +372,14 @@ export default function DataSourcesPage() {
 
           return (
             <tr key={x.id} className="hover:bg-muted">
-              <Td>
-                <div className="flex items-center gap-2 font-medium">
-                  <Database className="size-4" />
-                  {x.name}
+              <Td className="max-w-[180px] px-3">
+                <div className="flex items-center gap-2 font-medium" title={x.name}>
+                  <Database className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate">{x.name}</span>
                 </div>
               </Td>
-              <Td>{x.type}</Td>
-              <Td>
+              <Td className="whitespace-nowrap px-3">{x.type}</Td>
+              <Td className="whitespace-nowrap px-3">
                 <button
                   type="button"
                   onClick={() => void handleToggleMode(x)}
@@ -390,12 +390,12 @@ export default function DataSourcesPage() {
                   {x.mode}
                 </button>
               </Td>
-              <Td className={x.status === "Thất bại" ? "text-primary" : ""}>{x.refreshed}</Td>
-              <Td>
+              <Td className={`whitespace-nowrap px-3 text-xs ${x.status === "Thất bại" ? "text-primary" : ""}`}>{x.refreshed}</Td>
+              <Td className="whitespace-nowrap px-3">
                 <StatusBadge status={x.status} />
               </Td>
-              <Td>{x.workbooks}</Td>
-              <Td>
+              <Td className="whitespace-nowrap px-3 text-center">{x.workbooks}</Td>
+              <Td className="max-w-[140px] px-3">
                 {!hasAnyLabel ? (
                   <span className="text-xs text-muted-foreground">Chưa gắn nhãn</span>
                 ) : (
@@ -411,7 +411,7 @@ export default function DataSourcesPage() {
                   </div>
                 )}
               </Td>
-              <Td>
+              <Td className="min-w-[200px] px-3">
                 <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
@@ -421,7 +421,7 @@ export default function DataSourcesPage() {
                     onClick={() => nav(`/datasources/${x.id}/prep`)}
                   >
                     <SlidersHorizontal className="size-3" />
-                    <span>Chuẩn bị dữ liệu</span>
+                    <span>Chuẩn bị</span>
                   </button>
                   <button
                     type="button"
@@ -431,7 +431,7 @@ export default function DataSourcesPage() {
                     onClick={() => nav(`/datasources/${x.id}/model`)}
                   >
                     <GitFork className="size-3" />
-                    <span>Mô hình hóa</span>
+                    <span>Mô hình</span>
                   </button>
                   <button
                     type="button"
