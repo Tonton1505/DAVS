@@ -1690,7 +1690,9 @@ export default function AiStudioPage() {
                         className="min-w-0 flex-1 text-left"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-semibold text-ink">{job.name}</span>
+                          <span className="min-w-0 flex-1 truncate font-semibold text-ink">
+                            {job.name}
+                          </span>
                           <Badge
                             variant={
                               job.status === "FAILED"

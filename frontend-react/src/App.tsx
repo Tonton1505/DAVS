@@ -9,6 +9,7 @@ import {
 } from "react-router";
 import { Button } from "./components/ui";
 import MainLayout from "./components/layout/MainLayout";
+import GlobalTruncationTooltip from "./components/ui/GlobalTruncationTooltip";
 import { useAuthStore } from "./stores/auth.store";
 import { roleCan, routeAccess } from "./common/permission-config/role-permissions";
 import { MESSAGES } from "./common/constants/messages";
@@ -139,5 +140,10 @@ const router = createBrowserRouter([
   },
 ]);
 export default function App() {
-  return <RouterProvider router={router} />;
+  return (
+    <>
+      <RouterProvider router={router} />
+      <GlobalTruncationTooltip />
+    </>
+  );
 }
